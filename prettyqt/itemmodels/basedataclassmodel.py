@@ -47,6 +47,11 @@ def coerce_edit_value(old: Any, new: Any) -> Any:
     raise ValueError(msg)
 
 
+def get_field_description(field: Any) -> str | None:
+    """Return the docs of a field (pydantic `description`, dataclass `doc`)."""
+    return getattr(field, "description", None) or getattr(field, "doc", None) or None
+
+
 class BaseDataclassModel(core.AbstractTableModel):
     """Base table model for a list of dataclass-like instances.
 
@@ -88,6 +93,10 @@ class BaseDataclassModel(core.AbstractTableModel):
                 self._field_names
             ):
                 return self._field_names[section]
+            case constants.HORIZONTAL, constants.TOOLTIP_ROLE if section < len(
+                self._field_names
+            ):
+                return get_field_description(self._fields[self._field_names[section]])
         return None
 
     def _get_value(self, index: core.ModelIndex) -> tuple[Any, str, Any]:

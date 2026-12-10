@@ -3,7 +3,10 @@ import logging
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from prettyqt import constants, core, gui
-from prettyqt.itemmodels.basedataclassmodel import coerce_edit_value
+from prettyqt.itemmodels.basedataclassmodel import (
+    coerce_edit_value,
+    get_field_description,
+)
 
 
 if TYPE_CHECKING:
@@ -57,6 +60,10 @@ class BaseFieldsModel(core.AbstractTableModel):
                 self._field_names
             ):
                 return self._field_names[section]
+            case constants.VERTICAL, constants.TOOLTIP_ROLE if section < len(
+                self._field_names
+            ):
+                return get_field_description(self._fields[self._field_names[section]])
         return None
 
     @staticmethod

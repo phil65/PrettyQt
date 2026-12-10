@@ -168,3 +168,22 @@ def test_attrs_frozen_field_is_read_only(qapp, kind):
     assert not model.flags(a) & constants.IS_EDITABLE
     assert not model.setData(a, 5)
     assert model.flags(b) & constants.IS_EDITABLE
+
+
+def test_header_tooltips_from_field_docs(qapp):
+    @dataclasses.dataclass
+    class Dc:
+        a: int = dataclasses.field(default=1, doc="the a")
+        b: int = 2
+
+    class Pyd(pydantic.BaseModel):
+        a: int = pydantic.Field(1, description="the a")
+        b: int = 2
+
+    tooltip = constants.TOOLTIP_ROLE
+    for model in (itemmodels.DataClassModel([Dc()]), PydanticModel([Pyd()])):
+        assert model.headerData(0, constants.HORIZONTAL, tooltip) == "the a"
+        assert model.headerData(1, constants.HORIZONTAL, tooltip) is None
+    for model in (itemmodels.DataClassFieldsModel(Dc()), PydanticFieldsModel(Pyd())):
+        assert model.headerData(0, constants.VERTICAL, tooltip) == "the a"
+        assert model.headerData(1, constants.VERTICAL, tooltip) is None
