@@ -809,9 +809,13 @@ def test_filetree_root_maps_through_proxies(qtbot, tmp_path):
     assert root.model() is tree.model()
     role = widgets.FileSystemModel.Roles.FilePathRole
     assert root.data(role) == str(tmp_path / "a")
-    # a hidden view fetches nothing: show it, like the other FileTree tests
+    # the rows are listed asynchronously: ask for them through the proxy (whether
+    # a view's layout pass does that in time differed on the CI runners)
     tree.show()
-    wait_for_rows(qtbot, tree, root, 3)
+    if tree.model().canFetchMore(root):
+        tree.model().fetchMore(root)
+    listed = 3  # a1, a2 and the file in make_tree_dirs
+    qtbot.waitUntil(lambda: tree.model().rowCount(root) == listed, timeout=10_000)
 
 
 def fresh_widget(parent=None) -> widgets.QWidget:
