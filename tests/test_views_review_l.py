@@ -618,3 +618,45 @@ def test_logrecordtableview_gets_filter_editors(qtbot):
         assert rows(view.model(), 4) == ["second"]
     finally:
         log.removeHandler(view.handler)
+
+
+# --- decisions after the review: palette order, TOC, FileTree, throttling, limits ---
+
+
+def make_palette_with(qtbot, texts: list[str]):
+    host = widgets.Widget()
+    qtbot.addWidget(host)
+    host.setGeometry(0, 0, 800, 600)
+    palette = custom_widgets.CommandPalette()
+    palette.install_to(host)
+    palette.set_actions([gui.Action(text=text) for text in texts])
+    host.show()
+    return host, palette
+
+
+def test_fuzzy_proxy_keeps_the_source_order_without_a_search_term(qapp):
+    from prettyqt import itemmodels
+
+    model = core.StringListModel(["zeta", "alpha", "mid"])
+    proxy = itemmodels.FuzzyFilterProxyModel()
+    proxy.setSourceModel(model)
+    assert rows(proxy) == ["zeta", "alpha", "mid"]
+    proxy.set_match_color(None)
+    proxy.set_search_term("a")
+    assert rows(proxy) == ["alpha", "zeta"]  # best match first
+    proxy.set_search_term("")
+    assert rows(proxy) == ["zeta", "alpha", "mid"]
+    # also for an ascending sort (e.g. a click on a sortable header)
+    proxy.sort(0, constants.ASCENDING)
+    assert rows(proxy) == ["zeta", "alpha", "mid"]
+
+
+def test_commandpalette_lists_actions_in_source_order(qtbot):
+    _host, palette = make_palette_with(qtbot, ["alphabet", "xbeta", "beta"])
+    palette.show()
+    assert palette_rows(palette) == ["alphabet", "xbeta", "beta"]
+    qtbot.keyClicks(palette._line, "bet")
+    # best match first once something is typed
+    assert palette_rows(palette) == ["beta", "xbeta", "alphabet"]
+    palette._line.clear()
+    assert palette_rows(palette) == ["alphabet", "xbeta", "beta"]

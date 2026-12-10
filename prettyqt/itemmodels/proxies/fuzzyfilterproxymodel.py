@@ -30,6 +30,9 @@ class FuzzyFilterProxyModel(core.SortFilterProxyModel):
     a score for the match and makes it available via the SortRole.
     To display the html code properly, a HtmlItemDelegate is needed.
 
+    Without a search term, the rows keep the order of the source model (for both
+    sort orders); with one, they are sorted by their matching score.
+
     ### Example
 
     ```py
@@ -62,7 +65,10 @@ class FuzzyFilterProxyModel(core.SortFilterProxyModel):
 
     def lessThan(self, left: core.ModelIndex, right: core.ModelIndex):
         if not self._search_term:
-            return super().lessThan(left, right)
+            # keep the source order: Qt sorts descending with swapped arguments
+            if self.sortOrder() == constants.ASCENDING:
+                return left.row() < right.row()
+            return left.row() > right.row()
         left_val = left.data()
         right_val = right.data()
         if left_val is None or right_val is None:
