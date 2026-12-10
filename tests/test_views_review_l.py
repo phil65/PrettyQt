@@ -5,6 +5,7 @@ QObjectHierarchyTreeView, QObjectPropertiesTableView, ScrollAreaTocWidget and th
 table of the CommandPalette.
 """
 
+import pathlib
 from typing import Any
 
 from prettyqt import constants, core, custom_widgets, gui, qt, widgets
@@ -317,7 +318,6 @@ def wait_for_rows(qtbot, tree, index, count: int):
 
 
 def test_filetree_expanded_state_round_trip(qtbot, tmp_path):
-    import os
 
     make_tree_dirs(tmp_path)
     tree = custom_widgets.FileTree()
@@ -330,7 +330,8 @@ def test_filetree_expanded_state_round_trip(qtbot, tmp_path):
         tree.setExpanded(model.index(str(tmp_path / rel)), True)
     wait_for_rows(qtbot, tree, model.index(str(tmp_path / "a")), 3)
     state = tree.get_expanded_state()
-    assert sorted(os.path.relpath(p, tmp_path) for p in state) == ["a", "a/a1", "b"]
+    rel_paths = sorted(pathlib.Path(p).relative_to(tmp_path).as_posix() for p in state)
+    assert rel_paths == ["a", "a/a1", "b"]
 
     # a fresh tree, before the folders were listed
     other = custom_widgets.FileTree()
