@@ -76,12 +76,15 @@ def test_commandpalette_subwindow_and_click(qtbot):
     qtbot.addWidget(win)
     win.resize(900, 600)
     win.show()
-    # Under X11 a top-level resize lands asynchronously: wait for it, not a fixed time
-    assert debugging.wait_until(lambda: (win.width(), win.height()) == (900, 600))
-    debugging.pump(ms=20)
+    # The palette's parent is a plain child widget: its size changes synchronously,
+    # unlike a top-level window's under X11 (asynchronous configure events, which
+    # made this test flaky on a busy machine).
+    host = widgets.Widget(win)
+    host.setGeometry(0, 0, 900, 600)
+    host.show()
 
     palette = custom_widgets.CommandPalette()
-    palette.install_to(win)
+    palette.install_to(host)
     triggered: list[str] = []
     action = gui.Action(
         text="Run command",
@@ -101,24 +104,16 @@ def test_commandpalette_subwindow_and_click(qtbot):
     palette.show()
     debugging.pump(ms=20)
     assert palette.isVisible()
-    exp_w = min(680, max(420, win.width() - 80))
-    exp_h = min(380, max(240, win.height() - 120))
-    assert (palette.width(), palette.height()) == (exp_w, exp_h)
-    assert palette.x() == max(12, (win.width() - exp_w) // 2)
-    assert palette.y() == max(36, int(win.height() * 0.12))
-    _, warnings = debugging.inspect_tree(win)
+    # min(680, 900 - 80) x min(380, 600 - 120), centered, 12 % from the top
+    assert palette.geometry().getRect() == (110, 72, 680, 380)
+    _, warnings = debugging.inspect_tree(host)
     assert not any(w.kind == "out-of-bounds" for w in warnings)
 
     # Responsive sizing on a smaller parent window
-    win.resize(560, 400)
-    assert debugging.wait_until(lambda: (win.width(), win.height()) == (560, 400))
+    host.resize(560, 400)
     palette.show()
     debugging.pump(ms=20)
-    exp_w = min(680, max(420, win.width() - 80))
-    exp_h = min(380, max(240, win.height() - 120))
-    assert (palette.width(), palette.height()) == (exp_w, exp_h)
-    assert palette.x() == max(12, (win.width() - exp_w) // 2)
-    assert palette.y() == max(36, int(win.height() * 0.12))
+    assert palette.geometry().getRect() == (40, 48, 480, 280)
 
     # Clicking an action triggers it and hides the palette
     table._on_clicked(table._proxy.index(0, 0))
