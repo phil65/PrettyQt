@@ -294,3 +294,37 @@ def test_columntablemodel_refuses_drop_from_other_model(qapp):
     mime = source.mimeData([source.index(1, 0)])
     assert not target.dropMimeData(mime, constants.MOVE_ACTION, 0, 0, core.ModelIndex())
     assert _flat_names(target) == ["x", "y"]
+
+
+# NestedModel: only top-level items can be dragged
+
+
+class DragNested(Nested):
+    MIME_TYPE = "x-test-nested"
+
+
+def test_nestedmodel_only_top_level_items_are_draggable(qapp):
+    model = DragNested(items=nested_items())
+    b = model.index(0, 0)
+    b1 = model.index(0, 0, b)
+    assert model.flags(b) & constants.DRAG_ENABLED
+    assert not model.flags(b1) & constants.DRAG_ENABLED
+    assert model.flags(b1) & constants.IS_SELECTABLE
+    assert model.flags(b1) & constants.IS_EDITABLE
+
+
+def test_nestedmodel_mime_data_ignores_children(qapp):
+    model = DragNested(items=nested_items())
+    b, a = model.index(0, 0), model.index(1, 0)
+    a1 = model.index(0, 0, a)
+    parent = core.ModelIndex()
+    # a1 is row 0 below "a": it must not move the top-level item "b" (row 0).
+    mime = model.mimeData([a1])
+    assert not model.canDropMimeData(mime, constants.MOVE_ACTION, -1, 0, parent)
+    model.dropMimeData(mime, constants.MOVE_ACTION, -1, 0, parent)
+    assert [i.name for i in model.items] == ["b", "a"]
+    # mixed: only the top-level item moves
+    mime = model.mimeData([a1, b])
+    model.dropMimeData(mime, constants.MOVE_ACTION, -1, 0, parent)
+    assert [i.name for i in model.items] == ["a", "b"]
+    assert [i.name for i in model.items[0].children] == ["a1"]

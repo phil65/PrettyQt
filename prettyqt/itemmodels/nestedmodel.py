@@ -29,9 +29,13 @@ class NestedModel(itemmodels.ListMixin, itemmodels.ModelMixin, core.AbstractItem
     def flags(self, index: core.ModelIndex) -> constants.ItemFlag:
         if not index.isValid():
             return constants.NO_FLAGS
+        flags = self.DEFAULT_FLAGS
         if index.column() in self.SET_DATA:
-            return self.DEFAULT_FLAGS | constants.IS_EDITABLE
-        return self.DEFAULT_FLAGS
+            flags |= constants.IS_EDITABLE
+        # drag & drop (ListMixin) moves top-level rows only.
+        if not self._is_top_level(index.internalPointer()):
+            flags &= ~constants.DRAG_ENABLED
+        return flags
 
     def rowCount(self, parent: core.ModelIndex | None = None) -> int:
         parent = parent or core.ModelIndex()
