@@ -39,8 +39,20 @@ class QObjectPropertiesModel(core.AbstractTableModel):
 
     def __init__(self, qobject: core.QObject, **kwargs):
         self._qobject = qobject
-        self._metaobj = core.MetaObject(self._qobject.metaObject())
+        self._props = self._read_properties(qobject)
         super().__init__(**kwargs)
+
+    @staticmethod
+    def _read_properties(qobject: core.QObject) -> list[core.MetaProperty]:
+        """The object's properties, read once.
+
+        QMetaProperty copies stay valid; PySide6 shares the QMetaObject wrapper of a
+        class between its objects and invalidates it when one of them is deleted, so
+        a stored metaObject() would raise "already deleted" later (also for other
+        objects of the class).
+        """
+        metaobj = core.MetaObject(qobject.metaObject())
+        return [metaobj.get_property(i) for i in range(metaobj.propertyCount())]
 
     @classmethod
     def supports(cls, instance) -> bool:
@@ -49,7 +61,7 @@ class QObjectPropertiesModel(core.AbstractTableModel):
     def set_qobject(self, qobject):
         with self.reset_model():
             self._qobject = qobject
-            self._metaobj = core.MetaObject(self._qobject.metaObject())
+            self._props = self._read_properties(qobject)
 
     def columnCount(self, parent=None) -> int:
         return len(self.HEADER)
@@ -84,7 +96,7 @@ class QObjectPropertiesModel(core.AbstractTableModel):
     ):
         if not index.isValid():
             return None
-        prop = self._metaobj.get_property(index.row())
+        prop = self._props[index.row()]
         match role, index.column():
             case constants.BACKGROUND_ROLE, _:
                 return QtGui.QColor("lightblue") if prop.isUser() else None
@@ -146,7 +158,7 @@ class QObjectPropertiesModel(core.AbstractTableModel):
     ) -> bool:
         if not index.isValid():
             return False
-        prop = self._metaobj.get_property(index.row())
+        prop = self._props[index.row()]
         match role, index.column():
             case (constants.USER_ROLE, _) | (constants.EDIT_ROLE, 1):
                 try:
@@ -163,12 +175,12 @@ class QObjectPropertiesModel(core.AbstractTableModel):
         parent = parent or core.ModelIndex()
         if parent.column() > 0:
             return 0
-        return 0 if parent.isValid() else self._metaobj.propertyCount()
+        return 0 if parent.isValid() else len(self._props)
 
     def flags(self, index: core.QModelIndex) -> constants.ItemFlag:
         if not index.isValid():
             return super().flags(index)
-        prop = self._metaobj.get_property(index.row())
+        prop = self._props[index.row()]
         if index.column() == 1 and prop.isWritable():
             return super().flags(index) | constants.IS_EDITABLE
         return super().flags(index)

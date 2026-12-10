@@ -582,3 +582,21 @@ def test_hierarchy_view_drops_its_previous_model(qtbot):
     with qtbot.waitSignal(first.destroyed, timeout=1000):
         view.set_qobject(widgets.Widget())
     assert view.get_model(skip_proxies=True) is not first
+
+
+def test_properties_model_survives_metaobject_invalidation(qapp):
+    # PySide6 shares a class's QMetaObject wrapper between its objects and
+    # invalidates it when one of them is deleted through its parent.
+    inspected = widgets.PushButton("a")
+    model = itemmodels.QObjectPropertiesModel(inspected)
+    rows = model.rowCount()
+    parent = widgets.Widget()
+    other = widgets.PushButton("b", parent=parent)
+    other.metaObject()  # a wrapper for the shared meta object exists
+    delete_now(parent)
+    assert model.rowCount() == rows
+    read_all(model)
+    assert model.index(0, 0).data() == "objectName"
+    fresh = itemmodels.QObjectPropertiesModel(widgets.PushButton("c"))
+    assert fresh.rowCount() == rows
+    read_all(fresh)
