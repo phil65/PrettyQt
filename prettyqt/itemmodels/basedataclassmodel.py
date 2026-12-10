@@ -245,7 +245,8 @@ class BaseDataclassModel(core.AbstractTableModel):
             reason = describe_error(e)
             logger.warning("Could not set %r to %r: %s", field_name, value, reason)
             return False
-        self.dataChanged.emit(index, index)
+        # the whole row: other fields may depend on this one (computed fields).
+        self.update_row(index.row())
         return True
 
     def rowCount(self, parent: core.ModelIndex | None = None) -> int:

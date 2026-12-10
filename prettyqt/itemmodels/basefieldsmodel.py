@@ -128,7 +128,9 @@ class BaseFieldsModel(core.AbstractTableModel):
             reason = describe_error(e)
             logger.warning("Could not set %r to %r: %s", field_name, value, reason)
             return False
-        self.update_row(index.row())
+        # all values: other fields may depend on this one (computed fields).
+        last = self.index(len(self._field_names) - 1, 0)
+        self.dataChanged.emit(self.index(0, 0), last)
         return True
 
     def rowCount(self, parent: core.ModelIndex | None = None) -> int:

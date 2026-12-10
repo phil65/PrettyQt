@@ -2,6 +2,7 @@ from collections.abc import Sequence
 import logging
 
 import pydantic
+import pydantic.fields
 
 from prettyqt import itemmodels
 
@@ -12,7 +13,8 @@ logger = logging.getLogger(__name__)
 class PydanticModel(itemmodels.BaseDataclassModel):
     """Table model to display a list of [pydantic](https://www.pydantic.dev/) BaseModels.
 
-    Non-frozen fields can be edited.
+    Non-frozen fields can be edited. Computed fields (`@computed_field`) are shown as
+    read-only columns after the regular fields, also if they have a setter.
 
     !!! note
         This ItemModel only supports Pydantic v2 BaseModels.
@@ -32,13 +34,17 @@ class PydanticModel(itemmodels.BaseDataclassModel):
                 return False
 
     def get_fields(self) -> dict:
-        return getattr(self.Class, "model_fields", {})
+        fields = getattr(self.Class, "model_fields", {})
+        return fields | getattr(self.Class, "model_computed_fields", {})
 
     def _is_frozen(self) -> bool:
         return bool(getattr(self.Class, "model_config", {}).get("frozen"))
 
     def _is_writable(self, instance, field_name: str, value) -> bool:
-        return not (self._is_frozen() or self._fields[field_name].frozen)
+        field = self._fields[field_name]
+        if isinstance(field, pydantic.fields.ComputedFieldInfo):
+            return False
+        return not (self._is_frozen() or field.frozen)
 
 
 if __name__ == "__main__":

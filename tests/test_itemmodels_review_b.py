@@ -460,3 +460,84 @@ def test_validation_error_logs_warning(qapp, caplog, kind):
     assert not model.setData(model.index(0, 0), -5)
     assert item.a == 1
     assert_one_warning(caplog, "'a'", "-5", "ValidationError")
+
+
+# --- pydantic computed fields ---
+
+
+class WithComputed(pydantic.BaseModel):
+    a: int = 2
+
+    @pydantic.computed_field(description="twice a")
+    @property
+    def double(self) -> int:
+        return self.a * 2
+
+    @pydantic.computed_field
+    @property
+    def label(self) -> str:
+        return f"a={self.a}"
+
+    @label.setter
+    def label(self, value: str) -> None:
+        self.a = int(value.removeprefix("a="))
+
+
+def test_pydantic_model_shows_computed_fields_read_only(qapp, qtmodeltester, caplog):
+    item = WithComputed()
+    model = PydanticModel([item, WithComputed(a=1)])
+    qtmodeltester.check(model, force_py=True)
+    headers = [model.headerData(c, constants.HORIZONTAL) for c in range(3)]
+    assert headers == ["a", "double", "label"]
+    tooltip = constants.TOOLTIP_ROLE
+    assert model.headerData(1, constants.HORIZONTAL, tooltip) == "twice a"
+    assert model.headerData(2, constants.HORIZONTAL, tooltip) is None
+    assert model.index(0, 1).data() == "4"
+    assert model.index(0, 2).data() == "a=2"
+    assert model.flags(model.index(0, 0)) & constants.IS_EDITABLE
+    for column in (1, 2):
+        assert not model.flags(model.index(0, column)) & constants.IS_EDITABLE
+    caplog.set_level(logging.DEBUG, logger="prettyqt.itemmodels")
+    assert not model.setData(model.index(0, 1), 10)
+    assert not model.setData(model.index(0, 2), "a=7")  # has a setter, still refused
+    assert item.a == 2  # noqa: PLR2004
+    assert all("read-only" in r.getMessage() for r in caplog.records)
+    model.sort(1)
+    assert [i.a for i in model.items] == [1, 2]
+
+
+def test_pydantic_model_edit_refreshes_computed_columns(qapp, qtbot):
+    model = PydanticModel([WithComputed()])
+    with qtbot.wait_signal(model.dataChanged, timeout=100) as blocker:
+        assert model.setData(model.index(0, 0), 5)
+    top_left, bottom_right = blocker.args[:2]
+    assert (top_left.column(), bottom_right.column()) == (0, 2)
+    assert model.index(0, 1).data() == "10"
+
+
+def test_pydantic_fields_model_shows_computed_fields(qapp, qtbot, qtmodeltester, caplog):
+    item = WithComputed()
+    model = PydanticFieldsModel(item)
+    qtmodeltester.check(model, force_py=True)
+    names = [model.headerData(r, constants.VERTICAL) for r in range(3)]
+    assert names == ["a", "double", "label"]
+    tooltip = constants.TOOLTIP_ROLE
+    assert model.headerData(1, constants.VERTICAL, tooltip) == "twice a"
+    assert model.index(1, 0).data() == "4"
+    assert model.index(1, 1).data() == "int"  # return type
+    assert model.index(1, 2).data() == ""  # no default
+    assert model.index(1, 3).data(constants.CHECKSTATE_ROLE) == (
+        constants.CheckState.Checked  # frozen: can't be set
+    )
+    assert model.flags(model.index(0, 0)) & constants.IS_EDITABLE
+    for row in (1, 2):
+        assert not model.flags(model.index(row, 0)) & constants.IS_EDITABLE
+    caplog.set_level(logging.DEBUG, logger="prettyqt.itemmodels")
+    assert not model.setData(model.index(2, 0), "a=7")
+    assert item.a == 2  # noqa: PLR2004
+    # editing a field refreshes the value column of all rows (computed ones too)
+    with qtbot.wait_signal(model.dataChanged, timeout=100) as blocker:
+        assert model.setData(model.index(0, 0), 3)
+    top_left, bottom_right = blocker.args[:2]
+    assert (top_left.row(), bottom_right.row()) == (0, 2)
+    assert model.index(1, 0).data() == "6"

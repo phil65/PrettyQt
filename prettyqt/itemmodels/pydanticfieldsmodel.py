@@ -2,6 +2,7 @@ import logging
 from typing import TYPE_CHECKING, ClassVar
 
 import pydantic
+import pydantic.fields
 
 from prettyqt import constants, gui, itemmodels
 
@@ -18,7 +19,9 @@ class PydanticFieldsModel(itemmodels.BaseFieldsModel):
 
     More information about pydantic can be found [here][https://www.pydantic.dev/].
 
-    Frozen BaseModels / frozen fields read-only.
+    Frozen BaseModels / frozen fields read-only. Computed fields (`@computed_field`)
+    are shown as read-only rows after the regular fields (type column: their return
+    type, "Frozen" checked as they can't be set, also if they have a setter).
 
     !!! note
         This ItemModel only supports Pydantic v2 BaseModels.
@@ -42,7 +45,8 @@ class PydanticFieldsModel(itemmodels.BaseFieldsModel):
         return isinstance(instance, pydantic.BaseModel)
 
     def get_fields(self, instance: pydantic.BaseModel):
-        return type(instance).model_fields
+        cls = type(instance)
+        return cls.model_fields | cls.model_computed_fields
 
     def data(  # noqa: PLR0911
         self,
@@ -54,19 +58,22 @@ class PydanticFieldsModel(itemmodels.BaseFieldsModel):
         field_name = self._field_names[index.row()]
         field = self._fields[field_name]
         value = getattr(self._instance, field_name)
+        computed = isinstance(field, pydantic.fields.ComputedFieldInfo)
         match role, index.column():
             case _, 0:
                 return self._get_value_data(value, role)
             case constants.DISPLAY_ROLE, 1:
-                return self._to_display(field.annotation)
+                return self._to_display(
+                    field.return_type if computed else field.annotation
+                )
             case constants.FONT_ROLE, 1:
                 font = gui.QFont()
                 font.setItalic(True)
                 return font
             case constants.DISPLAY_ROLE, 2:
-                return self._to_display(field.default)
+                return "" if computed else self._to_display(field.default)
             case constants.CHECKSTATE_ROLE, 3:
-                return self.to_checkstate(bool(field.frozen))
+                return self.to_checkstate(computed or bool(field.frozen))
             case constants.DISPLAY_ROLE, 4:
                 return field.alias or ""
             case constants.CHECKSTATE_ROLE, 5:
@@ -76,10 +83,10 @@ class PydanticFieldsModel(itemmodels.BaseFieldsModel):
         return None
 
     def _is_writable(self, field_name: str):
-        model_frozen = self._instance.model_config.get("frozen")
-        field_frozen = self._fields[field_name].frozen
-        frozen = model_frozen or field_frozen
-        return not frozen
+        field = self._fields[field_name]
+        if isinstance(field, pydantic.fields.ComputedFieldInfo):
+            return False
+        return not (self._instance.model_config.get("frozen") or field.frozen)
 
 
 if __name__ == "__main__":
