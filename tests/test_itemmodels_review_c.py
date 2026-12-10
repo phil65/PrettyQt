@@ -236,3 +236,13 @@ def test_lxml_xpath_finds_unfetched_nodes_with_visible_root(qapp):
     assert [i.data() for i in indexes] == ["e"]
     assert indexes[0].parent().data() == "c"
     assert indexes[0].parent().parent() == model.index(0, 0)
+
+
+# TupleTreeModel
+
+
+def test_tupletree_header_data_out_of_range(qapp):
+    model = itemmodels.TupleTreeModel({("a", "b"): "x"})
+    assert model.headerData(0, constants.HORIZONTAL) == "Name"
+    assert model.headerData(1, constants.HORIZONTAL) is None
+    assert model.headerData(-1, constants.HORIZONTAL) is None

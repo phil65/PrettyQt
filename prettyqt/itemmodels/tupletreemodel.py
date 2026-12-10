@@ -44,7 +44,9 @@ class TupleTreeModel(itemmodels.TreeModel):
         role: constants.ItemDataRole = constants.DISPLAY_ROLE,
     ) -> str | None:
         match orientation, role, section:
-            case constants.HORIZONTAL, constants.DISPLAY_ROLE, _:
+            case constants.HORIZONTAL, constants.DISPLAY_ROLE, _ if (
+                0 <= section < len(self.HEADER)
+            ):
                 return self.HEADER[section]
         return None
 
