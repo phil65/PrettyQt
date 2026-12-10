@@ -809,6 +809,8 @@ def test_filetree_root_maps_through_proxies(qtbot, tmp_path):
     assert root.model() is tree.model()
     role = widgets.FileSystemModel.Roles.FilePathRole
     assert root.data(role) == str(tmp_path / "a")
+    # a hidden view fetches nothing: show it, like the other FileTree tests
+    tree.show()
     wait_for_rows(qtbot, tree, root, 3)
 
 
