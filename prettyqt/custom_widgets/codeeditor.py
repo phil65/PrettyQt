@@ -245,10 +245,11 @@ class CodeEditor(widgets.PlainTextEdit):
         doc = self.document()
         for line in sorted(self._markers):
             block = doc.findBlockByNumber(line - 1)
-            if not block.isValid():
+            color = self._marker_color(line, 50)
+            if not block.isValid() or color is None:
                 continue
             selection = widgets.QTextEdit.ExtraSelection()
-            selection.format.setBackground(self._marker_color(line, 50))
+            selection.format.setBackground(color)
             prop = gui.QTextFormat.Property.FullWidthSelection
             selection.format.setProperty(prop, True)
             selection.cursor = gui.QTextCursor(block)
