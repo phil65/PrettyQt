@@ -147,9 +147,11 @@ Look at a widget instead of guessing: everything runs headless (`QT_QPA_PLATFORM
   read-only data only: test editing (`setData`/`flags`), inserts/removes and their signals
   separately (`qtbot.waitSignal`, `prettyqt.test.SignalSpy`).
   `prettyqt.test.AbstractItemModelTester(model)` runs the same checks live in a demo.
-- Model contents as text: `model.iter_tree()` (all indexes of column 0, depth-first),
-  `model.get_table_data()` (display values of the top-level rows, with headers),
-  `model.to_dataframe()` (pandas).
+- Model contents as text: `prettyqt.debugging.dump_model(model_or_view)` prints the rows
+  indented by level, with headers; options `roles=["display", "edit", "checkstate"]`,
+  `flags=True`, `fetch_more=True` (lazy models), `max_depth`, `max_rows`. Given a view it
+  uses the view's root index and visible columns. Use it in tests and when debugging models
+  instead of guessing from a screenshot.
 
 ## Pitfalls
 

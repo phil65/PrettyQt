@@ -20,6 +20,7 @@ from .inspector import (
     wait_until,
 )
 from .messagehandler import MessageHandler
+from .modeldump import dump_model
 from .qobjectdetailsdialog import QObjectDetailsDialog
 from .stalker import Stalker
 from .tracebackdialog import TracebackDialog
@@ -198,6 +199,7 @@ __all__ = [
     "UIInspector",
     "capture",
     "default_ignore_zero_size",
+    "dump_model",
     "ensure_offscreen",
     "find_widget",
     "inspect_tree",
