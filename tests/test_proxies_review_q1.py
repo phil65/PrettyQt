@@ -233,3 +233,116 @@ def test_icon_size_setter_signals_and_takes_size_types(qapp):
     assert logical_size(pixmap) == core.QSize(16, 16)
     meta = proxy.metaObject()
     assert meta.property(meta.indexOfProperty("icon_size")).hasNotifySignal()
+
+
+# SliceCheckableProxyModel / SliceCheckableTreeProxyModel
+
+CHECKED = constants.CheckState.Checked
+UNCHECKED = constants.CheckState.Unchecked
+PARTIAL = constants.CheckState.PartiallyChecked
+
+
+def checked_names(proxy) -> list[str]:
+    return [
+        proxy.index(row, 0).data()
+        for row in range(proxy.rowCount())
+        if proxy.index(row, 0).data(constants.CHECKSTATE_ROLE) == CHECKED
+    ]
+
+
+def test_checkable_states_follow_rows_when_rows_are_inserted_and_removed():
+    source = make_table()
+    proxy = itemmodels.SliceCheckableProxyModel(indexer=0)
+    proxy.setSourceModel(source)
+    assert proxy.setData(proxy.index(2, 0), CHECKED, constants.CHECKSTATE_ROLE)
+    assert checked_names(proxy) == ["name2"]
+    source.insertRow(0, [gui.StandardItem("new"), gui.StandardItem("x")])
+    assert checked_names(proxy) == ["name2"]
+    source.removeRow(0)
+    source.removeRow(0)
+    assert checked_names(proxy) == ["name2"]
+    # the checked row goes away: its state does not move to its successor
+    source.removeRow(1)
+    assert checked_names(proxy) == []
+    source.insertRow(1, [gui.StandardItem("other"), gui.StandardItem("x")])
+    assert checked_names(proxy) == []
+
+
+def test_checkable_states_follow_rows_when_the_source_sorts():
+    source = make_table()
+    proxy = itemmodels.SliceCheckableProxyModel(indexer=0)
+    proxy.setSourceModel(source)
+    proxy.setData(proxy.index(0, 0), CHECKED, constants.CHECKSTATE_ROLE)
+    source.sort(0, constants.DESCENDING)
+    assert proxy.index(3, 0).data() == "name0"
+    assert checked_names(proxy) == ["name0"]
+
+
+def test_checkable_states_are_cleared_on_reset():
+    source = make_table()
+    proxy = itemmodels.SliceCheckableProxyModel(indexer=0)
+    proxy.setSourceModel(source)
+    proxy.setData(proxy.index(0, 0), CHECKED, constants.CHECKSTATE_ROLE)
+    source.clear()
+    for i in range(2):
+        source.appendRow([gui.StandardItem(f"fresh{i}")])
+    assert checked_names(proxy) == []
+
+
+def test_checkable_signals_and_flags():
+    source = make_table()
+    proxy = itemmodels.SliceCheckableProxyModel(indexer=(slice(1, None), 0))
+    proxy.setSourceModel(source)
+    assert not proxy.flags(proxy.index(0, 0)) & constants.IS_CHECKABLE
+    assert proxy.flags(proxy.index(1, 0)) & constants.IS_CHECKABLE
+    assert not proxy.flags(proxy.index(1, 1)) & constants.IS_CHECKABLE
+    assert proxy.index(1, 0).data(constants.CHECKSTATE_ROLE) == UNCHECKED
+    assert proxy.index(0, 0).data(constants.CHECKSTATE_ROLE) is None
+    rec = Recorder(proxy)
+    states = []
+    proxy.checkstate_changed.connect(lambda index, checked: states.append(checked))
+    proxy.setData(proxy.index(1, 0), 2, constants.CHECKSTATE_ROLE)  # views pass ints
+    proxy.setData(proxy.index(1, 0), CHECKED, constants.CHECKSTATE_ROLE)
+    proxy.setData(proxy.index(1, 0), UNCHECKED, constants.CHECKSTATE_ROLE)
+    assert states == [True, False]
+    role = role_value(constants.CHECKSTATE_ROLE)
+    assert rec.changed == [((1, 0), (1, 0), [role])] * 2
+
+
+def make_tree() -> gui.StandardItemModel:
+    """Two parents with two children each; column 1 carries children too."""
+    model = gui.StandardItemModel()
+    for p in range(2):
+        parent = [gui.StandardItem(f"p{p}"), gui.StandardItem(f"p{p}b")]
+        for c in range(2):
+            parent[0].appendRow([gui.StandardItem(f"c{p}{c}"), gui.StandardItem("x")])
+        model.appendRow(parent)
+    return model
+
+
+def test_checkable_tree_parent_state_in_a_column_other_than_zero():
+    source = make_tree()
+    proxy = itemmodels.SliceCheckableTreeProxyModel(indexer=1)
+    proxy.setSourceModel(source)
+    role = constants.CHECKSTATE_ROLE
+    parent = proxy.index(0, 0)
+    proxy.setData(proxy.index(0, 1, parent), CHECKED, role)
+    assert proxy.index(0, 1).data(role) == PARTIAL
+    proxy.setData(proxy.index(1, 1, parent), CHECKED, role)
+    assert proxy.index(0, 1).data(role) == CHECKED
+    # checking the parent checks its children in the same column
+    proxy.setData(proxy.index(1, 1), CHECKED, role)
+    assert proxy.index(0, 1, proxy.index(1, 0)).data(role) == CHECKED
+
+
+def test_checkable_tree_states_follow_rows():
+    source = make_tree()
+    proxy = itemmodels.SliceCheckableTreeProxyModel(indexer=0)
+    proxy.setSourceModel(source)
+    role = constants.CHECKSTATE_ROLE
+    proxy.setData(proxy.index(1, 0), CHECKED, role)
+    source.insertRow(0, [gui.StandardItem("new")])
+    assert proxy.index(2, 0).data() == "p1"
+    assert proxy.index(2, 0).data(role) == CHECKED
+    assert proxy.index(0, 0, proxy.index(2, 0)).data(role) == CHECKED
+    assert proxy.index(1, 0).data(role) == UNCHECKED

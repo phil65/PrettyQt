@@ -6,6 +6,62 @@ from prettyqt import constants, core, itemmodels
 
 logger = logging.getLogger(__name__)
 
+# signals after which the stored positions of the persistent indexes can differ
+_STRUCTURE_SIGNALS = (
+    "rowsInserted",
+    "rowsRemoved",
+    "rowsMoved",
+    "columnsInserted",
+    "columnsRemoved",
+    "columnsMoved",
+    "layoutChanged",
+    "modelReset",
+)
+
+
+class _CheckStates[T]:
+    """Check states of a model's indexes which stay with their rows.
+
+    Looked up by position key (fast, for data()), kept as persistent indexes, and
+    re-keyed after every structure change of the model: states move with their
+    rows on inserts, removals, moves and sorting; removed rows and resets drop them.
+    """
+
+    def __init__(self, model: core.AbstractItemModelMixin):
+        self._model = model
+        self._states: dict[tuple, tuple[core.QPersistentModelIndex, T]] = {}
+        for name in _STRUCTURE_SIGNALS:
+            getattr(model, name).connect(self._rekey)
+
+    def _key(self, index: core.ModelIndex) -> tuple:
+        return self._model.get_index_key(index, include_column=True)
+
+    def get(self, index: core.ModelIndex, default: T) -> T:
+        entry = self._states.get(self._key(index))
+        return default if entry is None else entry[1]
+
+    def set(self, index: core.ModelIndex, value: T):
+        self._states[self._key(index)] = (core.QPersistentModelIndex(index), value)
+
+    def discard(self, index: core.ModelIndex):
+        self._states.pop(self._key(index), None)
+
+    def _rekey(self, *_args):
+        states = {}
+        for persistent, value in self._states.values():
+            if not persistent.isValid():  # its row was removed (or the model reset)
+                continue
+            row, column, parent = (
+                persistent.row(),
+                persistent.column(),
+                persistent.parent(),
+            )
+            states[self._key(self._model.index(row, column, parent))] = (
+                persistent,
+                value,
+            )
+        self._states = states
+
 
 class SliceCheckableProxyModel(itemmodels.SliceIdentityProxyModel):
     """Proxy model to make a model checkable.
@@ -32,7 +88,7 @@ class SliceCheckableProxyModel(itemmodels.SliceIdentityProxyModel):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self._checked: set[tuple[tuple[int, int] | int, ...]] = set()
+        self._checked: _CheckStates[bool] = _CheckStates(self)
 
     def flags(self, index: core.ModelIndex) -> constants.ItemFlag:
         if not index.isValid():
@@ -47,8 +103,7 @@ class SliceCheckableProxyModel(itemmodels.SliceIdentityProxyModel):
         role: constants.ItemDataRole = constants.DISPLAY_ROLE,
     ):
         if role == constants.CHECKSTATE_ROLE and self.indexer_contains(index):
-            key = self.get_index_key(index, include_column=True)
-            return self.to_checkstate(key in self._checked)
+            return self.to_checkstate(self._checked.get(index, False))
         return super().data(index, role)
 
     def setData(
@@ -58,14 +113,13 @@ class SliceCheckableProxyModel(itemmodels.SliceIdentityProxyModel):
         role: constants.ItemDataRole = constants.EDIT_ROLE,
     ) -> bool:
         if role == constants.CHECKSTATE_ROLE and self.indexer_contains(index):
-            key = self.get_index_key(index, include_column=True)
             checked = self.from_checkstate(value)
-            if checked == (key in self._checked):
+            if checked == self._checked.get(index, False):
                 return True
             if checked:
-                self._checked.add(key)
+                self._checked.set(index, True)
             else:
-                self._checked.discard(key)
+                self._checked.discard(index)
             self.dataChanged.emit(index, index, [constants.CHECKSTATE_ROLE])
             self.checkstate_changed.emit(index, checked)
             return True
@@ -100,7 +154,7 @@ class SliceCheckableTreeProxyModel(itemmodels.SliceIdentityProxyModel):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self._checked: dict[tuple[tuple[int, int] | int, ...], constants.CheckState] = {}
+        self._checked: _CheckStates[constants.CheckState] = _CheckStates(self)
 
     def flags(self, index: core.ModelIndex) -> constants.ItemFlag:
         if not index.isValid():
@@ -116,8 +170,7 @@ class SliceCheckableTreeProxyModel(itemmodels.SliceIdentityProxyModel):
         role: constants.ItemDataRole = constants.DISPLAY_ROLE,
     ):
         if role == constants.CHECKSTATE_ROLE and self.indexer_contains(index):
-            key = self.get_index_key(index, include_column=True)
-            return self._checked.get(key, constants.CheckState.Unchecked)
+            return self._checked.get(index, constants.CheckState.Unchecked)
         return super().data(index, role)
 
     def setData(
@@ -137,10 +190,9 @@ class SliceCheckableTreeProxyModel(itemmodels.SliceIdentityProxyModel):
         return super().setData(index, value, role)
 
     def _set_state(self, index: core.ModelIndex, state: constants.CheckState):
-        key = self.get_index_key(index, include_column=True)
-        if self._checked.get(key, constants.CheckState.Unchecked) == state:
+        if self._checked.get(index, constants.CheckState.Unchecked) == state:
             return
-        self._checked[key] = state
+        self._checked.set(index, state)
         self.dataChanged.emit(index, index, [constants.CHECKSTATE_ROLE])
         self.checkstate_changed.emit(index, state)
 
@@ -156,8 +208,7 @@ class SliceCheckableTreeProxyModel(itemmodels.SliceIdentityProxyModel):
         updated (partially checked if needed).
         """
         if state is None:
-            key = self.get_index_key(index, include_column=True)
-            current = self._checked.get(key, constants.CheckState.Unchecked)
+            current = self._checked.get(index, constants.CheckState.Unchecked)
             state = (
                 constants.CheckState.Unchecked
                 if current == constants.CheckState.Checked
@@ -174,10 +225,12 @@ class SliceCheckableTreeProxyModel(itemmodels.SliceIdentityProxyModel):
         column = index.column()
         parent = index.parent()
         while parent.isValid():
-            parent = parent.sibling(parent.row(), column)
+            # children hang below column 0, their states sit in our column
+            parent = parent.siblingAtColumn(0)
             children = [
                 self.index(row, column, parent) for row in range(self.rowCount(parent))
             ]
+            parent = parent.siblingAtColumn(column)
             states = {self.data(child, constants.CHECKSTATE_ROLE) for child in children}
             if states == {constants.CheckState.Checked}:
                 val = constants.CheckState.Checked
