@@ -35,7 +35,7 @@ class SelectionMixin(_SelectionBase):
     ) -> bool:
         if not index.isValid():
             return False
-        if role == constants.CHECKSTATE_ROLE:
+        if role == constants.CHECKSTATE_ROLE and index.column() in self.CHECKSTATE:
             name = self._get_selection_id(index)
             self.selected[name] = value is True or value in (
                 constants.CheckState.Checked,
@@ -52,7 +52,7 @@ class SelectionMixin(_SelectionBase):
     ):
         if not index.isValid():
             return None
-        if role == constants.CHECKSTATE_ROLE and index.column() == 0:
+        if role == constants.CHECKSTATE_ROLE and index.column() in self.CHECKSTATE:
             name = self._get_selection_id(index)
             selected = self.selected.get(name, False)
             if name not in self.selected:

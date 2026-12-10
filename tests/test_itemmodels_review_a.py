@@ -133,3 +133,50 @@ def test_listmixin_setitem_out_of_range(qapp):
         model[-5] = Item("x")
     model[-1] = Item("z")
     assert model.items[0].name == "z"
+
+
+class _TableModel(core.AbstractTableModel):
+    def __init__(self):
+        super().__init__()
+        self._items = ["a", "b"]
+
+    def rowCount(self, parent=None):
+        return 0 if parent is not None and parent.isValid() else len(self._items)
+
+    def columnCount(self, parent=None):
+        return 2
+
+    def data(self, index, role=constants.DISPLAY_ROLE):
+        if index.isValid() and role in (constants.DISPLAY_ROLE, constants.USER_ROLE):
+            return self._items[index.row()]
+        return None
+
+    def setData(self, index, value, role=constants.EDIT_ROLE):
+        return False
+
+
+class _SelectionModel(itemmodels.SelectionMixin, _TableModel):
+    """Checkable via SelectionMixin in column 1 only."""
+
+    CHECKSTATE: ClassVar = {1: lambda x: x}
+
+
+def test_selection_mixin_checkstate_column(qapp):
+    model = _SelectionModel()
+    col0, col1 = model.index(0, 0), model.index(0, 1)
+    assert model.flags(col1) & constants.IS_CHECKABLE
+    assert not model.flags(col0) & constants.IS_CHECKABLE
+    # only checkable columns report a check state
+    assert model.data(col0, constants.CHECKSTATE_ROLE) is None
+    assert model.data(col1, constants.CHECKSTATE_ROLE) == constants.CheckState.Unchecked
+    assert model.setData(col1, constants.CheckState.Checked, constants.CHECKSTATE_ROLE)
+    assert model.data(col1, constants.CHECKSTATE_ROLE) == constants.CheckState.Checked
+    assert model.selected == {"a": True}
+    # other rows are not affected
+    assert model.data(model.index(1, 1), constants.CHECKSTATE_ROLE) == (
+        constants.CheckState.Unchecked
+    )
+    # non-checkable column: not handled by the mixin
+    checked = constants.CheckState.Checked
+    assert not model.setData(col0, checked, constants.CHECKSTATE_ROLE)
+    assert None not in model.selected
