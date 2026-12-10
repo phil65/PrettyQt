@@ -40,7 +40,7 @@ def make_filter_table(qtbot, data: dict, width: int = 400):
     view.setHorizontalHeader(header)
     header.set_editors_visible(True)
     host.show()
-    return view, header
+    return host, view, header
 
 
 def editors_aligned(header) -> bool:
@@ -64,7 +64,7 @@ def assert_editors_aligned(header):
 
 
 def test_filterheader_reserves_no_space_while_editors_hidden(qtbot):
-    _view, header = make_filter_table(qtbot, dict(a=["x", "y"], b=["z", "w"]))
+    _host, _view, header = make_filter_table(qtbot, dict(a=["x", "y"], b=["z", "w"]))
     qtbot.wait(1)
     with_editors = header.height()
     header.set_editors_visible(False)
@@ -76,7 +76,7 @@ def test_filterheader_reserves_no_space_while_editors_hidden(qtbot):
 
 def test_filterheader_editors_follow_moved_hidden_and_scrolled_sections(qtbot):
     data = {f"c{i}": [f"v{i}{j}" for j in range(3)] for i in range(8)}
-    view, header = make_filter_table(qtbot, data)
+    _host, view, header = make_filter_table(qtbot, data)
     qtbot.waitUntil(lambda: editors_aligned(header), timeout=1000)
     view.h_scrollbar.setValue(150)
     assert_editors_aligned(header)  # right away
@@ -92,7 +92,7 @@ def test_filterheader_editors_follow_moved_hidden_and_scrolled_sections(qtbot):
 
 
 def test_filterheader_follows_column_count_changes(qtbot):
-    view, header = make_filter_table(qtbot, dict(a=["x", "y"], b=["z", "w"]))
+    _host, view, header = make_filter_table(qtbot, dict(a=["x", "y"], b=["z", "w"]))
     model = view.get_model(skip_proxies=True)
     model.insertColumn(2)
     assert len(header._editors) == 3  # noqa: PLR2004
@@ -103,7 +103,7 @@ def test_filterheader_follows_column_count_changes(qtbot):
 
 
 def test_filterheader_keeps_filtering_after_set_model(qtbot):
-    view, header = make_filter_table(qtbot, dict(a=["x", "y"], b=["z", "w"]))
+    _host, view, header = make_filter_table(qtbot, dict(a=["x", "y"], b=["z", "w"]))
     new = gui.StandardItemModel.from_dict(dict(name=["apple", "banana"]))
     view.set_model(new)
     assert view.get_model(skip_proxies=True) is new
@@ -158,7 +158,7 @@ def test_filterheader_bool_filters(qtbot):
 
 def test_filterheader_clear_filters(qtbot):
     data = dict(name=["a", "b"], num=[1, 2], flag=[True, False], obj=[[1], [2]])
-    view, header = make_filter_table(qtbot, data)
+    _host, view, header = make_filter_table(qtbot, data)
     line, num, combo, _placeholder = header._editors
     line.set_value("a")
     combo.setCurrentIndex(1)
@@ -228,3 +228,59 @@ def test_logrecordtableview_detaches_from_its_loggers_when_deleted(qtbot):
     assert handler in log.handlers
     delete_now(view)
     assert handler not in log.handlers
+
+
+# --- QObjectPropertiesTableView ---
+
+
+def test_properties_view_leaves_no_children_on_inspected_objects(qtbot):
+    view = custom_widgets.QObjectPropertiesTableView()
+    qtbot.addWidget(view)
+    first = widgets.Widget()
+    second = widgets.Widget()
+    view.set_qobject(first)
+    view.set_qobject(second)
+    view.set_qobject(first)
+    # inspecting must not change the inspected object tree
+    assert first.children() == []
+    assert second.children() == []
+    view.unhook()
+    assert first.children() == []
+
+
+def test_properties_view_drops_its_previous_model(qtbot):
+    view = custom_widgets.QObjectPropertiesTableView()
+    qtbot.addWidget(view)
+    view.set_qobject(widgets.Widget())
+    first = view.get_model(skip_proxies=True)
+    with qtbot.waitSignal(first.destroyed, timeout=1000):
+        view.set_qobject(widgets.Widget())
+
+
+def test_properties_view_still_follows_the_inspected_object(qtbot):
+    view = custom_widgets.QObjectPropertiesTableView()
+    qtbot.addWidget(view)
+    first = widgets.Widget()
+    second = widgets.Widget()
+    view.set_qobject(first)
+    view.set_qobject(second)
+    model = view.get_model(skip_proxies=True)
+    with qtbot.waitSignal(model.layoutChanged, timeout=1000):
+        second.setObjectName("renamed")
+    second.show()
+    with qtbot.waitSignal(model.layoutChanged, timeout=1000):
+        second.resize(321, 123)
+    # the first object is not watched any more
+    with qtbot.assertNotEmitted(model.layoutChanged, wait=10):
+        first.setObjectName("other")
+
+
+def test_properties_view_switches_from_a_deleted_object(qtbot):
+    view = custom_widgets.QObjectPropertiesTableView()
+    qtbot.addWidget(view)
+    gone = widgets.Widget()
+    view.set_qobject(gone)
+    delete_now(gone)
+    view.set_qobject(widgets.Widget())
+    view.unhook()
+    assert view.event_catcher is None
