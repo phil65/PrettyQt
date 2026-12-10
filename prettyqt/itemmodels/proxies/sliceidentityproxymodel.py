@@ -59,41 +59,47 @@ class SliceIdentityProxyModel(core.IdentityProxyModel):
         self,
         roles: list[int] | None = None,
         indexers: list[tuple[slice, slice]] | None = None,
+        *,
+        recursive: bool = True,
     ):
         """Emit dataChanged for the area of given indexers (default: current one).
 
         One signal per tree level, spanning the rows and columns of all given
-        indexers. Tree levels are walked through all rows which have children.
+        indexers. Child levels are found by checking every row for children
+        (O(rows), skipped for table and list models and with recursive=False;
+        views repaint the whole viewport for a dataChanged range anyway).
         """
-        if not self._slice_ready or self.sourceModel() is None:
+        source = self.sourceModel()
+        if not self._slice_ready or source is None:
             return
+        flat = isinstance(source, core.QAbstractTableModel | core.QAbstractListModel)
         indexers = indexers or [self._indexer]
         roles = self._slice_roles() if roles is None else roles
-        parents = [core.ModelIndex()]
-        while parents:
-            parent = parents.pop()
+        source_parents = [core.ModelIndex()]  # walked in the source (faster)
+        while source_parents:
+            source_parent = source_parents.pop()
+            parent = self.mapFromSource(source_parent)
             row_count = self.rowCount(parent)
             col_count = self.columnCount(parent)
             if row_count == 0 or col_count == 0:
                 continue
             rows = [range(*r.indices(row_count)) for r, _ in indexers]
             cols = [range(*c.indices(col_count)) for _, c in indexers]
-            rows = [r for r in rows if r]
-            cols = [c for c in cols if c]
-            if rows and cols:
+            # first and last value of a range are its bounds (min() would iterate)
+            row_bounds = [b for r in rows if r for b in (r[0], r[-1])]
+            col_bounds = [b for c in cols if c for b in (c[0], c[-1])]
+            if row_bounds and col_bounds:
                 self.dataChanged.emit(
-                    self.index(
-                        min(min(r) for r in rows), min(min(c) for c in cols), parent
-                    ),
-                    self.index(
-                        max(max(r) for r in rows), max(max(c) for c in cols), parent
-                    ),
+                    self.index(min(row_bounds), min(col_bounds), parent),
+                    self.index(max(row_bounds), max(col_bounds), parent),
                     roles,
                 )
-            parents.extend(
+            if not recursive or flat:
+                break
+            source_parents.extend(
                 idx
-                for row in range(row_count)
-                if self.hasChildren(idx := self.index(row, 0, parent))
+                for row in range(source.rowCount(source_parent))
+                if source.hasChildren(idx := source.index(row, 0, source_parent))
             )
 
     @contextlib.contextmanager
