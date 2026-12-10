@@ -34,6 +34,11 @@ class TreeModel(core.AbstractItemModel):
     Subclasses can override TreeModel.TreeItem if a child TreeItem class should be used
     for the root.
 
+    Each item caches its row, so parent() is O(1) even below very wide nodes. Change
+    the children with `append_child()`, `insert_children()`, `remove_children()` or
+    `set_children()`, which keep the cache current. Editing `item.children` directly
+    still gives correct rows (the cache is validated), but costs a renumbering.
+
     """
 
     TreeItem = TreeItem

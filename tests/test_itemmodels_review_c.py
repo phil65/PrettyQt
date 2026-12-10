@@ -262,3 +262,166 @@ def test_treemodel_fetchmore_from_a_slot_does_not_fetch_twice(qapp):
     model.rowsAboutToBeInserted.disconnect(fetch_again)
     assert calls == [(0, 0)]
     assert model.rowCount(root) == 1
+
+
+# TreeItem row cache
+
+
+def _walk(model, parent=None):
+    """Yield (index, parent) for every fetched row below parent, in all columns."""
+    parent = parent if parent is not None else model.index(-1, -1)
+    for row in range(model.rowCount(parent)):
+        for col in range(model.columnCount(parent)):
+            index = model.index(row, col, parent)
+            yield index, parent
+        yield from _walk(model, model.index(row, 0, parent))
+
+
+def _check_tree(model):
+    """parent() and index() agree for every fetched row; rows match the item lists."""
+    count = 0
+    for index, parent in _walk(model):
+        assert index.isValid()
+        assert model.parent(index) == parent
+        item = model.data_by_index(index)
+        assert model.index_for_item(item, index.column()) == index
+        parent_item = model.data_by_index(parent)
+        assert parent_item.children[index.row()] is item
+        assert item.row() == index.row()
+        count += 1
+    return count
+
+
+def _items(*names):
+    return [itemmodels.TreeModel.TreeItem(obj=name) for name in names]
+
+
+def _rows(node):
+    return [(child.obj, child.row()) for child in node.children]
+
+
+def test_node_row_follows_child_api_edits():
+    root = itemmodels.TreeModel.TreeItem(obj="root")
+    for item in _items("a", "b", "c"):
+        root.append_child(item)
+    assert _rows(root) == [("a", 0), ("b", 1), ("c", 2)]
+    root.insert_children(1, _items("x", "y"))
+    assert _rows(root) == [("a", 0), ("x", 1), ("y", 2), ("b", 3), ("c", 4)]
+    root.insert_children(-1, _items("z"))  # like list slicing: before the last
+    assert _rows(root) == [
+        ("a", 0),
+        ("x", 1),
+        ("y", 2),
+        ("b", 3),
+        ("z", 4),
+        ("c", 5),
+    ]
+    removed = root.remove_children(1, 2)
+    assert [i.obj for i in removed] == ["x", "y"]
+    assert _rows(root) == [("a", 0), ("b", 1), ("z", 2), ("c", 3)]
+    root.set_children(list(reversed(root.children)))
+    assert _rows(root) == [("c", 0), ("z", 1), ("b", 2), ("a", 3)]
+    assert all(child.parent_item is root for child in root.children)
+    assert root.row() == 0
+
+
+def test_node_row_survives_direct_children_edits():
+    root = itemmodels.TreeModel.TreeItem(obj="root")
+    for item in _items("a", "b", "c", "d"):
+        root.append_child(item)
+    [new] = _items("new")
+    new.parent_item = root
+    root.children.insert(0, new)
+    assert _rows(root) == [("new", 0), ("a", 1), ("b", 2), ("c", 3), ("d", 4)]
+    del root.children[1]
+    root.children.reverse()
+    assert _rows(root) == [("d", 0), ("c", 1), ("b", 2), ("new", 3)]
+    root.children = root.children[2:]
+    assert _rows(root) == [("b", 0), ("new", 1)]
+    [orphan] = _items("orphan")
+    orphan.parent_item = root  # claims a parent which does not list it
+    with pytest.raises(ValueError):  # noqa: PT011
+        orphan.row()
+
+
+class _NoSearchList(list):
+    def index(self, *args):
+        raise AssertionError("row() searched the sibling list")
+
+
+def test_treemodel_parent_uses_the_cached_row(qapp):
+    model = itemmodels.JsonModel([[i] for i in range(1000)])
+    root = model.index(0, 0)
+    model.fetchMore(root)
+    last = model.index(999, 0, root)
+    model.fetchMore(last)
+    child = model.index(0, 0, last)
+    root_item = model.data_by_index(root)
+    root_item.children = _NoSearchList(root_item.children)
+    assert model.parent(child) == last
+    assert model.index_for_item(model.data_by_index(last)) == last
+
+
+def test_treemodel_row_cache_direct_edits_and_reset(qapp, qtmodeltester):
+    model = itemmodels.JsonModel({"a": [1, 2, 3], "b": {"c": 4}, "d": 5})
+    _children(model, model.index(0, 0))
+    for row in range(2):
+        _children(model, model.index(row, 0, model.index(0, 0)))
+    qtmodeltester.check(model, force_py=True)
+    root_item = model.data_by_index(model.index(0, 0))
+    with model.reset_model():  # a subclass editing the lists without the node API
+        root_item.children.reverse()
+        a_item = root_item.children[-1]
+        del a_item.children[0]
+        [extra] = [model.TreeItem(obj=c.obj) for c in a_item.children[:1]]
+        extra.parent_item = a_item
+        a_item.children.append(extra)
+    assert _check_tree(model) == 8 * model.columnCount()
+    root = model.index(0, 0)
+    assert [model.index(i, 0, root).data() for i in range(3)] == ["d", "b", "a"]
+    qtmodeltester.check(model, force_py=True)
+
+
+def test_pyobj_refresh_tree_keeps_rows_current(qapp):
+    data = {"a": 1, "b": [1, 2, 3], "c": 3}
+    model = itemmodels.PythonObjectTreeModel([data])
+    # the list's row 0 is the dict: fetch its children and those of "b"
+    model.fetchMore(model.index(0, 0))
+    d = model.index(0, 0)
+    b = next(
+        model.index(i, 0, d)
+        for i in range(model.rowCount(d))
+        if model.index(i, 0, d).data() == "b"
+    )
+    model.fetchMore(b)
+    # (no qtmodeltester: it would fetch the endless attribute tree)
+    before = _check_tree(model)
+    del data["a"]
+    data["aa"] = 0
+    data["b"].insert(0, 0)
+    model.refresh_tree()
+    assert _check_tree(model) == before + model.columnCount()
+    names = [model.index(i, 0, d).data() for i in range(model.rowCount(d))]
+    assert names[:3] == ["b", "c", "aa"]
+
+
+def test_fsspec_sort_and_remove_keep_rows_current(qapp, qtmodeltester):
+    from prettyqt.itemmodels import fsspecmodel
+
+    model = fsspecmodel.FSSpecTreeModel("memory")
+    fs = model.fs
+    for path in fs.find("/", withdirs=True)[::-1]:
+        fs.rm(path, recursive=True)
+    for name in "abcdef":
+        fs.pipe(f"/d/{name}.txt", b"x")
+    model.refresh()
+    _children(model, model.index("/d"))
+    qtmodeltester.check(model, force_py=True)
+    model.sort(0, constants.DESCENDING)
+    _check_tree(model)
+    assert model.remove("/d/c.txt")
+    assert model.mkdir("/d", "new").isValid()
+    _check_tree(model)
+    d = model.index("/d")
+    names = [model.index(i, 0, d).data() for i in range(model.rowCount(d))]
+    assert names == ["new", "f.txt", "e.txt", "d.txt", "b.txt", "a.txt"]

@@ -456,13 +456,13 @@ class PythonObjectTreeModel(itemmodels.ColumnItemModel):
                     # Remove the old item and insert the new. The old item may have child
                     # nodes which indices must be removed by Qt, otherwise it crashes.
                     with self.remove_rows(i1, i2 - 1, tree_index):
-                        del tree_item.children[i1:i2]
+                        tree_item.remove_children(i1, i2 - i1)
                     with self.insert_rows(i1, i1 + j2 - j1 - 1, tree_index):
                         tree_item.insert_children(i1, new_items[j1:j2])
 
                 case "delete":
                     with self.remove_rows(i1, i2 - 1, tree_index):
-                        del tree_item.children[i1:i2]
+                        tree_item.remove_children(i1, i2 - i1)
 
                 case "insert":
                     with self.insert_rows(i1, i1 + j2 - j1 - 1, tree_index):

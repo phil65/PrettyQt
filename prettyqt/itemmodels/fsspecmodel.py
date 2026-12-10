@@ -608,7 +608,7 @@ class FSSpecTreeModel(
         while stack:
             tree_item = stack.pop()
             if tree_item.children_fetched and tree_item.children:
-                tree_item.children = self._sorted(tree_item.children)
+                tree_item.set_children(self._sorted(tree_item.children))
                 stack.extend(tree_item.children)
         new_indexes = [self.createIndex(item.row(), col, item) for item, col in items]
         self.changePersistentIndexList(old_indexes, new_indexes)
@@ -687,7 +687,7 @@ class FSSpecTreeModel(
             logger.exception("Could not remove %s", path)
             return False
         with self.remove_row(index.row(), index.parent()):
-            index.internalPointer().parent_item.children.pop(index.row())
+            index.internalPointer().parent_item.remove_children(index.row())
         return True
 
     def remove(self, index: core.QModelIndex | str) -> bool:

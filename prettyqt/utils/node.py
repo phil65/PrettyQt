@@ -41,6 +41,9 @@ class BaseNode:
     # __slots__ = ("parent_item", "children")
     parent_item: Self | None
     children: list[Self]
+    # cached position in parent_item.children, kept by the child methods below.
+    # row() validates it, so direct edits of `children` only cost a renumbering.
+    _row: int = -1
 
     def __init__(self, parent: Self | None = None):
         self.parent_item = parent
@@ -79,12 +82,35 @@ class BaseNode:
 
     def append_child(self, item: Self):
         item.parent_item = self
+        item._row = len(self.children)
         self.children.append(item)
 
     def insert_children(self, idx: int, items: Sequence[Self]):
-        self.children[idx:idx] = items
+        """Insert items before position idx (slice semantics, like list.insert)."""
+        start = slice(idx, idx).indices(len(self.children))[0]
+        self.children[start:start] = items
         for item in items:
             item.parent_item = self
+        self._renumber_children(start)
+
+    def remove_children(self, idx: int, count: int = 1) -> list[Self]:
+        """Remove count children starting at row idx and return them."""
+        removed = self.children[idx : idx + count]
+        del self.children[idx : idx + count]
+        self._renumber_children(idx)
+        return removed
+
+    def set_children(self, items: Iterable[Self]):
+        """Replace all children (for example with a sorted list)."""
+        self.children = list(items)
+        for item in self.children:
+            item.parent_item = self
+        self._renumber_children()
+
+    def _renumber_children(self, start: int = 0):
+        children = self.children
+        for row in range(max(start, 0), len(children)):
+            children[row]._row = row
 
     def parent(self) -> Self | None:
         return self.parent_item
@@ -117,8 +143,7 @@ class BaseNode:
     def left_sibling(self) -> Self | None:
         """Get sibling left of self."""
         if self.parent_item:
-            children = self.parent_item.children
-            if child_idx := children.index(self):  # ty: ignore[invalid-argument-type]
+            if child_idx := self.row():
                 return self.parent_item.children[child_idx - 1]  # ty: ignore[invalid-explicit-return]
             return None
         return None
@@ -128,7 +153,7 @@ class BaseNode:
         """Get sibling right of self."""
         if self.parent_item:
             children = self.parent_item.children
-            child_idx = children.index(self)  # ty: ignore[invalid-argument-type]
+            child_idx = self.row()
             if child_idx + 1 < len(children):
                 return self.parent_item.children[child_idx + 1]  # ty: ignore[invalid-explicit-return]
             return None
@@ -169,8 +194,21 @@ class BaseNode:
         )
 
     def row(self) -> int:
-        # ty binds Self per method, so list[Self] doesn't accept `self` here
-        return self.parent_item.children.index(self) if self.parent_item else 0  # ty: ignore[invalid-argument-type]
+        """Return the position of this node in its parent's children (O(1)).
+
+        The cached row is checked against the parent's list; when the list was
+        edited directly, the siblings get renumbered once.
+        """
+        parent = self.parent_item
+        if parent is None:
+            return 0
+        siblings = parent.children
+        row = self._row
+        if 0 <= row < len(siblings) and siblings[row] is self:
+            return row
+        row = siblings.index(self)
+        parent._renumber_children()
+        return row
 
     def pretty_print(self, indent: int = 0):
         text = indent * "    " + repr(self)
