@@ -259,3 +259,53 @@ def test_odd_inputs_contract(name, tmp_path, qtmodeltester):
     touch(model, maxdepth=2)
     qtmodeltester.check(model, force_py=True)
     qtmodeltester.check(model, force_py=False)
+
+
+# --- class tree caches don't keep classes alive ---
+
+
+@pytest.mark.parametrize("model_cls", ["parent", "sub"])
+def test_classtree_cache_does_not_keep_dynamic_class_alive(qapp, model_cls):
+    import gc
+    import weakref
+
+    class Base:
+        pass
+
+    klass = type("Dynamic", (Base,), {"__doc__": "dynamic doc"})
+    ref = weakref.ref(klass)
+    if model_cls == "parent":
+        model = itemmodels.ParentClassTreeModel(klass)
+        index = model.index(0, 1)
+    else:
+        model = itemmodels.SubClassTreeModel(Base)
+        root = model.index(0, 0)
+        model.fetchMore(root)
+        index = model.index(0, 1, root)
+    assert index.data() == "dynamic doc"
+    touch(model)
+    del model, index, klass
+    if model_cls == "sub":
+        del root
+    gc.collect()
+    assert ref() is None
+
+
+def test_classtree_cache_is_used(qapp, monkeypatch):
+    from prettyqt.itemmodels import classtreemodel
+
+    calls = []
+    real = classtreemodel.inspect.getdoc
+
+    def counting(obj):
+        calls.append(obj)
+        return real(obj)
+
+    monkeypatch.setattr(classtreemodel.inspect, "getdoc", counting)
+    klass = type("Cached", (), {"__doc__": "x"})
+    model = itemmodels.ParentClassTreeModel(klass)
+    for _ in range(3):
+        assert model.index(0, 1).data() == "x"
+    assert calls.count(klass) == 1
+    # unhashable classes and non-class union members still work (no caching)
+    assert itemmodels.ParentClassTreeModel(UnhashableClass).index(0, 1).data() is None

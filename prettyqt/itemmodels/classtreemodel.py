@@ -4,37 +4,65 @@ import functools
 import inspect
 import logging
 import types
-from typing import ClassVar, get_args
+from typing import TYPE_CHECKING, ClassVar, get_args
+import weakref
 
 from prettyqt import constants, core, gui, itemmodels
+
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 logger = logging.getLogger(__name__)
 
 
-@functools.cache
+def _weak_cache[T](func: Callable[[type], T]) -> Callable[[type], T]:
+    """Cache the results per class without keeping the class alive.
+
+    Classes which can't be weak-referenced or hashed (an unhashable metaclass,
+    union members like `list[int]`) are not cached.
+    """
+    cache: weakref.WeakKeyDictionary[type, T] = weakref.WeakKeyDictionary()
+
+    @functools.wraps(func)
+    def wrapper(klass: type) -> T:
+        try:
+            return cache[klass]
+        except KeyError:
+            pass
+        except TypeError:  # unhashable or not weak-referenceable
+            return func(klass)
+        result = func(klass)
+        cache[klass] = result
+        return result
+
+    return wrapper
+
+
+@_weak_cache
 def get_comments(klass: type) -> str | None:
     return inspect.getcomments(klass)
 
 
-@functools.cache
+@_weak_cache
 def get_doc(klass: type) -> str | None:
     return inspect.getdoc(klass)
 
 
-@functools.cache
+@_weak_cache
 def get_file(klass: type) -> str | None:
     with contextlib.suppress(TypeError):
         return inspect.getfile(klass)
 
 
-@functools.cache
+@_weak_cache
 def get_source(klass: type) -> str:
     return inspect.getsource(klass)
 
 
-@functools.cache
-def get_module(klass: type):
+@_weak_cache
+def get_module(klass: type) -> str:
     module = inspect.getmodule(klass)
     return module.__name__ if module is not None else ""
 
@@ -42,13 +70,9 @@ def get_module(klass: type):
 def _inspect(func, klass):
     """Call one of the cached helpers above, None if inspect fails.
 
-    Classes with an unhashable metaclass skip the cache, builtins, classes from
-    `__main__` and non-class union members make `inspect` raise.
+    Builtins, classes from `__main__` and non-class union members make
+    `inspect` raise.
     """
-    try:
-        hash(klass)
-    except TypeError:
-        func = func.__wrapped__
     try:
         return func(klass)
     except OSError, TypeError:
