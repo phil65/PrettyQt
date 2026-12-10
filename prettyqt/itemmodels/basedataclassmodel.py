@@ -7,7 +7,7 @@ from prettyqt.utils import classhelpers
 
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Iterable, Mapping, Sequence
 
 
 logger = logging.getLogger(__name__)
@@ -52,10 +52,45 @@ def get_field_description(field: Any) -> str | None:
     return getattr(field, "description", None) or getattr(field, "doc", None) or None
 
 
+def _fallback_sort_key(value: Any) -> tuple:
+    """Sort key for values which can't be compared with each other.
+
+    Numbers sort before everything else, the rest by its display text.
+    """
+    match value:
+        case bool() | int() | float():
+            return (0, value, "")
+    return (1, 0, core.AbstractItemModelMixin.to_display_text(value))
+
+
+def sorted_rows(values: Sequence[Any], *, descending: bool = False) -> list[int]:
+    """Return the row numbers of `values` in sorted order.
+
+    The sort is stable and never raises: values which can't be compared with each
+    other (mixed types) fall back to `_fallback_sort_key`. None values always go last,
+    also in descending order.
+    """
+    present = [row for row, value in enumerate(values) if value is not None]
+    missing = [row for row, value in enumerate(values) if value is None]
+    try:
+        present = sorted(present, key=lambda row: values[row], reverse=descending)
+    except TypeError:
+        present = sorted(
+            present,
+            key=lambda row: _fallback_sort_key(values[row]),
+            reverse=descending,
+        )
+    return present + missing
+
+
 class BaseDataclassModel(core.AbstractTableModel):
     """Base table model for a list of dataclass-like instances.
 
     Rows are the instances, columns are the fields of their closest common ancestor.
+    The model keeps its own copy of the list: use `set_items()` to replace the rows,
+    `sort()` (or a view with sorting enabled) reorders only that copy, never the
+    caller's list. The instances themselves are shared, edits write through to them.
+
     Subclasses need to implement `get_fields` and should implement `_is_frozen`.
     """
 
@@ -63,11 +98,46 @@ class BaseDataclassModel(core.AbstractTableModel):
 
     def __init__(self, items: Sequence, **kwargs):
         super().__init__(**kwargs)
-        self.items = items
-        self.Class = classhelpers.lca_type([type(i) for i in items]) if items else None
+        self._set_items(items)
+
+    def _set_items(self, items: Iterable):
+        self.items = list(items)
+        types = [type(i) for i in self.items]
+        self.Class = classhelpers.lca_type(types) if self.items else None
         logger.debug("%s: found common ancestor %s", type(self).__name__, self.Class)
         self._fields = self.get_fields() if self.Class is not None else {}
         self._field_names = list(self._fields.keys())
+
+    def set_items(self, items: Iterable):
+        """Replace all rows with the given instances (the model keeps a copy).
+
+        Resets the model; the common class and its fields (the columns) are
+        determined again.
+        """
+        with self.reset_model():
+            self._set_items(items)
+
+    def sort(self, column: int, order: constants.SortOrder = constants.ASCENDING):
+        """Sort the rows by the value of the field in given column.
+
+        Reorders the model's own list (never the caller's), stable. None values go
+        last, values of mixed types are compared by their display text.
+        """
+        if not 0 <= column < len(self._field_names) or not self.items:
+            return
+        field_name = self._field_names[column]
+        values = [getattr(item, field_name, None) for item in self.items]
+        rows = sorted_rows(values, descending=order == constants.DESCENDING)
+        # no arguments: PySide6 does not accept parents / hint for the emit call.
+        self.layoutAboutToBeChanged.emit()
+        new_row_for_old = {old: new for new, old in enumerate(rows)}
+        old_persistent = self.persistentIndexList()
+        self.items = [self.items[row] for row in rows]
+        new_persistent = [
+            self.index(new_row_for_old[idx.row()], idx.column()) for idx in old_persistent
+        ]
+        self.changePersistentIndexList(old_persistent, new_persistent)
+        self.layoutChanged.emit()
 
     def get_fields(self) -> Mapping[str, Any]:
         raise NotImplementedError

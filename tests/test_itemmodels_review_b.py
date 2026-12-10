@@ -2,10 +2,11 @@
 
 import dataclasses
 import enum
+from typing import Any
 
 import pytest
 
-from prettyqt import constants, itemmodels, widgets
+from prettyqt import constants, core, itemmodels, widgets
 
 
 attrs = pytest.importorskip("attrs")
@@ -187,3 +188,138 @@ def test_header_tooltips_from_field_docs(qapp):
     for model in (itemmodels.DataClassFieldsModel(Dc()), PydanticFieldsModel(Pyd())):
         assert model.headerData(0, constants.VERTICAL, tooltip) == "the a"
         assert model.headerData(1, constants.VERTICAL, tooltip) is None
+
+
+# --- set_items / sort on the row models ---
+
+
+def make_rows(flavour: str, values: list):
+    """Row model with one item per value of field "i" (s is the item's position)."""
+    cls = ITEM_CLASSES[flavour]
+    items = [cls(i=v, s=str(pos)) for pos, v in enumerate(values)]
+    return ROW_MODELS[flavour](items), items
+
+
+FLAVOURS = list(ITEM_CLASSES)
+
+
+@pytest.mark.parametrize("flavour", FLAVOURS)
+def test_model_keeps_its_own_list(qapp, flavour):
+    model, items = make_rows(flavour, [3, 1, 2])
+    model.sort(0)
+    assert [item.i for item in items] == [3, 1, 2]  # caller's list untouched
+    items.append(ITEM_CLASSES[flavour]())
+    assert model.rowCount() == 3  # noqa: PLR2004
+
+
+@pytest.mark.parametrize("flavour", FLAVOURS)
+def test_set_items_resets_model(qapp, qtbot, qtmodeltester, flavour):
+    model, _items = make_rows(flavour, [1, 2])
+    new = [ITEM_CLASSES[flavour](i=v) for v in (5, 6, 7)]
+    with (
+        qtbot.wait_signal(model.modelAboutToBeReset, timeout=100),
+        qtbot.wait_signal(model.modelReset, timeout=100),
+    ):
+        model.set_items(new)
+    assert model.rowCount() == 3  # noqa: PLR2004
+    assert model.index(2, 0).data(constants.EDIT_ROLE) == 7  # noqa: PLR2004
+    new.clear()
+    assert model.rowCount() == 3  # noqa: PLR2004
+    qtmodeltester.check(model, force_py=True)
+
+
+@pytest.mark.parametrize("flavour", FLAVOURS)
+def test_set_items_from_and_to_empty(qapp, qtmodeltester, flavour):
+    model = ROW_MODELS[flavour]([])
+    assert model.columnCount() == 0
+    assert model.Class is None
+    model.set_items([ITEM_CLASSES[flavour]()])
+    assert model.Class is ITEM_CLASSES[flavour]
+    assert model.columnCount() == len(FIELDS)
+    assert model.headerData(0, constants.HORIZONTAL) == "i"
+    qtmodeltester.check(model, force_py=True)
+    model.set_items([])
+    assert model.Class is None
+    assert (model.rowCount(), model.columnCount()) == (0, 0)
+    qtmodeltester.check(model, force_py=True)
+
+
+def test_set_items_recomputes_class_and_fields(qapp):
+    @dataclasses.dataclass
+    class Other:
+        x: int = 0
+
+    model = itemmodels.DataClassModel([DcItem()])
+    model.set_items([Other(), Other()])
+    assert model.Class is Other
+    assert model.columnCount() == 1
+    assert model.headerData(0, constants.HORIZONTAL) == "x"
+
+
+@pytest.mark.parametrize("flavour", FLAVOURS)
+def test_sort_by_field_value(qapp, qtbot, qtmodeltester, flavour):
+    model, _items = make_rows(flavour, [3, 1, 2])
+    with (
+        qtbot.wait_signal(model.layoutAboutToBeChanged, timeout=100),
+        qtbot.wait_signal(model.layoutChanged, timeout=100),
+    ):
+        model.sort(0)
+    assert [model.index(r, 0).data(constants.EDIT_ROLE) for r in range(3)] == [1, 2, 3]
+    model.sort(0, constants.DESCENDING)
+    assert [model.index(r, 0).data(constants.EDIT_ROLE) for r in range(3)] == [3, 2, 1]
+    qtmodeltester.check(model, force_py=True)
+
+
+def test_sort_remaps_persistent_indexes(qapp):
+    model, items = make_rows("dataclass", [3, 1, 2])
+    persistent = [core.PersistentModelIndex(model.index(r, 1)) for r in range(3)]
+    model.sort(0)
+    for item, p_index in zip(items, persistent, strict=True):
+        assert p_index.isValid()
+        assert p_index.column() == 1
+        assert model.items[p_index.row()] is item
+
+
+def test_sort_none_last_and_mixed_types(qapp):
+    @dataclasses.dataclass
+    class Item:
+        v: Any = None
+        pos: int = 0
+
+    values = [None, "b", 2, None, Color.BLUE, 1, "a", [1]]
+    items = [Item(v, pos) for pos, v in enumerate(values)]
+    model = itemmodels.DataClassModel(items)
+    model.sort(0)  # must not raise
+    sorted_values = [item.v for item in model.items]
+    assert sorted_values[-2:] == [None, None]
+    assert [item.pos for item in model.items][-2:] == [0, 3]  # stable
+    model.sort(0, constants.DESCENDING)
+    assert [item.v for item in model.items][-2:] == [None, None]
+    assert [item.pos for item in model.items][-2:] == [0, 3]  # stable
+
+
+def test_sort_is_stable(qapp):
+    model, _items = make_rows("dataclass", [1, 0, 1, 0, 1])
+    model.sort(0)
+    assert [item.s for item in model.items] == ["1", "3", "0", "2", "4"]
+    model.set_items(_items)
+    model.sort(0, constants.DESCENDING)
+    assert [item.s for item in model.items] == ["0", "2", "4", "1", "3"]
+
+
+def test_sort_enum_values(qapp):
+    items = [DcItem(c=Color.RED), DcItem(c=Color.BLUE), DcItem(c=Color.RED)]
+    model = itemmodels.DataClassModel(items)
+    model.sort(FIELDS.index("c"))
+    assert [item.c for item in model.items] == [Color.BLUE, Color.RED, Color.RED]
+
+
+def test_view_with_sorting_enabled(qapp):
+    model, _items = make_rows("pydantic", [3, 1, 2])
+    view = widgets.TableView()
+    view.setModel(model)
+    view.setSortingEnabled(True)
+    view.sortByColumn(0, constants.DESCENDING)
+    assert [model.index(r, 0).data(constants.EDIT_ROLE) for r in range(3)] == [3, 2, 1]
+    view.sortByColumn(0, constants.ASCENDING)
+    assert [model.index(r, 0).data(constants.EDIT_ROLE) for r in range(3)] == [1, 2, 3]
