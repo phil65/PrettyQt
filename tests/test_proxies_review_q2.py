@@ -5,7 +5,7 @@ SliceHighlightCurrentProxyModel, SliceMapRoleProxyModel, SliceToMarkdownProxyMod
 and SliceValueTransformationProxyModel.
 """
 
-from prettyqt import gui, itemmodels
+from prettyqt import constants, core, gui, itemmodels
 
 
 def make_table(rows: int = 4, columns: int = 3) -> gui.StandardItemModel:
@@ -139,3 +139,44 @@ def test_slice_filter_still_resets_instead_of_data_changed():
     proxy.set_indexer((slice(0, 2), 1))
     assert resets == [True]
     assert calls == []
+
+
+# SliceDisplayTextProxyModel
+
+
+def test_display_text_bad_format_returns_raw_value():
+    source = gui.StandardItemModel.from_dict(dict(a=[1.5, 2.5], b=[1, 2]))
+    proxy = itemmodels.SliceDisplayTextProxyModel(float_format="{:d}")
+    proxy.setSourceModel(source)
+    assert proxy.index(0, 0).data() == 1.5  # noqa: PLR2004
+    assert proxy.index(0, 1).data() == "1.0000"
+
+
+def test_display_text_format_setters_emit_data_changed():
+    source = gui.StandardItemModel.from_dict(dict(a=[1.5, 2.5], b=[1, 2]))
+    proxy = itemmodels.SliceDisplayTextProxyModel(indexer=(slice(None), 0))
+    proxy.setSourceModel(source)
+    calls = record_data_changed(proxy)
+    proxy.set_float_format("{:.1f}")
+    assert proxy.index(0, 0).data() == "1.5"
+    assert calls == [(None, 0, 0, 1, 0, role_ints(constants.DISPLAY_ROLE))]
+    calls.clear()
+    proxy.setProperty("int_format", "{:d}")
+    assert len(calls) == 1
+    calls.clear()
+    proxy.set_column_slice(1)
+    assert calls == [(None, 0, 0, 1, 1, role_ints(constants.DISPLAY_ROLE))]
+    assert proxy.index(0, 1).data() == "1"
+    assert proxy.index(0, 0).data() == 1.5  # noqa: PLR2004
+
+
+def test_display_text_formats_dates_and_passes_other_roles():
+    source = gui.StandardItemModel()
+    item = gui.StandardItem()
+    item.setData(core.QDateTime(2020, 1, 2, 3, 4, 5), constants.DISPLAY_ROLE)
+    item.setData("tip", constants.TOOLTIP_ROLE)
+    source.appendRow([item])
+    proxy = itemmodels.SliceDisplayTextProxyModel(datetime_format="%Y-%m-%d")
+    proxy.setSourceModel(source)
+    assert proxy.index(0, 0).data() == "2020-01-02"
+    assert proxy.index(0, 0).data(constants.TOOLTIP_ROLE) == "tip"

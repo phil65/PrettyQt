@@ -44,14 +44,22 @@ class SliceDisplayTextProxyModel(itemmodels.SliceIdentityProxyModel):
         # self._force_override = False
         super().__init__(*args, **kwargs)
 
-    def data(  # noqa: PLR0911
+    def data(
         self,
         index: core.ModelIndex,
         role: constants.ItemDataRole = constants.DISPLAY_ROLE,
     ):
-        if not self.indexer_contains(index) or role != constants.DISPLAY_ROLE:
+        if role != constants.DISPLAY_ROLE or not self.indexer_contains(index):
             return super().data(index, role)
         data = super().data(index, role)
+        try:
+            return self._format(data)
+        except Exception:
+            # an exception escaping data() is fatal on PyQt6: show the raw value.
+            logger.debug("Could not format %r", data, exc_info=True)
+            return data
+
+    def _format(self, data):  # noqa: PLR0911
         match data:
             case bool():
                 return data
@@ -74,32 +82,40 @@ class SliceDisplayTextProxyModel(itemmodels.SliceIdentityProxyModel):
             case _:
                 return data
 
+    def _slice_roles(self) -> list[int]:
+        return [constants.DISPLAY_ROLE]
+
     def set_int_format(self, fmt: str):
         self._int_format = fmt
+        self._emit_slice_data_changed()
 
     def get_int_format(self) -> str:
         return self._int_format
 
     def set_float_format(self, fmt: str):
         self._float_format = fmt
+        self._emit_slice_data_changed()
 
     def get_float_format(self) -> str:
         return self._float_format
 
     def set_datetime_format(self, fmt: str):
         self._datetime_format = fmt
+        self._emit_slice_data_changed()
 
     def get_datetime_format(self) -> str:
         return self._datetime_format
 
     def set_date_format(self, fmt: str):
         self._date_format = fmt
+        self._emit_slice_data_changed()
 
     def get_date_format(self) -> str:
         return self._date_format
 
     def set_time_format(self, fmt: str):
         self._time_format = fmt
+        self._emit_slice_data_changed()
 
     def get_time_format(self) -> str:
         return self._time_format
