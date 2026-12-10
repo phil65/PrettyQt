@@ -425,3 +425,13 @@ def test_markdown_uses_foreground_brushes_and_ignores_non_font_values():
     proxy.setSourceModel(source)
     assert proxy.index(0, 0).data() == '*<span style="color:#ff0000">x</span>*'
     assert proxy.index(0, 1).data() == "y"
+
+
+def test_highlight_row_and_column_properties_without_highlight():
+    proxy = itemmodels.SliceHighlightCurrentProxyModel()
+    # used to raise TypeError on PyQt6 (None for an int property)
+    assert proxy.property("highlight_column") == -1
+    assert proxy.property("highlight_row") == -1
+    assert proxy.get_highlight_column() is None
+    proxy.setProperty("highlight_column", 2)
+    assert proxy.property("highlight_column") == 2  # noqa: PLR2004

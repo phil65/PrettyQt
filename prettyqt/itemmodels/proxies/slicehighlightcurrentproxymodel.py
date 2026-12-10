@@ -271,17 +271,25 @@ class SliceHighlightCurrentProxyModel(itemmodels.SliceIdentityProxyModel):
         set_highlight_role,
         doc="ItemRole to use for highlighting",
     )
+
+    # int properties can not hold None: -1 means "no highlighted column / row".
+    def _get_highlight_column_property(self) -> int:
+        return -1 if self._current_column is None else self._current_column
+
+    def _get_highlight_row_property(self) -> int:
+        return -1 if self._current_row is None else self._current_row
+
     highlight_column = core.Property(
         int,
-        get_highlight_column,
+        _get_highlight_column_property,
         set_highlight_column,
-        doc="Currently highlighted column",
+        doc="Currently highlighted column (-1: none)",
     )
     highlight_row = core.Property(
         int,
-        get_highlight_row,
+        _get_highlight_row_property,
         set_highlight_row,
-        doc="Currently highlighted row",
+        doc="Currently highlighted row (-1: none)",
     )
 
 
