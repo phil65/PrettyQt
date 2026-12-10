@@ -1,5 +1,6 @@
 import ast
 import enum
+import io
 import logging
 from typing import ClassVar
 
@@ -48,6 +49,33 @@ logger = logging.getLogger(__name__)
 # AstTokens library would be worth out checking for this model.
 
 
+def _get_source_segment(lines: list[str], node: ast.AST) -> str | None:
+    """Like ast.get_source_segment(), but on source already split into lines.
+
+    The ast version splits the whole source on every call (milliseconds per cell
+    for a large module).
+    """
+    lineno = getattr(node, "lineno", None)
+    end_lineno = getattr(node, "end_lineno", None)
+    col_offset = getattr(node, "col_offset", None)
+    end_col_offset = getattr(node, "end_col_offset", None)
+    if lineno is None or end_lineno is None or col_offset is None:
+        return None
+    if end_col_offset is None or end_lineno > len(lines):
+        return None
+    # offsets are UTF-8 byte offsets
+    if lineno == end_lineno:
+        return lines[lineno - 1].encode()[col_offset:end_col_offset].decode()
+    first = lines[lineno - 1].encode()[col_offset:].decode()
+    last = lines[end_lineno - 1].encode()[:end_col_offset].decode()
+    return "".join([first, *lines[lineno : end_lineno - 1], last])
+
+
+def _split_lines(code: str) -> list[str]:
+    """Split like the tokenizer: only on LF, CR and CRLF (not on form feeds)."""
+    return io.StringIO(code, newline="").readlines()
+
+
 class AstModel(itemmodels.TreeModel):
     """Tree model to display an Abstract syntax tree.
 
@@ -85,6 +113,7 @@ class AstModel(itemmodels.TreeModel):
         super().__init__(None, **kwargs)
         self.ast_tree = None
         self.code = ""
+        self._lines: list[str] = []
         self.set_ast(ast_tree)
 
     @classmethod
@@ -133,6 +162,7 @@ class AstModel(itemmodels.TreeModel):
             self.ast_tree = node
             self._init_root_item(node)
             self.code = code
+            self._lines = _split_lines(code)
 
     # def find_lineno(self, index):
     #     # not needed, thx to ast.fix_missing_locations
@@ -194,7 +224,7 @@ class AstModel(itemmodels.TreeModel):
                     )
                 return None
             case constants.DISPLAY_ROLE, 4:
-                return ast.get_source_segment(self.code, node)
+                return _get_source_segment(self._lines, node)
             case constants.FONT_ROLE, 4 | 5:
                 return SOURCE_FONT
             case constants.DISPLAY_ROLE, 5:
