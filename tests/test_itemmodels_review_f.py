@@ -1,0 +1,145 @@
+"""Review of the models over live Qt objects.
+
+WidgetHierarchyModel, LayoutHierarchyModel, QObjectPropertiesModel,
+WidgetsDetailsModel and ModelIndexModel.
+"""
+
+import pytest
+
+from prettyqt import constants, core, itemmodels, widgets
+from prettyqt.qt import QtCore
+
+
+WIDGET_ROLE = itemmodels.widgethierarchymodel.BaseHierarchyModel.Roles.WidgetRole
+ROLES = [
+    constants.DISPLAY_ROLE,
+    constants.EDIT_ROLE,
+    constants.CHECKSTATE_ROLE,
+    constants.USER_ROLE,
+    constants.TOOLTIP_ROLE,
+    constants.FONT_ROLE,
+    constants.BACKGROUND_ROLE,
+    WIDGET_ROLE,
+]
+
+
+def delete_now(obj: core.QObject):
+    """Delete the C++ object right away (the Python wrapper stays)."""
+    obj.deleteLater()
+    QtCore.QCoreApplication.sendPostedEvents(
+        None, QtCore.QEvent.Type.DeferredDelete.value
+    )
+
+
+def read_all(model, parent=None, depth: int = 5):
+    """Call every read method of the model on every index (fetching lazily)."""
+    parent = parent or core.ModelIndex()
+    for section in range(-1, model.columnCount(parent) + 1):
+        for orientation in (constants.HORIZONTAL, constants.VERTICAL):
+            model.headerData(section, orientation, constants.DISPLAY_ROLE)
+    model.hasChildren(parent)
+    if model.canFetchMore(parent):
+        model.fetchMore(parent)
+    for row in range(model.rowCount(parent)):
+        for column in range(model.columnCount(parent)):
+            index = model.index(row, column, parent)
+            model.flags(index)
+            for role in ROLES:
+                model.data(index, role)
+            index.parent()
+        if depth > 0:
+            read_all(model, model.index(row, 0, parent), depth - 1)
+
+
+def column_of(model, name: str) -> int:
+    for section in range(model.columnCount()):
+        if model.headerData(section, constants.HORIZONTAL) == name:
+            return section
+    raise KeyError(name)
+
+
+def make_widget():
+    """Widget with a button and a nested layout holding a label."""
+    widget = widgets.Widget()
+    layout = widgets.VBoxLayout(widget)
+    button = widgets.PushButton("x")
+    layout.add(button)
+    inner = widgets.HBoxLayout()
+    layout.addLayout(inner)
+    inner.add(widgets.Label("q"))
+    return widget, button
+
+
+def child_names(model, parent):
+    if model.canFetchMore(parent):
+        model.fetchMore(parent)
+    return [model.index(i, 0, parent).data() for i in range(model.rowCount(parent))]
+
+
+# WidgetHierarchyModel / LayoutHierarchyModel
+
+
+def test_layouthierarchy_keeps_falsy_widgets(qapp):
+    # an unchecked button is falsy (AbstractButtonMixin.__bool__): it must still show.
+    widget, _button = make_widget()
+    model = itemmodels.LayoutHierarchyModel(widget)
+    root = model.index(0, 0)
+    assert child_names(model, root) == ["PushButton", "HBoxLayout"]
+
+
+def test_layouthierarchy_layout_column_of_a_layout_row(qapp):
+    widget, _button = make_widget()
+    model = itemmodels.LayoutHierarchyModel(widget)
+    root = model.index(0, 0)
+    child_names(model, root)
+    layout_col = column_of(model, "Layout")
+    assert model.index(0, layout_col).data() == "VBoxLayout"
+    # a layout row has no layout of its own (QLayout.layout() returns the layout)
+    layout_row = model.index(1, layout_col, root)
+    assert model.index(1, 0, root).data() == "HBoxLayout"
+    assert layout_row.data() == ""
+
+
+@pytest.mark.parametrize(
+    "cls", [itemmodels.WidgetHierarchyModel, itemmodels.LayoutHierarchyModel]
+)
+def test_hierarchy_deleted_child(qapp, cls):
+    widget, button = make_widget()
+    model = cls(widget)
+    root = model.index(0, 0)
+    child_names(model, root)
+    delete_now(button)
+    read_all(model)
+    index = model.index(0, 0, root)
+    assert index.data() == "PushButton"
+    assert index.data(WIDGET_ROLE) is None
+    enabled = model.index(0, column_of(model, "enabled"), root)
+    assert enabled.data(constants.CHECKSTATE_ROLE) is None
+    assert not model.flags(enabled) & constants.IS_CHECKABLE
+    assert not model.setData(
+        enabled, constants.CheckState.Unchecked, constants.CHECKSTATE_ROLE
+    )
+    name = model.index(0, column_of(model, "objectName"), root)
+    assert not model.setData(name, "new")
+
+
+@pytest.mark.parametrize("fetch_first", [False, True])
+@pytest.mark.parametrize(
+    "cls", [itemmodels.WidgetHierarchyModel, itemmodels.LayoutHierarchyModel]
+)
+def test_hierarchy_deleted_root(qapp, cls, fetch_first):
+    widget, _button = make_widget()
+    model = cls(widget)
+    if fetch_first:
+        read_all(model)
+    delete_now(widget)
+    read_all(model)
+    assert model.index(0, 0).data() == "Widget"
+    assert model.index(0, 0).data(WIDGET_ROLE) is None
+
+
+def test_hierarchy_header_out_of_range(qapp):
+    widget, _button = make_widget()
+    model = itemmodels.WidgetHierarchyModel(widget)
+    assert model.headerData(-1, constants.HORIZONTAL) is None
+    assert model.headerData(model.columnCount(), constants.HORIZONTAL) is None

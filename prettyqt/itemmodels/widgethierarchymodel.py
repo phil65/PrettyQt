@@ -9,6 +9,15 @@ from prettyqt.utils import classhelpers
 logger = logging.getLogger(__name__)
 
 
+def _is_deleted(qobject: core.QObject) -> bool:
+    """Return True if the C++ object behind the wrapper is gone."""
+    try:
+        qobject.objectName()
+    except RuntimeError:  # "wrapped C/C++ object ... deleted" (both bindings)
+        return True
+    return False
+
+
 class FakeClassNameProp:
     def isWritable(self):
         return False
@@ -62,10 +71,14 @@ class FakeLayoutProp:
         return "Layout"
 
     def read(self, qobject):
-        # check for layout attr to support QObjects
-        if not hasattr(qobject, "layout") or qobject.layout() is None:
+        from prettyqt import widgets
+
+        # check for layout attr to support QObjects. QLayout.layout() returns the
+        # layout itself, a layout row has no layout of its own.
+        if isinstance(qobject, widgets.QLayout) or not hasattr(qobject, "layout"):
             return ""
-        return qobject.layout().__class__.__name__
+        layout = qobject.layout()
+        return "" if layout is None else layout.__class__.__name__
 
     def write(self, qobject, value):
         pass
@@ -130,8 +143,8 @@ class BaseHierarchyModel(itemmodels.TreeModel):
         role: constants.ItemDataRole = constants.DISPLAY_ROLE,
     ) -> str | None:
         match orientation, role:
-            case constants.HORIZONTAL, constants.DISPLAY_ROLE if section < len(
-                self.props
+            case constants.HORIZONTAL, constants.DISPLAY_ROLE if (
+                0 <= section < len(self.props)
             ):
                 return self.props[section].get_name()
         return None
@@ -142,7 +155,10 @@ class BaseHierarchyModel(itemmodels.TreeModel):
         # props of the base class cant be read from other objects (like layouts)
         if not isinstance(widget, self.BaseClass) and isinstance(prop, core.MetaProperty):
             return widget, prop, None
-        return widget, prop, prop.read(widget)
+        try:
+            return widget, prop, prop.read(widget)
+        except RuntimeError:  # the inspected object was deleted
+            return widget, prop, None
 
     def data(  # noqa: PLR0911
         self,
@@ -163,7 +179,7 @@ class BaseHierarchyModel(itemmodels.TreeModel):
             case constants.USER_ROLE:
                 return val
             case self.Roles.WidgetRole:
-                return widget
+                return None if _is_deleted(widget) else widget
             case constants.SIZE_HINT_ROLE:
                 return core.QSize(250, 35)
         return None
@@ -184,7 +200,12 @@ class BaseHierarchyModel(itemmodels.TreeModel):
                 value = self.from_checkstate(value)
             case _:
                 return False
-        if not prop.isWritable() or prop.write(widget, value) is False:
+        if not prop.isWritable():
+            return False
+        try:
+            if prop.write(widget, value) is False:
+                return False
+        except RuntimeError:  # the inspected object was deleted
             return False
         self.dataChanged.emit(index, index)
         return True
@@ -209,7 +230,12 @@ class BaseHierarchyModel(itemmodels.TreeModel):
 
 
 class WidgetHierarchyModel(BaseHierarchyModel):
-    """Tree model showing the child tree of a QObject."""
+    """Tree model showing the child tree of a QObject.
+
+    The model does not track changes: children are read once when a row gets
+    expanded (fetched), property values whenever a cell is painted. A deleted
+    object keeps its row, with empty values. Call `set_root_item()` to refresh.
+    """
 
     SUPPORTS = core.QObject
 
@@ -217,26 +243,28 @@ class WidgetHierarchyModel(BaseHierarchyModel):
     def supports(cls, instance) -> bool:
         return isinstance(instance, core.QObject)
 
+    def _find_children(self, item: WidgetHierarchyModel.TreeItem) -> list:
+        try:
+            return item.obj.findChildren(
+                self.BaseClass, None, constants.FindChildOption.FindDirectChildrenOnly
+            )
+        except RuntimeError:  # the inspected object was deleted
+            return []
+
     def _fetch_object_children(
         self, item: WidgetHierarchyModel.TreeItem
     ) -> list[WidgetHierarchyModel.TreeItem]:
-        return [
-            self.TreeItem(obj=i)
-            for i in item.obj.findChildren(
-                self.BaseClass, None, constants.FindChildOption.FindDirectChildrenOnly
-            )
-        ]
+        return [self.TreeItem(obj=i) for i in self._find_children(item)]
 
     def _has_children(self, item: WidgetHierarchyModel.TreeItem) -> bool:
-        return bool(
-            item.obj.findChildren(
-                self.BaseClass, None, constants.FindChildOption.FindDirectChildrenOnly
-            )
-        )
+        return bool(self._find_children(item))
 
 
 class LayoutHierarchyModel(BaseHierarchyModel):
-    """Tree model showing the layout hierarchy of widgets."""
+    """Tree model showing the layout hierarchy of widgets.
+
+    Like WidgetHierarchyModel, the model does not track changes.
+    """
 
     SUPPORTS = "widgets.QWidget"
 
@@ -249,35 +277,50 @@ class LayoutHierarchyModel(BaseHierarchyModel):
     def _fetch_object_children(
         self, item: LayoutHierarchyModel.TreeItem
     ) -> list[LayoutHierarchyModel.TreeItem]:
+        try:
+            items = self._get_child_objects(item.obj)
+        except RuntimeError:  # the inspected object was deleted
+            return []
+        return [self.TreeItem(obj=i) for i in items]
+
+    @staticmethod
+    def _get_child_objects(obj) -> list[core.QObject]:
         from prettyqt import widgets
 
-        match item.obj:
+        match obj:
             case (
                 widgets.QSplitter()
                 | widgets.QToolBox()
                 | widgets.QStackedWidget()
                 | widgets.QTabWidget()
             ):
-                items = [item.obj.widget(i) for i in range(item.obj.count())]
+                items = [obj.widget(i) for i in range(obj.count())]
             case widgets.QWidget() | widgets.QLayout():
-                layout = (
-                    item.obj
-                    if isinstance(item.obj, widgets.QLayout)
-                    else item.obj.layout()
-                )
+                layout = obj if isinstance(obj, widgets.QLayout) else obj.layout()
                 if layout is None:
                     return []
                 layout_items = [layout.itemAt(i) for i in range(layout.count())]
                 # spacer items have neither a widget nor a layout, skip them.
-                items = [i.widget() or i.layout() for i in layout_items]
+                # no `or`: widgets can be falsy (an unchecked button, an empty list).
+                items = [
+                    i.layout() if (w := i.widget()) is None else w for i in layout_items
+                ]
             case _:
-                raise ValueError(item)
-        return [self.TreeItem(obj=i) for i in items if i is not None]
+                logger.debug("No layout children for %r", obj)
+                return []
+        return [i for i in items if i is not None]
 
     def _has_children(self, item: LayoutHierarchyModel.TreeItem) -> bool:
+        try:
+            return self._has_child_objects(item.obj)
+        except RuntimeError:  # the inspected object was deleted
+            return False
+
+    @staticmethod
+    def _has_child_objects(obj) -> bool:
         from prettyqt import widgets
 
-        match item.obj:
+        match obj:
             case (
                 widgets.QSplitter()
                 | widgets.QToolBox()
@@ -285,9 +328,9 @@ class LayoutHierarchyModel(BaseHierarchyModel):
                 | widgets.QTabWidget()
                 | widgets.QLayout()
             ):
-                return item.obj.count() > 0
+                return obj.count() > 0
             case widgets.QWidget():
-                layout = item.obj.layout()
+                layout = obj.layout()
                 return False if layout is None else layout.count() > 0
         return False
 
