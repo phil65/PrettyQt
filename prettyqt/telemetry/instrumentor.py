@@ -234,6 +234,25 @@ def _event_type_name(event_type: QtCore.QEvent.Type) -> str:
     return str(name) if name else str(int(event_type))
 
 
+class _UiEventFilter(QtCore.QObject):
+    """App-wide event filter that reports events to a callback, never filtering.
+
+    Qt calls application event filters only for objects of the main thread, so worker
+    threads never call into Python through it (see `CoreApplicationMixin`).
+    """
+
+    def __init__(self, on_event: Callable[[Any, Any], None]) -> None:
+        super().__init__()
+        self._on_event = on_event
+
+    def eventFilter(self, watched: QtCore.QObject, event: QtCore.QEvent) -> bool:
+        try:
+            self._on_event(watched, event)
+        except Exception:
+            logger.exception("Tracing a UI event failed")
+        return False
+
+
 class QtInstrumentor:
     """OpenTelemetry instrumentor for Qt / PrettyQt applications.
 
@@ -279,7 +298,7 @@ class QtInstrumentor:
 
         self._instrumented = False
         self._signal_hook: TelemetrySignalHook | None = None
-        self._prev_notify_hook: Any = None
+        self._ui_event_filter: _UiEventFilter | None = None
         self._orig_single_shot: Any = None
         self._orig_start_callback_timer: Any = None
         self._orig_start_worker: Any = None
@@ -297,7 +316,7 @@ class QtInstrumentor:
         if self._trace_slots or self._trace_emits:
             self._install_signal_hook()
         if self._trace_ui_events:
-            self._install_notify_hook()
+            self._install_ui_event_filter()
         if self._trace_timers:
             self._install_timer_hooks()
         if self._trace_workers:
@@ -314,7 +333,7 @@ class QtInstrumentor:
         self._uninstall_network_hooks()
         self._uninstall_worker_hook()
         self._uninstall_timer_hooks()
-        self._uninstall_notify_hook()
+        self._uninstall_ui_event_filter()
         self._uninstall_signal_hook()
         self._instrumented = False
 
@@ -343,29 +362,29 @@ class QtInstrumentor:
             signalhooks.get_hook_manager().unregister(self._signal_hook)
             self._signal_hook = None
 
-    # --- UI event notify hook ---
+    # --- UI event filter ---
 
-    def _install_notify_hook(self) -> None:
-        from prettyqt.core.coreapplication import CoreApplicationMixin
+    def _install_ui_event_filter(self) -> None:
+        app = QtCore.QCoreApplication.instance()
+        if app is None:
+            logger.warning("No QApplication yet: UI events are not traced")
+            return
+        self._ui_event_filter = _UiEventFilter(self._on_ui_event)
+        app.installEventFilter(self._ui_event_filter)
 
-        self._prev_notify_hook = CoreApplicationMixin._notify_hook
-        CoreApplicationMixin._notify_hook = self._on_notify
+    def _uninstall_ui_event_filter(self) -> None:
+        if self._ui_event_filter is None:
+            return
+        if (app := QtCore.QCoreApplication.instance()) is not None:
+            app.removeEventFilter(self._ui_event_filter)
+        self._ui_event_filter = None
 
-    def _uninstall_notify_hook(self) -> None:
-        from prettyqt.core.coreapplication import CoreApplicationMixin
-
-        if CoreApplicationMixin._notify_hook == self._on_notify:
-            CoreApplicationMixin._notify_hook = self._prev_notify_hook
-        self._prev_notify_hook = None
-
-    def _on_notify(
-        self,
-        receiver: Any,
-        event: Any,
-        call_next: Callable[[Any, Any], bool],
-    ) -> bool:
-        if event is None or event.type() not in self._ui_event_types:
-            return call_next(receiver, event)
+    def _on_ui_event(self, receiver: Any, event: Any) -> None:
+        # Only spontaneous events: real user input. Qt hands an event the receiver
+        # did not accept on to its parents, through this filter again, but no longer
+        # as spontaneous; so one span per user action, not one per parent widget.
+        if not event.spontaneous() or event.type() not in self._ui_event_types:
+            return
         ev_name = _event_type_name(event.type())
         attrs: dict[str, Any] = {
             "qt.event.type": ev_name,
@@ -375,13 +394,10 @@ class QtInstrumentor:
             if obj_name := receiver.objectName():
                 attrs["qt.receiver.name"] = obj_name
         tracer = _otel.get_tracer(self._tracer_provider)
-        span_name = f"qt.event {ev_name}"
-        with tracer.start_as_current_span(span_name, attributes=attrs) as span:
-            try:
-                return call_next(receiver, event)
-            except BaseException as exc:
-                _otel.record_span_exception(span, exc)
-                raise
+        # A filter runs before delivery and never sees its end: the span marks the
+        # moment of the action. The slots it triggers get their own spans (with
+        # durations) from the signal hook.
+        tracer.start_span(f"qt.event {ev_name}", attributes=attrs).end()
 
     # --- Timer context propagation hooks ---
 

@@ -27,15 +27,11 @@ else:
 
 class CoreApplicationMixin(core.ObjectMixin, _CoreApplicationBase):
     translators: ClassVar[dict[str, core.Translator]] = {}
-    _notify_hook: ClassVar[
-        Callable[[Any, Any, Callable[[Any, Any], bool]], bool] | None
-    ] = None
 
-    def notify(self, receiver: core.QObject, event: core.QEvent) -> bool:
-        hook = self._notify_hook
-        if hook is None:
-            return super().notify(receiver, event)
-        return hook(receiver, event, super().notify)
+    # No Python `notify()` override here: Qt calls notify() for every event of every
+    # thread, and with an override each call needs the GIL. A worker thread then
+    # deadlocks against a main thread that holds the GIL while it waits for that
+    # worker in Qt (QML engine start on PySide6, AudioEngine on PyQt6).
 
     @classmethod
     def call_on_exit(cls, func: Callable):

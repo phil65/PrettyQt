@@ -26,9 +26,12 @@ def _make_provider() -> tuple[Any, Any]:
     return provider, exporter
 
 
-def test_ui_event_to_slot_chain_hierarchy(qapp):
+def test_ui_event_and_slot_chain(qapp, qtbot):
     provider, exporter = _make_provider()
     btn = widgets.PushButton("Save", object_name="save_btn")
+    qtbot.addWidget(btn)
+    btn.resize(80, 30)
+    btn.show()
     chained = core.Object()
     seen: list[str] = []
 
@@ -41,44 +44,58 @@ def test_ui_event_to_slot_chain_hierarchy(qapp):
     with telemetry.QtInstrumentor(tracer_provider=provider):
         btn.clicked.connect(on_click)
         chained.objectNameChanged.connect(on_name_changed)
-
-        # Simulate mouse press + release so QPushButton emits clicked.
-        pos = core.QPointF(5, 5)
-        press = gui.QMouseEvent(
-            core.QEvent.Type.MouseButtonPress,
-            pos,
-            pos,
-            constants.MouseButton.LeftButton,
-            constants.MouseButton.LeftButton,
-            constants.KeyboardModifier.NoModifier,
-        )
-        release = gui.QMouseEvent(
-            core.QEvent.Type.MouseButtonRelease,
-            pos,
-            pos,
-            constants.MouseButton.LeftButton,
-            constants.MouseButton.NoButton,
-            constants.KeyboardModifier.NoModifier,
-        )
-        btn.resize(80, 30)
-        widgets.Application.sendEvent(btn, press)
-        widgets.Application.sendEvent(btn, release)
+        # QTest input arrives like real user input (spontaneous), unlike sendEvent
+        qtbot.mouseClick(btn, constants.MouseButton.LeftButton, pos=core.QPoint(5, 5))
 
     assert seen == ["saved"]
     spans = exporter.get_finished_spans()
-    by_name = {s.name: s for s in spans}
-
-    event_span = by_name["qt.event MouseButtonRelease"]
+    [event_span] = [s for s in spans if s.name == "qt.event MouseButtonRelease"]
     click_span = next(s for s in spans if "on_click" in s.name)
     chain_span = next(s for s in spans if "on_name_changed" in s.name)
 
-    # Full parent -> child -> grandchild trace lineage!
     assert event_span.attributes["qt.receiver.name"] == "save_btn"
-    assert click_span.context.trace_id == event_span.context.trace_id
-    assert click_span.parent.span_id == event_span.context.span_id
-    assert chain_span.context.trace_id == event_span.context.trace_id
+    # The event filter marks the moment of the click; the slots it triggered follow,
+    # each with its own duration, and a slot's chained slots nest under it.
+    assert event_span.start_time <= click_span.start_time
+    assert chain_span.context.trace_id == click_span.context.trace_id
     assert chain_span.parent.span_id == click_span.context.span_id
-    assert chain_span.attributes["qt.signal.name"] == "objectNameChanged"
+
+
+def test_ui_event_traced_once_while_it_propagates(qapp, qtbot):
+    provider, exporter = _make_provider()
+    outer = widgets.Widget(object_name="outer")
+    qtbot.addWidget(outer)
+    outer.resize(200, 100)
+    # A label does not accept mouse events: Qt hands the release on to `outer`
+    label = widgets.Label("x", parent=outer, object_name="label")
+    label.resize(100, 50)
+    outer.show()
+
+    with telemetry.QtInstrumentor(tracer_provider=provider):
+        qtbot.mouseClick(label, constants.MouseButton.LeftButton, pos=core.QPoint(5, 5))
+        # Synthetic events (sendEvent) are not user input: not traced
+        widgets.Application.sendEvent(
+            label,
+            gui.QKeyEvent(
+                core.QEvent.Type.KeyPress, 65, constants.KeyboardModifier.NoModifier
+            ),
+        )
+
+    events = [s for s in exporter.get_finished_spans() if s.name.startswith("qt.event")]
+    assert [(s.name, s.attributes["qt.receiver.name"]) for s in events] == [
+        ("qt.event MouseButtonRelease", "label")
+    ]
+
+
+def test_ui_event_filter_is_removed_on_uninstrument(qapp, qtbot):
+    provider, exporter = _make_provider()
+    btn = widgets.PushButton("Save")
+    qtbot.addWidget(btn)
+    btn.show()
+    with telemetry.QtInstrumentor(tracer_provider=provider):
+        pass
+    qtbot.mouseClick(btn, constants.MouseButton.LeftButton)
+    assert not [s for s in exporter.get_finished_spans() if s.name.startswith("qt.event")]
 
 
 def test_slot_exception_recorded_on_span(qapp, qtbot):
