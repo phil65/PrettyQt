@@ -20,9 +20,14 @@ class QObjectHierarchyTreeView(widgets.TreeView):
         model = self.get_model(skip_proxies=True)
         if not isinstance(model, itemmodels.WidgetHierarchyModel):
             return
-        if index := model.search_tree(qobject, role=model.Roles.WidgetRole):
-            self.set_current_index(index[0], current=True)
-            self.scroll_to(index[0])
+        if not (found := model.search_tree(qobject, role=model.Roles.WidgetRole)):
+            return
+        # the view shows the model through the FilterHeader's proxy
+        index = self.proxifier.map_from(found[0], model)
+        if not isinstance(index, core.QModelIndex) or not index.isValid():
+            return  # filtered out
+        self.set_current_index(index, current=True)
+        self.scroll_to(index)
 
     def set_qobject(self, qobject: core.QObject):
         old = self.get_model(skip_proxies=True)

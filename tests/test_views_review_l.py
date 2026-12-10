@@ -284,3 +284,20 @@ def test_properties_view_switches_from_a_deleted_object(qtbot):
     view.set_qobject(widgets.Widget())
     view.unhook()
     assert view.event_catcher is None
+
+
+def test_hierarchy_view_select_object_selects_a_view_index(qtbot):
+    view = custom_widgets.QObjectHierarchyTreeView()
+    qtbot.addWidget(view)
+    root = widgets.Widget(object_name="root")
+    inner = widgets.Widget(parent=root, object_name="inner")
+    target = widgets.Label("x", parent=inner, object_name="target")
+    view.set_qobject(root)
+    view.select_object(target)
+    current = view.currentIndex()
+    assert current.model() is view.model()
+    assert current.siblingAtColumn(4).data() == "target"
+    assert view.selectionModel().isSelected(current)
+    # an object that is not in the tree changes nothing
+    view.select_object(widgets.Widget())
+    assert view.currentIndex() == current
