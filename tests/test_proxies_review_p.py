@@ -246,3 +246,70 @@ def test_subset_filter_follows_moved_source_rows(qtmodeltester):
     qtmodeltester.check(proxy, force_py=True)
     assert source.moveRow(core.ModelIndex(), 3, core.ModelIndex(), 0)
     assert column(proxy) == ["3", "0"]
+
+
+# MultiColumnFilterProxyModel
+
+
+def make_sparse_table() -> gui.StandardItemModel:
+    model = gui.StandardItemModel()
+    model.appendRow([gui.StandardItem("a"), gui.StandardItem()])
+    model.appendRow([gui.StandardItem("b"), gui.StandardItem("nope")])
+    model.appendRow([gui.StandardItem("c"), gui.StandardItem("Nothing")])
+    return model
+
+
+def test_multi_column_filter_does_not_match_empty_cells_as_none():
+    source = make_sparse_table()
+    proxy = itemmodels.MultiColumnFilterProxyModel()
+    proxy.setSourceModel(source)
+    proxy.set_filter_case_sensitive(False)
+    proxy.set_filter_value(1, "no")
+    assert column(proxy) == ["b", "c"]
+    proxy.set_filter_mode("fuzzy")
+    proxy.set_filter_value(1, "ne")
+    assert column(proxy) == ["b"]
+
+
+def test_multi_column_filter_refilters_on_mode_change(qtmodeltester):
+    source = make_sparse_table()
+    proxy = itemmodels.MultiColumnFilterProxyModel()
+    proxy.setSourceModel(source)
+    qtmodeltester.check(proxy, force_py=True)
+    proxy.set_filter_value(1, "ng")
+    assert column(proxy) == []
+    proxy.set_filter_mode("fuzzy")
+    assert column(proxy) == ["c"]
+    proxy.setProperty("filterMode", "wildcard")
+    assert column(proxy) == []
+
+
+def test_multi_column_filter_follows_source_changes(qtmodeltester):
+    source = make_sparse_table()
+    proxy = itemmodels.MultiColumnFilterProxyModel()
+    proxy.setSourceModel(source)
+    qtmodeltester.check(proxy, force_py=True)
+    proxy.set_filter_value(1, "no")
+    assert column(proxy) == ["b"]
+    source.setData(source.index(0, 1), "now")
+    assert column(proxy) == ["a", "b"]
+    source.appendRow([gui.StandardItem("d"), gui.StandardItem("not")])
+    assert column(proxy) == ["a", "b", "d"]
+    proxy.clear_filters()
+    assert proxy.rowCount() == 4  # noqa: PLR2004
+
+
+# FuzzyFilterProxyModel
+
+
+def test_fuzzy_filter_sorts_by_the_filter_key_column():
+    source = gui.StandardItemModel()
+    for name, text in [("zzz", "xaxbxc"), ("yyy", "abc"), ("www", "aXbc")]:
+        source.appendRow([gui.StandardItem(name), gui.StandardItem(text)])
+    proxy = itemmodels.FuzzyFilterProxyModel()
+    proxy.setSourceModel(source)
+    proxy.setFilterKeyColumn(1)
+    proxy.set_search_term("abc")
+    assert column(proxy) == ["yyy", "www", "zzz"]
+    proxy.set_search_term("")
+    assert column(proxy) == ["zzz", "yyy", "www"]

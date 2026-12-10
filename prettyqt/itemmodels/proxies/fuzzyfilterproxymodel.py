@@ -69,6 +69,10 @@ class FuzzyFilterProxyModel(core.SortFilterProxyModel):
             if self.sortOrder() == constants.ASCENDING:
                 return left.row() < right.row()
             return left.row() > right.row()
+        # the score comes from the filtered column, not from the sort column
+        if (key_column := self.filterKeyColumn()) >= 0:
+            left = left.sibling(left.row(), key_column)
+            right = right.sibling(right.row(), key_column)
         left_val = left.data()
         right_val = right.data()
         if left_val is None or right_val is None:

@@ -46,6 +46,10 @@ class MultiColumnFilterProxyModel(core.SortFilterProxyModel):
         super().__init__(parent, **kwargs)
         self._filters: dict[int, Filter] = {}
         self.setRecursiveFilteringEnabled(True)
+        self.filter_mode_changed.connect(self._on_filter_mode_changed)
+
+    def _on_filter_mode_changed(self, _mode: str):
+        self.invalidate_rows_filter()
 
     def clear_filters(self):
         with self.change_filter("rows"):
@@ -79,8 +83,7 @@ class MultiColumnFilterProxyModel(core.SortFilterProxyModel):
             search_val = v.value
             match search_val:
                 case str():
-                    search_val = str(search_val)
-                    data = str(data)
+                    data = "" if data is None else str(data)
                     if self.filterMode == "fuzzy":
                         if not sublime_search.fuzzy_match_simple(
                             search_val,
