@@ -346,3 +346,67 @@ def test_checkable_tree_states_follow_rows():
     assert proxy.index(2, 0).data(role) == CHECKED
     assert proxy.index(0, 0, proxy.index(2, 0)).data(role) == CHECKED
     assert proxy.index(1, 0).data(role) == UNCHECKED
+
+
+# SliceColorCategoriesProxyModel
+
+
+def make_categories(values: list) -> gui.StandardItemModel:
+    model = gui.StandardItemModel()
+    for value in values:
+        item = gui.StandardItem()
+        item.setData(value, constants.DISPLAY_ROLE)
+        model.appendRow([item, gui.StandardItem("other")])
+    return model
+
+
+def backgrounds(proxy, column: int = 0) -> list:
+    return [
+        proxy.index(row, column).data(constants.BACKGROUND_ROLE)
+        for row in range(proxy.rowCount())
+    ]
+
+
+def test_color_categories_same_values_same_color():
+    source = make_categories(["a", "b", "a", None])
+    proxy = itemmodels.SliceColorCategoriesProxyModel(indexer=0)
+    proxy.setSourceModel(source)
+    a, b, a2, none = backgrounds(proxy)
+    assert isinstance(a, gui.QColor)
+    assert a == a2
+    assert a != b
+    assert none is None
+    assert backgrounds(proxy, 1) == [None] * 4
+
+
+def test_color_categories_unhashable_values_do_not_raise():
+    source = make_categories([[1, 2], [1, 2], {"x": 1}])
+    proxy = itemmodels.SliceColorCategoriesProxyModel()
+    proxy.setSourceModel(source)
+    first, second, third = backgrounds(proxy)
+    assert isinstance(first, gui.QColor)
+    assert first == second
+    assert first != third
+
+
+def test_color_categories_setters_signal_the_slice():
+    source = make_categories(["a", 1, "1", None])
+    proxy = itemmodels.SliceColorCategoriesProxyModel(indexer=0)
+    proxy.setSourceModel(source)
+    rec = Recorder(proxy)
+    notified = []
+    proxy.color_none_changed.connect(notified.append)
+    proxy.cast_to_str_changed.connect(notified.append)
+    proxy.set_none_colored(True)
+    proxy.set_none_colored(True)  # unchanged: no signals
+    assert isinstance(backgrounds(proxy)[3], gui.QColor)
+    proxy.set_cast_to_str(True)
+    _, one, one_str, _ = backgrounds(proxy)
+    assert one == one_str
+    role = role_value(constants.BACKGROUND_ROLE)
+    assert rec.changed == [((0, 0), (3, 0), [role])] * 2
+    assert rec.layouts == 0
+    assert notified == [True, True]
+    meta = proxy.metaObject()
+    for name in ("color_none", "cast_to_str"):
+        assert meta.property(meta.indexOfProperty(name)).hasNotifySignal(), name

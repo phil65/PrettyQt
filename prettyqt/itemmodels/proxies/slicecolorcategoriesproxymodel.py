@@ -50,6 +50,9 @@ class SliceColorCategoriesProxyModel(itemmodels.SliceIdentityProxyModel):
     ID = "color_categories"
     ICON = "mdi.palette-outline"
 
+    color_none_changed = core.Signal(bool)
+    cast_to_str_changed = core.Signal(bool)
+
     def __init__(self, *args, **kwargs):
         self._role = constants.DISPLAY_ROLE
         self._color_map = {}
@@ -63,47 +66,59 @@ class SliceColorCategoriesProxyModel(itemmodels.SliceIdentityProxyModel):
         index: core.ModelIndex,
         role: constants.ItemDataRole = constants.DISPLAY_ROLE,
     ):
-        if not self.indexer_contains(index):
-            return super().data(index, role)
-        match role:
-            case constants.BACKGROUND_ROLE:
-                return self.get_color_for_index(index)
-            case _:
-                return super().data(index, role)
+        if role == constants.BACKGROUND_ROLE and self.indexer_contains(index):
+            return self.get_color_for_index(index)
+        return super().data(index, role)
 
-    def get_color_for_index(self, index):
+    def get_color_for_index(self, index: core.ModelIndex) -> gui.QColor | None:
         value = super().data(index, self._role)
+        if value is None and not self._color_none:
+            return None
         key = str(value) if self._cast_to_str else value
-        match value:
-            case None if not self._color_none:
-                return None
-            case _:
-                if key in self._color_map:
-                    return self._color_map[key]
-                new = next(self.color_generator)
-                self._color_map[key] = new
-                return self._color_map[key]
+        try:
+            hash(key)
+        except TypeError:  # lists, dicts, ...: equal values give equal reprs
+            key = (type(value), repr(value))
+        if key not in self._color_map:
+            self._color_map[key] = next(self.color_generator)
+        return self._color_map[key]
+
+    def _emit_slice_changed(self):
+        """Tell views that the background of the slice changed."""
+        rows, columns = self.get_row_range(), self.get_column_range()
+        if not rows or not columns:
+            return
+        top_left = self.index(min(rows), min(columns))
+        bottom_right = self.index(max(rows), max(columns))
+        self.dataChanged.emit(top_left, bottom_right, [constants.BACKGROUND_ROLE])
 
     def is_none_colored(self) -> bool:
         return self._color_none
 
     def set_none_colored(self, val: bool):
-        with self.change_layout():
-            self._color_none = val
+        if val == self._color_none:
+            return
+        self._color_none = val
+        self._emit_slice_changed()
+        self.color_none_changed.emit(val)
 
     def is_casted_to_str(self) -> bool:
         return self._cast_to_str
 
     def set_cast_to_str(self, val: bool):
-        with self.change_layout():
-            self._color_map = {}
-            self.color_generator = itertools.cycle(gui.Palette().iter_colors())
-            self._cast_to_str = val
+        if val == self._cast_to_str:
+            return
+        self._color_map = {}
+        self.color_generator = itertools.cycle(gui.Palette().iter_colors())
+        self._cast_to_str = val
+        self._emit_slice_changed()
+        self.cast_to_str_changed.emit(val)
 
     color_none = core.Property(
         bool,
         is_none_colored,
         set_none_colored,
+        notify=color_none_changed,
         doc="Whether None-values should also get colored",
     )
     """Color ItemData with value `None`."""
@@ -112,6 +127,7 @@ class SliceColorCategoriesProxyModel(itemmodels.SliceIdentityProxyModel):
         bool,
         is_casted_to_str,
         set_cast_to_str,
+        notify=cast_to_str_changed,
         doc="Cast values to string in order to color / group them",
     )
     """Cast all values to a string for deciding whether cells are in same category."""
