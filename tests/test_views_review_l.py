@@ -1,0 +1,172 @@
+"""Review of prettyqt's own item views (batch L).
+
+FilterHeader, FileTree, OrientedTableView, LogRecordTableView,
+QObjectHierarchyTreeView, QObjectPropertiesTableView, ScrollAreaTocWidget and the
+table of the CommandPalette.
+"""
+
+from typing import Any
+
+from prettyqt import constants, custom_widgets, gui, qt, widgets
+
+
+def delete_now(obj: Any):
+    """Delete the C++ object right away (the binding's own delete)."""
+    if qt.API == "pyside6":
+        import shiboken6
+
+        shiboken6.delete(obj)
+    else:
+        from PyQt6 import sip
+
+        sip.delete(obj)
+
+
+def rows(model, column: int = 0) -> list:
+    return [model.index(row, column).data() for row in range(model.rowCount())]
+
+
+# --- FilterHeader ---
+
+
+def make_filter_table(qtbot, data: dict, width: int = 400):
+    host = widgets.Widget()
+    qtbot.addWidget(host)
+    host.setGeometry(0, 0, width, 300)
+    view = widgets.TableView(parent=host)
+    view.setGeometry(0, 0, width, 300)
+    view.set_model(gui.StandardItemModel.from_dict(data))
+    header = custom_widgets.FilterHeader(parent=view)
+    view.setHorizontalHeader(header)
+    header.set_editors_visible(True)
+    host.show()
+    return view, header
+
+
+def editors_aligned(header) -> bool:
+    try:
+        assert_editors_aligned(header)
+    except AssertionError:
+        return False
+    return True
+
+
+def assert_editors_aligned(header):
+    for section, editor in enumerate(header._editors):
+        if header.isSectionHidden(section):
+            assert not editor.isVisible(), section
+            continue
+        assert editor.isVisible(), section
+        assert abs(editor.x() - header.sectionViewportPosition(section)) <= 1, section
+        assert editor.width() == header.sectionSize(section), section
+        assert editor.y() >= header.viewport().geometry().bottom(), section
+        assert editor.geometry().bottom() <= header.height(), section
+
+
+def test_filterheader_reserves_no_space_while_editors_hidden(qtbot):
+    _view, header = make_filter_table(qtbot, dict(a=["x", "y"], b=["z", "w"]))
+    qtbot.wait(1)
+    with_editors = header.height()
+    header.set_editors_visible(False)
+    qtbot.waitUntil(lambda: header.height() < with_editors)
+    assert header.height() == header.viewport().height()
+    header.set_editors_visible(True)
+    qtbot.waitUntil(lambda: header.height() == with_editors)
+
+
+def test_filterheader_editors_follow_moved_hidden_and_scrolled_sections(qtbot):
+    data = {f"c{i}": [f"v{i}{j}" for j in range(3)] for i in range(8)}
+    view, header = make_filter_table(qtbot, data)
+    qtbot.waitUntil(lambda: editors_aligned(header), timeout=1000)
+    view.h_scrollbar.setValue(150)
+    assert_editors_aligned(header)  # right away
+    header.moveSection(0, 3)
+    qtbot.waitUntil(lambda: editors_aligned(header), timeout=1000)
+    header.hideSection(2)
+    qtbot.waitUntil(lambda: editors_aligned(header), timeout=1000)
+    header.showSection(2)
+    qtbot.waitUntil(lambda: editors_aligned(header), timeout=1000)
+    header.resizeSection(1, 40)
+    qtbot.waitUntil(lambda: editors_aligned(header), timeout=1000)
+    assert_editors_aligned(header)
+
+
+def test_filterheader_follows_column_count_changes(qtbot):
+    view, header = make_filter_table(qtbot, dict(a=["x", "y"], b=["z", "w"]))
+    model = view.get_model(skip_proxies=True)
+    model.insertColumn(2)
+    assert len(header._editors) == 3  # noqa: PLR2004
+    qtbot.waitUntil(lambda: editors_aligned(header), timeout=1000)
+    model.removeColumns(0, 2)
+    assert len(header._editors) == 1
+    assert all(not ed.isVisible() for ed in header.findChildren(widgets.QLineEdit)[1:])
+
+
+def test_filterheader_keeps_filtering_after_set_model(qtbot):
+    view, header = make_filter_table(qtbot, dict(a=["x", "y"], b=["z", "w"]))
+    new = gui.StandardItemModel.from_dict(dict(name=["apple", "banana"]))
+    view.set_model(new)
+    assert view.get_model(skip_proxies=True) is new
+    assert len(header._editors) == 1
+    header._editors[0].set_value("ban")
+    assert rows(view.model()) == ["banana"]
+    # no second filter proxy stacked on top
+    proxies = view.get_models(proxies_only=True)
+    assert len(proxies) == 1
+
+
+def test_filterheader_accepts_a_model_set_after_it(qtbot):
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    header = custom_widgets.FilterHeader(parent=view)
+    view.h_header = header
+    view.set_model(gui.StandardItemModel.from_dict(dict(name=["apple", "banana"])))
+    header._editors[0].set_value("app")
+    assert rows(view.model()) == ["apple"]
+
+
+def test_filterheader_bool_filters(qtbot):
+    # a checkable column (ints in the check state role) and bools as display data
+    model = gui.StandardItemModel()
+    for text, flag in [("a", True), ("b", False), ("c", True)]:
+        check = gui.StandardItem()
+        check.setCheckable(True)
+        check.setCheckState(
+            constants.CheckState.Checked if flag else constants.CheckState.Unchecked
+        )
+        display = gui.StandardItem()
+        display.setData(flag, constants.DISPLAY_ROLE)
+        model.appendRow([gui.StandardItem(text), check, display])
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    view.set_model(model)
+    header = custom_widgets.FilterHeader(parent=view)
+    view.h_header = header
+    _, checked_combo, display_combo = header._editors
+    assert isinstance(checked_combo, widgets.QComboBox)
+    assert isinstance(display_combo, widgets.QComboBox)
+    checked_combo.setCurrentIndex(1)  # "Show True"
+    assert rows(view.model()) == ["a", "c"]
+    checked_combo.setCurrentIndex(2)  # "Show False"
+    assert rows(view.model()) == ["b"]
+    checked_combo.setCurrentIndex(0)
+    display_combo.setCurrentIndex(1)
+    assert rows(view.model()) == ["a", "c"]
+    display_combo.setCurrentIndex(2)
+    assert rows(view.model()) == ["b"]
+
+
+def test_filterheader_clear_filters(qtbot):
+    data = dict(name=["a", "b"], num=[1, 2], flag=[True, False], obj=[[1], [2]])
+    view, header = make_filter_table(qtbot, data)
+    line, num, combo, _placeholder = header._editors
+    line.set_value("a")
+    combo.setCurrentIndex(1)
+    num.lineedit.set_value("1")
+    assert view.model().rowCount() == 1
+    header.clear_filters()
+    assert combo.count() == 3  # noqa: PLR2004
+    assert combo.currentIndex() == 0
+    assert line.text() == ""
+    assert num.lineedit.text() == ""
+    assert view.model().rowCount() == 2  # noqa: PLR2004

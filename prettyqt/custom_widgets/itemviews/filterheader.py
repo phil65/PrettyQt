@@ -1,10 +1,12 @@
 import logging
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from prettyqt import constants, core, custom_widgets, widgets
 
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from prettyqt.itemmodels.proxies.multicolumnfilterproxymodel import (
         MultiColumnFilterProxyModel,
     )
@@ -17,6 +19,20 @@ BOOL_ITEMS = {
     constants.CheckState.Checked: "Show True",
     constants.CheckState.Unchecked: "Show False",
 }
+
+
+def _check_state_matcher(wanted: constants.CheckState) -> Callable[[Any], bool]:
+    """Filter callable comparing bools, ints or CheckState enums with `wanted`."""
+    wanted_value = wanted.value
+
+    def matches(data: Any) -> bool:
+        if isinstance(data, bool):
+            data = (
+                constants.CheckState.Checked if data else constants.CheckState.Unchecked
+            )
+        return getattr(data, "value", data) == wanted_value
+
+    return matches
 
 
 class FilterHeader(widgets.HeaderView):
@@ -61,9 +77,16 @@ class FilterHeader(widgets.HeaderView):
         # self.setResizeMode(QHeaderView.Stretch)
         self.setDefaultAlignment(constants.ALIGN_CENTER_LEFT)
         # self.setSortIndicatorShown(False)
-        self.sectionResized.connect(self._adjust_positions)
+        # the header lays out its sections lazily: positions read in the slots of
+        # sectionResized / sectionMoved (also emitted by hiding) are still the old
+        # ones, so position the editors once more right after.
+        self._position_timer = core.Timer(self, single_shot=True, interval=0)
+        self._position_timer.timeout.connect(self._adjust_positions)
+        self.sectionResized.connect(self._schedule_positions)
+        self.sectionMoved.connect(self._schedule_positions)
+        self.sectionCountChanged.connect(self._on_section_count_changed)
         parent.h_scrollbar.valueChanged.connect(self._adjust_positions)
-        parent.model_changed.connect(self._update_filter_boxes)
+        parent.model_changed.connect(self._on_model_changed)
         self._update_filter_boxes()
         self.updateGeometries()
 
@@ -77,18 +100,51 @@ class FilterHeader(widgets.HeaderView):
 
     def set_editors_visible(self, visible: bool):
         self._editors_visible = visible
-        for editor in self._editors:
-            editor.setVisible(visible)
         self.updateGeometries()
+        # the view reads our sizeHint in its updateGeometries
+        self.geometriesChanged.emit()
+
+    def _is_filtering(self, model: core.QAbstractItemModel | None) -> bool:
+        """Whether our filter proxy is part of the given model's proxy chain."""
+        while model is not None:
+            if model is self._proxy:
+                return True
+            if not isinstance(model, core.QAbstractProxyModel):
+                return False
+            model = model.sourceModel()
+        return False
+
+    def _on_model_changed(self, model: core.QAbstractItemModel | None):
+        parent = self.parent()
+        if (
+            model is not None
+            and isinstance(parent, widgets.AbstractItemViewMixin)
+            and not self._is_filtering(model)
+        ):
+            # the view got a new model: put the filter proxy back on top of it.
+            # set_model emits model_changed again, which updates the editors.
+            self._proxy.setSourceModel(model)
+            parent.set_model(self._proxy)
+            return
+        self._update_filter_boxes()
+
+    def _schedule_positions(self, *_):
+        self._adjust_positions()
+        self._position_timer.start()
+
+    def _on_section_count_changed(self, old: int, new: int):
+        if new != len(self._editors):
+            self._update_filter_boxes()
 
     def _update_filter_boxes(self):
         # TODO: deal with column changes by connecting to Model signals.
         # That way we wouldnt have to update all editors on change.
         while self._editors:
             editor = self._editors.pop()
+            editor.hide()
             editor.deleteLater()
         self.create_editors()
-        self._adjust_positions()
+        self.updateGeometries()
 
     def create_editors(self):
         # using parent model here bc we cant guarantee that we are already set to view.
@@ -103,9 +159,16 @@ class FilterHeader(widgets.HeaderView):
         for i in range(model.columnCount()):
             typ = model.get_column_type(i)
             if typ is bool:
+                # bools shown as text compare in the display role, else check states
+                role = (
+                    constants.DISPLAY_ROLE
+                    if isinstance(model.index(0, i).data(), bool)
+                    else constants.CHECKSTATE_ROLE
+                )
 
-                def set_filter(val, i=i):
-                    self._proxy.set_filter_value(i, val, constants.CHECKSTATE_ROLE)
+                def set_filter(val, i=i, role=role):
+                    value = None if val is None else _check_state_matcher(val)
+                    self._proxy.set_filter_value(i, value, role)  # ty: ignore[invalid-argument-type]
 
                 name = f"filter_combo_{i}"
                 widget = widgets.ComboBox(margin=0, object_name=name, parent=self)
@@ -135,19 +198,22 @@ class FilterHeader(widgets.HeaderView):
                 widget.setPlaceholderText(f"Filter {title}...")
             else:
                 widget = widgets.Widget(parent=self)
-            widget.setVisible(self._editors_visible)
+            widget.setVisible(False)  # shown by _adjust_positions
             self._editors.append(widget)
+
+    def _editor_height(self) -> int:
+        if not self._editors_visible or not self._editors:
+            return 0
+        return self._editors[0].sizeHint().height()
 
     def sizeHint(self) -> core.QSize:
         size = super().sizeHint()
-        if self._editors:
-            height = self._editors[0].sizeHint().height()
+        if height := self._editor_height():
             size.setHeight(size.height() + height + self._padding)
         return size
 
     def updateGeometries(self):
-        if self._editors:
-            height = self._editors[0].sizeHint().height()
+        if height := self._editor_height():
             self.setViewportMargins(0, 0, 0, height + self._padding)
         else:
             self.setViewportMargins(0, 0, 0, 0)
@@ -155,7 +221,13 @@ class FilterHeader(widgets.HeaderView):
         self._adjust_positions()
 
     def _adjust_positions(self):
+        # the editors sit in the bottom margin, below the sections
+        top = self.viewport().geometry().bottom() + 1 + self._padding // 2
         for index, editor in enumerate(self._editors):
+            visible = self._editors_visible and not self.isSectionHidden(index)
+            editor.setVisible(visible)
+            if not visible:
+                continue
             height = editor.sizeHint().height()
             compensate_y = 0
             compensate_x = 0
@@ -170,8 +242,8 @@ class FilterHeader(widgets.HeaderView):
                 case widgets.QWidget():
                     compensate_y = -1
             editor.move(
-                self.sectionPosition(index) - self.offset() + 1 + compensate_x,
-                height + (self._padding // 2) + compensate_y,
+                self.sectionViewportPosition(index) + 1 + compensate_x,
+                top + compensate_y,
             )
             editor.resize(self.sectionSize(index), height)
 
@@ -179,8 +251,16 @@ class FilterHeader(widgets.HeaderView):
         self._proxy.set_filter_case_sensitive(value)
 
     def clear_filters(self):
+        """Reset all filter editors and remove all filters."""
         for editor in self._editors:
-            editor.clear()
+            match editor:
+                case widgets.QComboBox():
+                    editor.setCurrentIndex(0)
+                case widgets.QLineEdit():
+                    editor.clear()
+                case custom_widgets.NumFilterWidget():
+                    editor.lineedit.clear()
+        self._proxy.clear_filters()
 
     editors_visible = core.Property(
         bool,
