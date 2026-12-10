@@ -143,8 +143,10 @@ class TreeModel(core.AbstractItemModel):
         if parent_item.children_fetched:
             return
         tree_items = self._fetch_object_children(parent_item)
+        # mark as fetched before the signals: a slot calling fetchMore (a view, a
+        # model tester) would otherwise load the same children a second time.
+        parent_item.children_fetched = True
         if not tree_items:
-            parent_item.children_fetched = True
             return
         first = len(parent_item.children)
         with self.insert_rows(first, first + len(tree_items) - 1, parent):

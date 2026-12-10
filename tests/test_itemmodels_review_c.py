@@ -246,3 +246,19 @@ def test_tupletree_header_data_out_of_range(qapp):
     assert model.headerData(0, constants.HORIZONTAL) == "Name"
     assert model.headerData(1, constants.HORIZONTAL) is None
     assert model.headerData(-1, constants.HORIZONTAL) is None
+
+
+def test_treemodel_fetchmore_from_a_slot_does_not_fetch_twice(qapp):
+    model = itemmodels.JsonModel({"a": [1, 2, 3]})
+    root = model.index(0, 0)
+    calls = []
+
+    def fetch_again(parent, first, last):
+        calls.append((first, last))
+        model.fetchMore(parent)
+
+    model.rowsAboutToBeInserted.connect(fetch_again)
+    model.fetchMore(root)
+    model.rowsAboutToBeInserted.disconnect(fetch_again)
+    assert calls == [(0, 0)]
+    assert model.rowCount(root) == 1
