@@ -229,3 +229,23 @@ def test_tablewidget_persistent_editor_on_item(qtbot):
     assert table.isPersistentEditorOpen(table.model().index(0, 0))
     table.closePersistentEditor(table.model().index(0, 0))
     assert not table.isPersistentEditorOpen(item)
+
+
+# TableWidgetSelectionRange
+
+
+def test_selection_range_intersection_of_disjoint_ranges(qapp):
+    rng = widgets.TableWidgetSelectionRange
+    result = rng(0, 0, 1, 1) & rng(5, 5, 6, 6)
+    assert result.rowCount() == 0
+    assert result.columnCount() == 0
+    # rows overlap, columns don't
+    assert (rng(0, 0, 3, 1) & rng(1, 5, 2, 6)).rowCount() == 0
+    assert rng(0, 0, 3, 3) & rng(2, 2, 5, 5) == rng(2, 2, 3, 3)
+
+
+def test_selection_range_equals_qt_range(qapp):
+    # QTableWidget.selectedRanges() returns Qt's class
+    qt_range = widgets.QTableWidgetSelectionRange(0, 0, 1, 1)
+    assert widgets.TableWidgetSelectionRange(0, 0, 1, 1) == qt_range
+    assert widgets.TableWidgetSelectionRange(0, 0, 1, 2) != qt_range

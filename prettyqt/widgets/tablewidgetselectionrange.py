@@ -16,7 +16,7 @@ class TableWidgetSelectionRange(QtWidgets.QTableWidgetSelectionRange):
                 and self.leftColumn() == other.leftColumn()
                 and self.rightColumn() == other.rightColumn()
             )
-            if isinstance(other, TableWidgetSelectionRange)
+            if isinstance(other, QtWidgets.QTableWidgetSelectionRange)
             else False
         )
 
@@ -33,19 +33,13 @@ class TableWidgetSelectionRange(QtWidgets.QTableWidgetSelectionRange):
     def __and__(
         self, other: QtWidgets.QTableWidgetSelectionRange
     ) -> TableWidgetSelectionRange:
-        return (
-            TableWidgetSelectionRange()
-            if other.topRow() > self.bottomRow()
-            and other.bottomRow() < self.topRow()
-            and other.leftColumn() > self.rightColumn()
-            and other.rightColumn() < self.leftColumn()
-            else TableWidgetSelectionRange(
-                max(self.topRow(), other.topRow()),
-                max(self.leftColumn(), other.leftColumn()),
-                min(self.bottomRow(), other.bottomRow()),
-                min(self.rightColumn(), other.rightColumn()),
-            )
-        )
+        top = max(self.topRow(), other.topRow())
+        left = max(self.leftColumn(), other.leftColumn())
+        bottom = min(self.bottomRow(), other.bottomRow())
+        right = min(self.rightColumn(), other.rightColumn())
+        if top > bottom or left > right:  # no overlap: an empty range
+            return TableWidgetSelectionRange()
+        return TableWidgetSelectionRange(top, left, bottom, right)
 
 
 if __name__ == "__main__":
