@@ -35,7 +35,11 @@ NODE_MAP = bidict({
     ast.And: "and",
     ast.Or: "or",
     ast.Invert: "~",
+    ast.LShift: "<<",
+    ast.RShift: ">>",
 })
+# unary + and - share their symbol with Add / Sub (NODE_MAP is a bidict)
+UNARY_OP_MAP = {ast.UAdd: "+", ast.USub: "-"}
 
 
 logger = logging.getLogger(__name__)
@@ -73,7 +77,7 @@ class AstModel(itemmodels.TreeModel):
         "Name",
         "Line range",
         "Column range",
-        "Code segement",
+        "Code segment",
         "Docstring",
     ]
 
@@ -89,6 +93,14 @@ class AstModel(itemmodels.TreeModel):
 
     def columnCount(self, parent=None):
         return len(self.HEADER) if self.ast_tree is not None else 0
+
+    def _init_root_item(self, obj):
+        if obj is None:  # no (valid) source yet: an empty model
+            self._root_item = self.TreeItem(obj=None)
+            self._root_item.children_fetched = True
+            self.inspected_item = self._root_item
+            return
+        super()._init_root_item(obj)
 
     def set_ast(self, ast_tree: ast.AST | str = ""):
         """Set an AST tree for the model.
@@ -106,7 +118,14 @@ class AstModel(itemmodels.TreeModel):
                     return
             case ast.AST():
                 code = ast.unparse(ast_tree)
-                node = ast.parse(code)  # makin a circle to make sure line numbers match.
+                # makin a circle to make sure line numbers match (in the same mode).
+                match ast_tree:
+                    case ast.Expression():
+                        node = ast.parse(code, mode="eval")
+                    case ast.FunctionType():
+                        node = ast.parse(code, mode="func_type")
+                    case _:
+                        node = ast.parse(code)
             case _:
                 raise TypeError(ast_tree)
         node = ast.fix_missing_locations(node)
@@ -128,8 +147,8 @@ class AstModel(itemmodels.TreeModel):
         role: constants.ItemDataRole = constants.DISPLAY_ROLE,
     ):
         match orientation, role:
-            case constants.HORIZONTAL, constants.DISPLAY_ROLE if section < len(
-                self.HEADER
+            case constants.HORIZONTAL, constants.DISPLAY_ROLE if (
+                0 <= section < len(self.HEADER)
             ):
                 return self.HEADER[section]
         return None
@@ -145,12 +164,15 @@ class AstModel(itemmodels.TreeModel):
                 match node:
                     case _ if type(node) in NODE_MAP:
                         return NODE_MAP[type(node)]
+                    case _ if type(node) in UNARY_OP_MAP:
+                        return UNARY_OP_MAP[type(node)]
                     case (
                         ast.Name(id=name)
                         | ast.arg(arg=name)
                         | ast.alias(name=name)
                         | ast.ClassDef(name=name)
                         | ast.FunctionDef(name=name)
+                        | ast.AsyncFunctionDef(name=name)
                     ):
                         return name
                     case ast.Constant(value=value):

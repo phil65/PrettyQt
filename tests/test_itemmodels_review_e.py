@@ -1,6 +1,7 @@
 """Regression tests for the introspection models (AST, classes, modules, dists)."""
 
 import abc
+import ast
 import pkgutil
 import sys
 import types
@@ -125,3 +126,63 @@ def test_moduleinfo_finder_without_path(qapp):
 def test_moduleinfo_builtin_module_raises_typeerror(qapp):
     with pytest.raises(TypeError):
         itemmodels.ModuleInfoModel(sys)
+
+
+# --- AST model ---
+
+
+def test_ast_header_out_of_range(qapp):
+    assert_header_range(itemmodels.AstModel("x = 1"))
+
+
+def test_ast_without_root(qapp):
+    model = itemmodels.AstModel("x = 1\ny = 2", show_root=False)
+    names = [model.index(i, 0).data() for i in range(model.rowCount())]
+    assert names == ["Assign", "Assign"]
+    touch(model)
+
+
+def test_ast_syntax_error_gives_empty_model(qapp, qtmodeltester):
+    model = itemmodels.AstModel("def (")
+    assert model.rowCount() == 0
+    assert not model.hasChildren()
+    qtmodeltester.check(model, force_py=True)
+
+
+def test_ast_keeps_expression_mode(qapp):
+    model = itemmodels.AstModel(ast.parse("x + 1", mode="eval"))
+    assert isinstance(model.ast_tree, ast.Expression)
+    assert model.index(0, 0).data() == "Expression"
+
+
+def test_ast_name_column(qapp):
+    model = itemmodels.AstModel("async def f(): pass\n-x\n+x\n1 << 2\n1 >> 2\n")
+    text = dump_model(model, fetch_more=True)
+    assert "'AsyncFunctionDef' | 'f'" in text
+    assert "'USub' | '-'" in text
+    assert "'UAdd' | '+'" in text
+    assert "'LShift' | '<<'" in text
+    assert "'RShift' | '>>'" in text
+
+
+def test_ast_source_segments_match_ast(qapp):
+    code = (
+        "x = 'äöü'  # unicode\r\n"
+        "def f(a,\r\n      b):\r\n    return a\x0c + b\n"
+        "class C:\r    y = [1,\n         2]\n"
+    )
+    model = itemmodels.AstModel(code)
+    nodes = []
+
+    def collect(parent):
+        if model.canFetchMore(parent):
+            model.fetchMore(parent)
+        for i in range(model.rowCount(parent)):
+            idx = model.index(i, 4, parent)
+            nodes.append((idx.data(model.Roles.NodeRole), idx.data()))
+            collect(model.index(i, 0, parent))
+
+    collect(core.ModelIndex())
+    assert len(nodes) > 10  # noqa: PLR2004
+    for node, segment in nodes:
+        assert segment == ast.get_source_segment(model.code, node)
