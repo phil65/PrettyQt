@@ -1,3 +1,4 @@
+import contextlib
 import logging
 
 from prettyqt import core
@@ -11,14 +12,30 @@ class SliceIdentityProxyModel(core.IdentityProxyModel):
 
     By itself, this proxy does nothing.
     It just provides all needed helper functions to deal with slices.
-    `indexer_contains` should be just by subclasses in order to check whether the proxy
+    `indexer_contains` should be used by subclasses in order to check whether the proxy
     should be applied.
+
+    The slice is applied to every level of a tree: the row slice is resolved against
+    the row count of each parent, the column slice against the column count of the root.
+
+    Changing the slice emits `dataChanged` for the area of the old and the new slice
+    (for every tree level), with the roles from `_slice_roles()`. Subclasses whose
+    options change cells inside the slice call `_emit_slice_data_changed()`.
+    Subclasses which reset the model around a slice change set `_in_slice_change`
+    meanwhile; no `dataChanged` is emitted then, the reset refreshes everything.
     """
+
+    _indexer: tuple[slice, slice] = (slice(None), slice(None))
+    # set by subclasses which reset the model while the slice changes.
+    _in_slice_change = False
+    _slice_update_active = False
+    _slice_ready = False
 
     def __init__(self, indexer=None, **kwargs):
         super().__init__(**kwargs)
-        self._indexer = (slice(None), slice(None))
-        self.set_indexer(indexer)
+        if indexer is not None:
+            self.set_indexer(indexer)
+        self._slice_ready = True
 
     def indexer_contains(self, index: core.ModelIndex | tuple[int, int]) -> bool:
         """Check whether given ModelIndex is included in our Indexer."""
@@ -34,20 +51,90 @@ class SliceIdentityProxyModel(core.IdentityProxyModel):
         """Update slice boundaries by resolving negative indexes."""
         return slice(*sl.indices(count))
 
+    def _slice_roles(self) -> list[int]:
+        """Roles the proxy changes inside the slice (empty list: all roles)."""
+        return []
+
+    def _emit_slice_data_changed(
+        self,
+        roles: list[int] | None = None,
+        indexers: list[tuple[slice, slice]] | None = None,
+    ):
+        """Emit dataChanged for the area of given indexers (default: current one).
+
+        One signal per tree level, spanning the rows and columns of all given
+        indexers. Tree levels are walked through all rows which have children.
+        """
+        if not self._slice_ready or self.sourceModel() is None:
+            return
+        indexers = indexers or [self._indexer]
+        roles = self._slice_roles() if roles is None else roles
+        parents = [core.ModelIndex()]
+        while parents:
+            parent = parents.pop()
+            row_count = self.rowCount(parent)
+            col_count = self.columnCount(parent)
+            if row_count == 0 or col_count == 0:
+                continue
+            rows = [range(*r.indices(row_count)) for r, _ in indexers]
+            cols = [range(*c.indices(col_count)) for _, c in indexers]
+            rows = [r for r in rows if r]
+            cols = [c for c in cols if c]
+            if rows and cols:
+                self.dataChanged.emit(
+                    self.index(
+                        min(min(r) for r in rows), min(min(c) for c in cols), parent
+                    ),
+                    self.index(
+                        max(max(r) for r in rows), max(max(c) for c in cols), parent
+                    ),
+                    roles,
+                )
+            parents.extend(
+                idx
+                for row in range(row_count)
+                if self.hasChildren(idx := self.index(row, 0, parent))
+            )
+
+    @contextlib.contextmanager
+    def _slice_update(self):
+        """Emit dataChanged for old and new slice after the slice changed (once)."""
+        if self._slice_update_active or self._in_slice_change:
+            yield
+            return
+        old = self._indexer
+        self._slice_update_active = True
+        try:
+            yield
+        finally:
+            self._slice_update_active = False
+        if self._indexer != old:
+            self._emit_slice_data_changed(indexers=[old, self._indexer])
+
     def set_indexer(self, indexer):
-        """Takes basically anything which is common to use for __getitem__."""
-        match indexer:
-            case None:
-                self._indexer = (slice(None), slice(None))
-            case int() as column:
-                self.set_column_slice(column)
-            case slice() as col_slice:
-                self._indexer = (col_slice, slice(None))
-            case row_slice, col_slice:
-                self.set_column_slice(col_slice)
-                self.set_row_slice(row_slice)
-            case _:
-                raise TypeError(indexer)
+        """Set the slice, takes basically anything which is common for __getitem__.
+
+        Note the asymmetry for single values (kept for compatibility):
+
+        * `None`: everything (all rows, all columns)
+        * `int`: a single COLUMN (all rows), like `proxifier[0]`
+        * `slice`: a ROW slice (all columns), like `proxifier[1:3]`
+        * `(rows, columns)`: each one an int, a slice, a (start, stop, step) tuple
+          or None.
+        """
+        with self._slice_update():
+            match indexer:
+                case None:
+                    self._indexer = (slice(None), slice(None))
+                case int() as column:
+                    self.set_column_slice(column)
+                case slice() as row_slice:
+                    self._indexer = (row_slice, slice(None))
+                case row_slice, col_slice:
+                    self.set_column_slice(col_slice)
+                    self.set_row_slice(row_slice)
+                case _:
+                    raise TypeError(indexer)
 
     def get_column_slice(self) -> slice:
         match self._indexer:
@@ -86,7 +173,8 @@ class SliceIdentityProxyModel(core.IdentityProxyModel):
                 sl = slice(start, stop, step)
             case _:
                 raise TypeError(value)
-        self._indexer = (self.get_row_slice(), sl)
+        with self._slice_update():
+            self._indexer = (self.get_row_slice(), sl)
 
     def set_row_slice(
         self, value: slice | int | tuple[int | None, int | None, int | None] | None
@@ -107,7 +195,8 @@ class SliceIdentityProxyModel(core.IdentityProxyModel):
                 sl = slice(start, stop, step)
             case _:
                 raise TypeError(value)
-        self._indexer = (sl, self.get_column_slice())
+        with self._slice_update():
+            self._indexer = (sl, self.get_column_slice())
 
     def get_row_range(self, parent: core.ModelIndex | None = None) -> range:
         """Return a range for the row slice with valid start / stop / step values.

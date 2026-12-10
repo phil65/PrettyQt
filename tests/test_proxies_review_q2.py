@@ -1,0 +1,141 @@
+"""Review of the slice proxies (batch Q2).
+
+SliceIdentityProxyModel (the base of all slice proxies), SliceDisplayTextProxyModel,
+SliceHighlightCurrentProxyModel, SliceMapRoleProxyModel, SliceToMarkdownProxyModel
+and SliceValueTransformationProxyModel.
+"""
+
+from prettyqt import gui, itemmodels
+
+
+def make_table(rows: int = 4, columns: int = 3) -> gui.StandardItemModel:
+    model = gui.StandardItemModel()
+    for row in range(rows):
+        model.appendRow([gui.StandardItem(f"{row}{col}") for col in range(columns)])
+    model.setHorizontalHeaderLabels([f"h{col}" for col in range(columns)])
+    return model
+
+
+def make_tree() -> gui.StandardItemModel:
+    model = gui.StandardItemModel()
+    for row in range(2):
+        parent = gui.StandardItem(f"p{row}")
+        parent.appendRow([gui.StandardItem(f"c{row}0"), gui.StandardItem(f"c{row}1")])
+        parent.appendRow([gui.StandardItem(f"d{row}0"), gui.StandardItem(f"d{row}1")])
+        model.appendRow([parent, gui.StandardItem(f"q{row}")])
+    return model
+
+
+def record_data_changed(model) -> list[tuple]:
+    """Record dataChanged as (parent data, top, left, bottom, right, roles)."""
+    calls = []
+
+    def on_changed(top_left, bottom_right, roles=()):
+        calls.append((
+            top_left.parent().data(),
+            top_left.row(),
+            top_left.column(),
+            bottom_right.row(),
+            bottom_right.column(),
+            sorted(int(getattr(r, "value", r)) for r in roles),
+        ))
+
+    model.dataChanged.connect(on_changed)
+    return calls
+
+
+def role_ints(*roles) -> list[int]:
+    return sorted(int(getattr(r, "value", r)) for r in roles)
+
+
+# SliceIdentityProxyModel
+
+
+def test_slice_setters_emit_data_changed_for_old_and_new_slice():
+    proxy = itemmodels.SliceIdentityProxyModel(indexer=(slice(None), 0))
+    source = make_table()
+    proxy.setSourceModel(source)
+    calls = record_data_changed(proxy)
+    proxy.set_column_slice(2)
+    # union of old column 0 and new column 2
+    assert calls == [(None, 0, 0, 3, 2, [])]
+    calls.clear()
+    proxy.set_row_slice(slice(1, 2))
+    assert calls == [(None, 0, 2, 3, 2, [])]
+    calls.clear()
+    proxy.setProperty("row_slice", [2, 3, None])
+    assert proxy.get_row_slice() == slice(2, 3)
+    assert calls == [(None, 1, 2, 2, 2, [])]
+
+
+def test_set_indexer_emits_once_and_not_when_unchanged():
+    proxy = itemmodels.SliceIdentityProxyModel()
+    source = make_table()
+    proxy.setSourceModel(source)
+    calls = record_data_changed(proxy)
+    proxy.set_indexer((slice(0, 1), slice(1, 2)))
+    assert len(calls) == 1
+    proxy.set_indexer((slice(0, 1), slice(1, 2)))
+    assert len(calls) == 1
+
+
+def test_set_indexer_semantics_int_is_column_slice_is_row():
+    proxy = itemmodels.SliceIdentityProxyModel()
+    source = make_table()
+    proxy.setSourceModel(source)
+    proxy.set_indexer(1)
+    assert proxy.get_column_slice() == slice(1, 2)
+    assert proxy.get_row_slice() == slice(None)
+    proxy.set_indexer(None)
+    proxy.set_indexer(slice(1, 3))
+    assert proxy.get_row_slice() == slice(1, 3)
+    assert proxy.get_column_slice() == slice(None)
+
+
+def test_slice_change_refreshes_child_levels_of_a_tree():
+    proxy = itemmodels.SliceIdentityProxyModel(indexer=(slice(None), 0))
+    source = make_tree()
+    proxy.setSourceModel(source)
+    calls = record_data_changed(proxy)
+    proxy.set_column_slice(1)
+    assert sorted(calls, key=str) == sorted(
+        [(None, 0, 0, 1, 1, []), ("p0", 0, 0, 1, 1, []), ("p1", 0, 0, 1, 1, [])],
+        key=str,
+    )
+
+
+def test_slice_change_without_source_does_nothing():
+    proxy = itemmodels.SliceIdentityProxyModel()
+    calls = record_data_changed(proxy)
+    proxy.set_indexer((0, 0))
+    assert calls == []
+
+
+def test_slice_kwargs_are_kept_without_indexer():
+    proxy = itemmodels.SliceIdentityProxyModel(column_slice=[1, 2, None])
+    assert proxy.get_column_slice() == slice(1, 2)
+
+
+def test_negative_and_stepped_slices():
+    proxy = itemmodels.SliceIdentityProxyModel(indexer=(slice(None, None, -2), -1))
+    source = make_table()
+    proxy.setSourceModel(source)
+    inside = [
+        (row, col)
+        for row in range(4)
+        for col in range(3)
+        if proxy.indexer_contains(proxy.index(row, col))
+    ]
+    assert inside == [(1, 2), (3, 2)]
+
+
+def test_slice_filter_still_resets_instead_of_data_changed():
+    proxy = itemmodels.SliceFilterProxyModel(indexer=(slice(None), slice(None)))
+    source = make_table()
+    proxy.setSourceModel(source)
+    calls = record_data_changed(proxy)
+    resets = []
+    proxy.modelReset.connect(lambda: resets.append(True))
+    proxy.set_indexer((slice(0, 2), 1))
+    assert resets == [True]
+    assert calls == []
