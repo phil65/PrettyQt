@@ -22,7 +22,8 @@ def escaped(text: str, entity_type: str | None = None) -> str:
     elif entity_type == "text_link":
         escape_chars = r"\)"
     else:
-        escape_chars = r"_*[]()~`>#+-=|{}.!"
+        # backslashes and HTML (<, &) too, the text ends up in markdown with HTML.
+        escape_chars = r"\_*[]()~`<>&#+-=|{}.!"
 
     return re.sub(f"([{re.escape(escape_chars)}])", r"\\\1", text)
 
@@ -63,12 +64,15 @@ class SliceToMarkdownProxyModel(itemmodels.SliceIdentityProxyModel):
         if label:
             # background = super().data(index, constants.BACKGROUND_ROLE)
             foreground = super().data(index, constants.FOREGROUND_ROLE)
+            if isinstance(foreground, gui.QBrush):  # StandardItem.setForeground()
+                foreground = foreground.color()
             if isinstance(foreground, gui.QColor):
                 label = f'<span style="color:{foreground.name()}">{label}</span>'
             font = super().data(index, constants.FONT_ROLE)
-            if font and font.bold():
+            # anything else than a QFont would raise, fatal in data() on PyQt6.
+            if isinstance(font, gui.QFont) and font.bold():
                 label = f"**{label}**"
-            if font and font.italic():
+            if isinstance(font, gui.QFont) and font.italic():
                 label = f"*{label}*"
         match checkstate:
             case True | constants.CheckState.Checked | 2:

@@ -393,3 +393,35 @@ def test_highlight_current_via_proxifier_follows_the_view(qtbot):
     assert highlighted(proxy) == [(0, 0), (2, 0)]
     view.setCurrentIndex(view.model().index(1, 1))  # column b is not in the slice
     assert highlighted(proxy) == []
+
+
+# SliceToMarkdownProxyModel
+
+
+def test_markdown_escapes_backslash_and_html():
+    source = gui.StandardItemModel()
+    source.appendRow([gui.StandardItem("a\\_b <i>&amp;"), gui.StandardItem("1.5")])
+    source.setHorizontalHeaderLabels(["h<0>", "h1"])
+    proxy = itemmodels.SliceToMarkdownProxyModel(indexer=0)
+    proxy.setSourceModel(source)
+    assert proxy.index(0, 0).data() == "a\\\\\\_b \\<i\\>\\&amp;"
+    # outside the slice and headers pass through
+    assert proxy.index(0, 1).data() == "1.5"
+    assert proxy.headerData(0, constants.HORIZONTAL) == "h<0>"
+
+
+def test_markdown_uses_foreground_brushes_and_ignores_non_font_values():
+    source = gui.StandardItemModel()
+    styled = gui.StandardItem("x")
+    styled.setForeground(gui.QColor("red"))  # stored as a QBrush
+    font = gui.QFont()
+    font.setItalic(True)
+    styled.setFont(font)
+    odd = gui.StandardItem("y")
+    odd.setData("not a font", constants.FONT_ROLE)
+    odd.setData("not a color", constants.FOREGROUND_ROLE)
+    source.appendRow([styled, odd])
+    proxy = itemmodels.SliceToMarkdownProxyModel()
+    proxy.setSourceModel(source)
+    assert proxy.index(0, 0).data() == '*<span style="color:#ff0000">x</span>*'
+    assert proxy.index(0, 1).data() == "y"
