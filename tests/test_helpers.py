@@ -304,22 +304,25 @@ def test_iconprovider_fixes(qtbot):
 
 
 def test_custom_network_fixes(qapp, monkeypatch):
-    import requests
+    import email.message
+    import urllib.error
+    import urllib.request
 
     from prettyqt.custom_network import downloadworker, update_check
 
     checker = update_check.UpdateChecker(app_version="1.0.0", packaged=False)
     checker.check_for_update()  # pypi_url is None -> should return cleanly without error
 
-    class FakeResponse:
-        content = b"not found"
+    url = "https://example.invalid/missing"
 
-        def raise_for_status(self):
-            raise requests.HTTPError("404")
+    def fake_urlopen(*args, **kwargs):
+        raise urllib.error.HTTPError(url, 404, "Not Found", email.message.Message(), None)
 
-    monkeypatch.setattr(requests, "get", lambda *a, **kw: FakeResponse())
-    worker = downloadworker.DownloadWorker("https://example.invalid/missing")
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    worker = downloadworker.DownloadWorker(url)
     failed = []
     worker.signals.download_failed.connect(lambda msg, url: failed.append((msg, url)))
     worker.run()
     assert len(failed) == 1
+    assert "404" in failed[0][0]
+    assert failed[0][1] == url

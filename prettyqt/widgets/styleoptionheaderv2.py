@@ -6,4 +6,7 @@ class StyleOptionHeaderV2(widgets.StyleOptionHeaderMixin, widgets.QStyleOptionHe
 
     def get_text_elide_mode(self) -> constants.TextElideModeStr:
         """Return text elide mode."""
-        return constants.TEXT_ELIDE_MODE.inverse[self.textElideMode]
+        # textElideMode is a 2-bit C++ bitfield. MSVC sign-extends enum bitfields, so
+        # on Windows the default ElideNone (3) reads back as TextElideMode(-1).
+        mode = constants.TextElideMode(self.textElideMode.value & 0b11)
+        return constants.TEXT_ELIDE_MODE.inverse[mode]

@@ -1998,9 +1998,22 @@ def test_rhiwidget(qtbot):
 
 def test_styleoption_v2():
     header_v2 = widgets.StyleOptionHeaderV2()
-    assert header_v2.get_text_elide_mode() in constants.TEXT_ELIDE_MODE
+    assert header_v2.get_text_elide_mode() == "none"
     menu_v2 = widgets.StyleOptionMenuItemV2()
     assert hasattr(menu_v2, "mouseDown")
+
+
+def test_styleoptionheaderv2_sign_extended_elide_mode():
+    # textElideMode is a 2-bit bitfield: MSVC (Windows) reads the default ElideNone as -1.
+    try:
+        msvc_value = constants.TextElideMode(-1)
+    except ValueError:
+        pytest.skip("binding can't represent TextElideMode(-1)")
+
+    class MsvcHeader(widgets.StyleOptionHeaderV2):
+        textElideMode = msvc_value  # noqa: N815
+
+    assert MsvcHeader().get_text_elide_mode() == "none"
 
 
 def test_graphicsanchor_and_gesturerecognizer():
