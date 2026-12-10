@@ -78,10 +78,19 @@ class FileTree(widgets.TreeView):
                 expanded.add(index.data(role))
 
     def set_root_path(self, path: datatypes.PathType):
-        """Set tree rootpath to given path."""
+        """Set tree rootpath to given path.
+
+        Raises:
+            FileNotFoundError: The path does not exist (the root stays unchanged).
+        """
         path = os.fspath(path)
+        if not pathlib.Path(path).exists():
+            msg = f"No such file or directory: {path!r}"
+            raise FileNotFoundError(msg)
         self._model.set_root_path(path)
         index = self._model.index(path)
+        if self.model() is not self._model:  # proxies on top: a root of the view model
+            index = cast("core.ModelIndex", self.proxifier.map_from(index, self._model))
         self.setRootIndex(index)
 
 

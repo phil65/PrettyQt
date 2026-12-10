@@ -8,6 +8,8 @@ table of the CommandPalette.
 import pathlib
 from typing import Any
 
+import pytest
+
 from prettyqt import constants, core, custom_widgets, gui, qt, widgets
 
 
@@ -783,3 +785,28 @@ def test_toc_follows_scrolling_after_a_click(qtbot):
     assert bar.value() > 0
     bar.setValue(0)
     assert toc.currentIndex().data(constants.USER_ROLE) is sections[0]
+
+
+def test_filetree_refuses_a_missing_root(qtbot, tmp_path):
+    make_tree_dirs(tmp_path)
+    tree = custom_widgets.FileTree()
+    qtbot.addWidget(tree)
+    tree.set_root_path(tmp_path)
+    root = tree.rootIndex()
+    with pytest.raises(FileNotFoundError):
+        tree.set_root_path(tmp_path / "missing")
+    assert tree.rootIndex() == root
+    assert root.isValid()
+
+
+def test_filetree_root_maps_through_proxies(qtbot, tmp_path):
+    make_tree_dirs(tmp_path)
+    tree = custom_widgets.FileTree()
+    qtbot.addWidget(tree)
+    tree.proxifier.set_sort_filter_proxy()
+    tree.set_root_path(tmp_path / "a")
+    root = tree.rootIndex()
+    assert root.model() is tree.model()
+    role = widgets.FileSystemModel.Roles.FilePathRole
+    assert root.data(role) == str(tmp_path / "a")
+    wait_for_rows(qtbot, tree, root, 3)
