@@ -19,6 +19,12 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def _install(widget: widgets.AbstractItemViewMixin, proxy: core.QAbstractItemModel):
+    """Show the proxy in the widget; the widget releases it on a later model swap."""
+    widget._own_model(proxy)
+    widget.set_model(proxy)
+
+
 ProxyStr = Literal[
     "fuzzy",
     "transpose",
@@ -67,7 +73,7 @@ class Sliced:
             parent=self._widget,
             source_model=self._widget.model(),
         )
-        self._widget.set_model(proxy)
+        _install(self._widget, proxy)
         return proxy
 
     def highlight_current(
@@ -85,7 +91,7 @@ class Sliced:
             mode=mode,
             source_model=self._widget.model(),
         )
-        self._widget.set_model(proxy)
+        _install(self._widget, proxy)
         self._widget.selectionModel().currentChanged.connect(proxy.highlight_index)
         return proxy
 
@@ -114,7 +120,7 @@ class Sliced:
             source_model=self._widget.model(),
         )
         proxy.add_transformer(fn, role, selector, selector_role)
-        self._widget.set_model(proxy)
+        _install(self._widget, proxy)
         return proxy
 
     def change_flags(
@@ -170,7 +176,7 @@ class Sliced:
             proxy.set_flags_to_add(functools.reduce(operator.ior, flags_to_add))
         if flags_to_remove:
             proxy.set_flags_to_remove(functools.reduce(operator.ior, flags_to_remove))
-        self._widget.set_model(proxy)
+        _install(self._widget, proxy)
         return proxy
 
     def set_format(
@@ -204,7 +210,7 @@ class Sliced:
             parent=self._widget,
             source_model=self._widget.model(),
         )
-        self._widget.set_model(proxy)
+        _install(self._widget, proxy)
         return proxy
 
     def set_checkable(
@@ -237,7 +243,7 @@ class Sliced:
             )
         if callback:
             proxy.checkstate_changed.connect(callback)
-        self._widget.set_model(proxy)
+        _install(self._widget, proxy)
         return proxy
 
     def change_icon_size(
@@ -259,7 +265,7 @@ class Sliced:
             parent=self._widget,
             source_model=self._widget.model(),
         )
-        self._widget.set_model(proxy)
+        _install(self._widget, proxy)
         return proxy
 
     def style(
@@ -289,7 +295,7 @@ class Sliced:
         proxy.set_background(background)
         proxy.set_font(font)
         proxy.set_alignment(alignment)
-        self._widget.set_model(proxy)
+        _install(self._widget, proxy)
         return proxy
 
     def map_role(
@@ -316,7 +322,7 @@ class Sliced:
             converter=converter,
             source_model=self._widget.model(),
         )
-        self._widget.set_model(proxy)
+        _install(self._widget, proxy)
         return proxy
 
     def color_values(
@@ -339,7 +345,7 @@ class Sliced:
         )
         proxy.set_low_color(low_color)
         proxy.set_high_color(high_color)
-        self._widget.set_model(proxy)
+        _install(self._widget, proxy)
         return proxy
 
     def color_categories(
@@ -354,7 +360,7 @@ class Sliced:
         proxy = itemmodels.SliceColorCategoriesProxyModel(
             indexer=self._indexer, parent=self._widget, source_model=self._widget.model()
         )
-        self._widget.set_model(proxy)
+        _install(self._widget, proxy)
         return proxy
 
 
@@ -407,7 +413,7 @@ class Proxifier:
         proxy = core.TransposeProxyModel(
             parent=self._widget, source_model=self._widget.model()
         )
-        self._widget.set_model(proxy)
+        _install(self._widget, proxy)
         return proxy
 
     def flatten(
@@ -430,7 +436,7 @@ class Proxifier:
             leaves_only=leaves_only,
             source_model=self._widget.model(),
         )
-        self._widget.set_model(proxy)
+        _install(self._widget, proxy)
         return proxy
 
     def melt(
@@ -452,7 +458,7 @@ class Proxifier:
             parent=self._widget,
             source_model=self._widget.model(),
         )
-        self._widget.set_model(proxy)
+        _install(self._widget, proxy)
         return proxy
 
     def unmelt(
@@ -495,7 +501,7 @@ class Proxifier:
             parent=self._widget,
             source_model=self._widget.model(),
         )
-        self._widget.set_model(proxy)
+        _install(self._widget, proxy)
         return proxy
 
     def stack(self) -> StackProxyModel:
@@ -507,7 +513,7 @@ class Proxifier:
         from prettyqt.itemmodels.proxies.stackproxymodel import StackProxyModel
 
         proxy = StackProxyModel(parent=self._widget, source_model=self._widget.model())
-        self._widget.set_model(proxy)
+        _install(self._widget, proxy)
         return proxy
 
     def rank(
@@ -537,7 +543,7 @@ class Proxifier:
             parent=self._widget,
             source_model=self._widget.model(),
         )
-        self._widget.set_model(proxy)
+        _install(self._widget, proxy)
         return proxy
 
     def bins(
@@ -568,7 +574,7 @@ class Proxifier:
             parent=self._widget,
             source_model=self._widget.model(),
         )
-        self._widget.set_model(proxy)
+        _install(self._widget, proxy)
         return proxy
 
     def reorder_columns(self, order: list[int]) -> itemmodels.ColumnOrderProxyModel:
@@ -586,7 +592,7 @@ class Proxifier:
         proxy = itemmodels.ColumnOrderProxyModel(
             order=order, parent=self._widget, source_model=self._widget.model()
         )
-        self._widget.set_model(proxy)
+        _install(self._widget, proxy)
         return proxy
 
     def to_list(self) -> itemmodels.TableToListProxyModel:
@@ -600,7 +606,7 @@ class Proxifier:
         proxy = itemmodels.TableToListProxyModel(
             parent=self._widget, source_model=self._widget.model()
         )
-        self._widget.set_model(proxy)
+        _install(self._widget, proxy)
         return proxy
 
     def add_column(
@@ -625,7 +631,7 @@ class Proxifier:
             parent=self._widget, source_model=self._widget.model()
         )
         proxy.add_mapping(header=header, formatter=formatter, flags=flags)
-        self._widget.set_model(proxy)
+        _install(self._widget, proxy)
         return proxy
 
     def change_headers(
@@ -654,14 +660,14 @@ class Proxifier:
             parent=self._widget,
             source_model=self._widget.model(),
         )
-        self._widget.set_model(proxy)
+        _install(self._widget, proxy)
         return proxy
 
     def set_sort_filter_proxy(self, **kwargs) -> core.SortFilterProxyModel:
         proxy = core.SortFilterProxyModel(
             parent=self._widget, source_model=self._widget.model(), **kwargs
         )
-        self._widget.set_model(proxy)
+        _install(self._widget, proxy)
         return proxy
 
     def get_proxy(self, proxy: ProxyStr | str, **kwargs) -> core.QAbstractProxyModel:
@@ -669,7 +675,7 @@ class Proxifier:
         proxy_instance = kls(
             parent=self._widget, source_model=self._widget.model(), **kwargs
         )
-        self._widget.set_model(proxy_instance)
+        _install(self._widget, proxy_instance)
         return proxy_instance
 
     def map_to(

@@ -121,13 +121,168 @@ def test_set_model_none(qtbot):
     assert list(view.selected_rows()) == []
 
 
-# model_changed fires once, with the model the view shows
+# set_model releases what prettyqt made or adopted
 
 
 def is_deleted(obj) -> bool:
     from prettyqt import debugging
 
     return debugging.is_deleted(obj)
+
+
+def swap(view, model):
+    """set_model, then run the deferred deletes of everything the view had."""
+    old = [*view.get_models(), *selection_model_children(view)]
+    view.set_model(model)
+    flush_deletes([obj for obj in old if not is_deleted(obj)])
+    return old
+
+
+def test_set_model_releases_adopted_orphan(qtbot):
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    orphan = make_table_model()
+    view.set_model(orphan)
+    with qtbot.waitSignal(orphan.destroyed):
+        view.set_model(make_table_model())
+
+
+def test_set_model_releases_proxifier_proxies(qtbot):
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    view.set_model(make_table_model())
+    transposed = view.proxifier.transpose()
+    styled = view.proxifier[0].style(foreground="red")
+    sliced = view.proxifier[:, 1:].filter()
+    model = view.get_model(skip_proxies=True)
+    swap(view, make_table_model())
+    assert all(is_deleted(obj) for obj in (sliced, styled, transposed, model))
+
+
+def test_set_model_keeps_orphan_the_view_showed_before_adopting(qtbot):
+    # adopted while the view already used it: prettyqt can't tell its other users
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    orphan = make_table_model()
+    view.setModel(orphan)  # plain Qt: no parent yet
+    proxy = view.proxifier[0].style(foreground="red")
+    assert orphan.parent() is view
+    swap(view, make_table_model())
+    assert is_deleted(proxy)
+    assert not is_deleted(orphan)
+
+
+def test_set_model_releases_model_from_set_model_for(qtbot):
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    import ast
+
+    view.set_model_for(ast.parse("x = 1"))
+    model = view.model()
+    swap(view, make_table_model())
+    assert is_deleted(model)
+
+
+def test_set_model_keeps_caller_owned_models(qtbot):
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    owner = core.QObject()
+    owned = make_table_model()
+    owned.setParent(owner)
+    view.set_model(owned)
+    swap(view, make_table_model())
+    assert not is_deleted(owned)
+    # a model made with the view as parent is the caller's too
+    child = gui.StandardItemModel(2, 2, parent=view)
+    view.set_model(child)
+    swap(view, make_table_model())
+    assert not is_deleted(child)
+    assert child.parent() is view
+
+
+def test_set_model_keeps_orphan_that_got_a_parent(qtbot):
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    model = make_table_model()
+    view.set_model(model)
+    owner = core.QObject()
+    model.setParent(owner)  # how a caller keeps an orphan for later
+    swap(view, make_table_model())
+    assert not is_deleted(model)
+    view.set_model(model)
+    assert view.model().index(1, 1).data() == "11"
+
+
+def test_set_model_keeps_model_shared_with_another_view(qtbot):
+    view_1 = widgets.TableView()
+    view_2 = widgets.TableView()
+    qtbot.addWidget(view_1)
+    qtbot.addWidget(view_2)
+    model = make_table_model()
+    view_1.set_model(model)  # adopted by view_1
+    view_2.set_model(model)
+    swap(view_1, make_table_model())
+    assert not is_deleted(model)
+    assert view_2.model() is model
+    assert model.parent() is view_1
+
+
+def test_set_model_keeps_proxy_shown_by_another_view(qtbot):
+    view_1 = widgets.TableView()
+    view_2 = widgets.TableView()
+    qtbot.addWidget(view_1)
+    qtbot.addWidget(view_2)
+    model = make_table_model()
+    view_1.set_model(model)
+    proxy = view_1.proxifier.transpose()
+    view_2.set_model(proxy)
+    swap(view_1, make_table_model())
+    assert not is_deleted(proxy)
+    assert not is_deleted(model)
+    assert view_2.model().index(1, 0).data() == "01"
+
+
+def test_set_model_keeps_model_that_is_still_a_proxy_source(qtbot):
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    model = make_table_model()
+    view.set_model(model)
+    owner = core.QObject()
+    proxy = core.SortFilterProxyModel(source_model=model, parent=owner)
+    swap(view, make_table_model())
+    assert not is_deleted(model)
+    assert proxy.rowCount() == 3  # noqa: PLR2004
+
+
+def test_set_model_keeps_the_new_models_sources(qtbot):
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    model = make_table_model()
+    view.set_model(model)
+    transposed = view.proxifier.transpose()
+    # a proxy on top of the current chain: everything below stays
+    swap(view, core.SortFilterProxyModel(source_model=transposed))
+    assert not is_deleted(transposed)
+    assert not is_deleted(model)
+    swap(view, model)  # the same model again
+    assert not is_deleted(model)
+    assert view.model() is model
+
+
+def test_set_model_swaps_with_proxify_chain_do_not_accumulate(qtbot):
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    view.set_model(make_table_model())
+    counts = []
+    for _ in range(4):
+        old = [*view.get_models(), *selection_model_children(view)]
+        view.set_model(make_table_model())
+        view.proxifier.transpose()
+        view.proxifier[0].style(foreground="red")
+        flush_deletes([obj for obj in old if not is_deleted(obj)])
+        flush_deletes(selection_model_children(view))
+        counts.append(len(view.children()))
+    assert len(set(counts)) == 1, counts
 
 
 def make_filter_view(qtbot, model=None):
@@ -140,6 +295,36 @@ def make_filter_view(qtbot, model=None):
     header = custom_widgets.FilterHeader(parent=view)
     view.setHorizontalHeader(header)
     return view, header
+
+
+def test_set_model_with_filterheader_does_not_accumulate(qtbot):
+    view, header = make_filter_view(qtbot, make_table_model())
+    counts = []
+    for _ in range(4):
+        raw = view.get_model(skip_proxies=True)
+        swap(view, make_table_model())
+        flush_deletes(selection_model_children(view))
+        assert not is_deleted(header._proxy)
+        assert is_deleted(raw)  # the adopted model under the filter proxy
+        counts.append(len(view.children()))
+    assert len(set(counts)) == 1, counts
+    assert view.get_models(proxies_only=True) == [header._proxy]
+
+
+def test_set_model_filterheader_on_a_proxify_chain(qtbot):
+    view, header = make_filter_view(qtbot)
+    for _ in range(3):
+        model = make_table_model()
+        swap(view, model)
+        styled = view.proxifier[0].style(foreground="red")
+        assert view.get_models() == [styled, header._proxy, model]
+    swap(view, make_table_model())
+    assert is_deleted(styled)
+    assert is_deleted(model)
+    assert not is_deleted(header._proxy)
+
+
+# model_changed fires once, with the model the view shows
 
 
 def test_model_changed_fires_once_with_final_model(qtbot):
@@ -162,6 +347,38 @@ def test_model_changed_fires_once_with_filterheader_proxy(qtbot):
     assert view.model() is header._proxy
     assert header._proxy.sourceModel() is model
     assert len(header._editors) == 3  # noqa: PLR2004
+
+
+def test_set_model_none_releases_and_filterheader_recovers(qtbot):
+    model = make_table_model()
+    view, header = make_filter_view(qtbot, model)
+    seen = []
+    view.model_changed.connect(seen.append)
+    swap(view, None)
+    assert seen == [None]
+    assert view.model() is None
+    assert is_deleted(model)
+    assert not is_deleted(header._proxy)
+    assert header._editors == []
+    new = make_table_model(labels=["a", "b", "c"])
+    view.set_model(new)
+    assert seen == [None, header._proxy]
+    assert header._proxy.sourceModel() is new
+    header._editors[0].set_value("10")
+    assert [view.model().index(r, 0).data() for r in range(view.model().rowCount())] == [
+        "10"
+    ]
+
+
+def test_set_model_none_releases_proxies(qtbot):
+    view = widgets.TreeView()
+    qtbot.addWidget(view)
+    model = make_table_model()
+    view.set_model(model)
+    proxy = view.proxifier.transpose()
+    swap(view, None)
+    assert is_deleted(proxy)
+    assert is_deleted(model)
 
 
 def test_replaced_filterheader_stops_wrapping(qtbot):

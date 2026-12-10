@@ -1,9 +1,10 @@
 from collections.abc import Callable, Sequence
 import functools
 import logging
+import sys
 from typing import TYPE_CHECKING, Any, Literal
 
-from prettyqt import constants, core, widgets
+from prettyqt import constants, core, qt, widgets
 from prettyqt.utils import bidict, classhelpers, datatypes, listdelegators
 
 
@@ -29,6 +30,22 @@ logger = logging.getLogger(__name__)
 type ModelWrapper = Callable[
     [core.QAbstractItemModel | None], core.QAbstractItemModel | None
 ]
+
+
+def _data_changed_receivers(model: core.QAbstractItemModel) -> int:
+    """Number of connections to the model's dataChanged signal.
+
+    Views and proxies connect to it, selection models don't. Unknown (a model
+    made in C++ on PyQt6): a large number, so the model counts as in use.
+    """
+    try:
+        if qt.API == "pyside6":
+            signal = core.SIGNAL("dataChanged(QModelIndex,QModelIndex,QList<int>)")
+            return model.receivers(signal)
+        # PyQt6 takes the signal, the PySide6 stub only a signature string
+        return model.receivers(model.dataChanged)  # ty: ignore[invalid-argument-type]
+    except RuntimeError, TypeError:
+        return sys.maxsize
 
 
 EditTriggerStr = Literal[
@@ -154,6 +171,9 @@ class AbstractItemViewMixin(widgets.AbstractScrollAreaMixin, _AbstractItemViewBa
         vertical_scroll_mode="pixel",
         **kwargs,
     ):
+        # models / proxies prettyqt made or adopted for this view: id -> (object,
+        # its dataChanged receiver count before anything used it)
+        self._own_models: dict[int, tuple[core.QAbstractItemModel, int]] = {}
         # (owner, wrapper) pairs: set_model passes a new model through each wrapper
         self._model_wrappers: list[tuple[core.QObject, ModelWrapper]] = []
         super().__init__(
@@ -204,9 +224,19 @@ class AbstractItemViewMixin(widgets.AbstractScrollAreaMixin, _AbstractItemViewBa
         Model wrappers (e.g. a `FilterHeader`'s filter proxy) put themselves on top
         of the given model first; `model_changed` fires once, with the model the
         view finally shows.
+
+        The previous model chain is released: what prettyqt made for the view
+        (proxies from `view.proxifier`, the model of `set_model_for`) and a model
+        the view adopted as an orphan get deleted (deleteLater), unless the new
+        chain or something else (another view, a proxy) still uses them. Models
+        with another owner and models passed in with a parent (also the view) are
+        never deleted. To reuse an orphan model after a swap, give it a parent.
         """
         old_model = self.model()
+        old_chain = self._model_chain(old_model)
         if model is not None and model.parent() is None:
+            if all(m is not model for m in old_chain):  # not yet used by this view
+                self._own_model(model)  # before the view or a wrapper connects to it
             model.setParent(self)
         model = self._wrap_model(model)
         if old_model is None and model is None:
@@ -226,8 +256,62 @@ class AbstractItemViewMixin(widgets.AbstractScrollAreaMixin, _AbstractItemViewBa
                 and sel_model.parent() is self
             ):
                 sel_model.deleteLater()
+        self._release_models(old_chain)
         self.model_changed.emit(model)
         return model
+
+    @staticmethod
+    def _model_chain(
+        model: core.QAbstractItemModel | None,
+    ) -> list[core.QAbstractItemModel]:
+        """The model and its source models, top-down."""
+        chain = []
+        while model is not None:
+            chain.append(model)
+            if not isinstance(model, core.QAbstractProxyModel):
+                break
+            model = model.sourceModel()
+        return chain
+
+    def _own_model(self, model: core.QAbstractItemModel):
+        """Mark a model / proxy as made or adopted by prettyqt for this view.
+
+        set_model releases it once a later swap leaves it unused. Call this before
+        anything (the view, a proxy) uses the model.
+        """
+        self._own_models[id(model)] = (model, _data_changed_receivers(model))
+
+    def _release_models(self, old_chain: list[core.QAbstractItemModel]):
+        """Delete what prettyqt made or adopted in the old chain and nobody uses.
+
+        Walks the old chain top-down. A model stays if it is part of the new
+        chain, if prettyqt didn't make / adopt it for this view, if it has another
+        parent now, or if something still uses it: more dataChanged receivers than
+        before it was used (another view, a proxy, also a proxy kept above it).
+        """
+        from prettyqt import debugging
+
+        self._own_models = {
+            k: v for k, v in self._own_models.items() if not debugging.is_deleted(v[0])
+        }
+        new_chain = {id(m) for m in self._model_chain(self.model())}
+        for model in old_chain:
+            entry = self._own_models.get(id(model))
+            if (
+                id(model) in new_chain
+                or entry is None
+                or model.parent() is not self
+                or _data_changed_receivers(model) > entry[1]
+            ):
+                continue
+            del self._own_models[id(model)]
+            model.deleteLater()
+            if isinstance(model, core.QAbstractProxyModel):
+                try:  # stop using the source, so its receivers tell if it's in use
+                    model.setSourceModel(None)  # ty: ignore[invalid-argument-type]  # stub lacks None
+                except Exception:
+                    logger.exception("Could not detach %r from its source", model)
+                    return
 
     def add_model_wrapper(self, owner: core.QObject, wrapper: ModelWrapper):
         """Let `wrapper` put a proxy on top of every model set via set_model.
@@ -275,6 +359,7 @@ class AbstractItemViewMixin(widgets.AbstractScrollAreaMixin, _AbstractItemViewBa
             msg = "No suiting model found."
             raise TypeError(msg)
         model = kls(data, parent=self)
+        self._own_model(model)
         self.set_model(model)
 
     def get_model(self, skip_proxies: bool = False) -> core.QAbstractItemModel:
