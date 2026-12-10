@@ -607,3 +607,24 @@ def test_fsspec_refresh_local(local_model, tmp_path, request):
     check_model(request, model)
     assert _names(model, d) == ["sub", "b.txt"]
     assert child.isValid()
+
+
+def test_refresh_keeps_rows_when_listing_fails(mem_model, monkeypatch, caplog):
+    # a transient error (network, permissions) must not empty a shown folder
+    rows = mem_model.rowCount()
+    assert rows > 0
+
+    def broken_ls(*args, **kwargs):
+        raise PermissionError("no access")
+
+    monkeypatch.setattr(mem_model.fs, "ls", broken_ls)
+    mem_model.refresh()
+    assert mem_model.rowCount() == rows
+    assert "Could not refresh" in caplog.text
+
+    def gone_ls(*args, **kwargs):  # the folder itself vanished
+        raise FileNotFoundError("/")
+
+    monkeypatch.setattr(mem_model.fs, "ls", gone_ls)
+    mem_model.refresh()
+    assert mem_model.rowCount() == 0

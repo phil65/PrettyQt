@@ -553,14 +553,24 @@ class FSSpecTreeModel(
         self.directoryLoaded.emit(item.obj["name"])
 
     def _fetch_object_children(
-        self, item: FSSpecTreeModel.TreeItem
+        self, item: FSSpecTreeModel.TreeItem, *, strict: bool = False
     ) -> list[FSSpecTreeModel.TreeItem]:
+        """Return the (filtered, sorted) children of a folder item.
+
+        A folder that can't be listed has no children; with `strict`, errors other
+        than a vanished folder (FileNotFoundError) are raised instead.
+        """
         path = item.obj["name"]
         if not self.is_dir_info(item.obj):
             return []
         try:
             children = self.fs.ls(path, detail=True)
+        except FileNotFoundError:
+            logger.debug("Could not list %s: gone", path)
+            children = []
         except OSError, NotImplementedError:
+            if strict:
+                raise
             logger.debug("Could not list %s", path)
             children = []
         items = []
@@ -637,7 +647,14 @@ class FSSpecTreeModel(
         if not item.children_fetched:
             self.fetchMore(index)
             return
-        new_items = {i.obj["name"]: i for i in self._fetch_object_children(item)}
+        try:
+            children = self._fetch_object_children(item, strict=True)
+        except (OSError, NotImplementedError) as e:
+            # keep what is shown: a transient error (network, permissions) must not
+            # empty the folder. A folder that is gone does lose its rows.
+            logger.warning("Could not refresh %s: %s", item.obj["name"], e)
+            return
+        new_items = {i.obj["name"]: i for i in children}
         self._remove_vanished_children(index, item, new_items)
         self._update_changed_children(index, item, new_items)
         self._insert_new_children(index, item, new_items)
