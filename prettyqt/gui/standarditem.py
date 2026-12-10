@@ -10,6 +10,13 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
 
+def single_item_as_row(args: tuple[Any, ...]) -> tuple[Any, ...]:
+    """Pass a single item as a one-item row (see `appendRow`)."""
+    if args and isinstance(args[0], gui.QStandardItem):
+        return ([args[0]], *args[1:])
+    return args
+
+
 class StandardItem(serializemixin.SerializeMixin, gui.QStandardItem):
     def __repr__(self):
         return get_repr(self, self.get_icon(), self.text())
@@ -45,6 +52,15 @@ class StandardItem(serializemixin.SerializeMixin, gui.QStandardItem):
 
     def __iter__(self) -> Iterator[gui.QStandardItem]:
         return iter(self.get_children())
+
+    # PyQt6 resolves `appendRow(item)` / `insertRow(row, item)` to the overload taking a
+    # list of items when the item is iterable, and prettyqt's StandardItem iterates its
+    # children: the row would get the (empty) children instead of the item.
+    def appendRow(self, *args: Any) -> None:
+        super().appendRow(*single_item_as_row(args))
+
+    def insertRow(self, row: int, *args: Any, **kwargs: Any) -> Any:
+        return super().insertRow(row, *single_item_as_row(args), **kwargs)
 
     def __add__(self, other: str | gui.QStandardItem) -> StandardItem:
         match other:

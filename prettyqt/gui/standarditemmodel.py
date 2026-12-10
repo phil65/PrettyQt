@@ -1,6 +1,7 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from prettyqt import constants, core, gui, iconprovider
+from prettyqt.gui.standarditem import single_item_as_row
 from prettyqt.utils import helpers, listdelegators
 
 
@@ -60,6 +61,15 @@ class StandardItemModel(core.AbstractItemModelMixin, gui.QStandardItemModel):
 
     def __iter__(self) -> Iterator[gui.QStandardItem]:
         return iter(self.get_children())
+
+    # PyQt6 resolves `appendRow(item)` / `insertRow(row, item)` to the overload taking a
+    # list of items when the item is iterable, and prettyqt's StandardItem iterates its
+    # children: the row would get the (empty) children instead of the item.
+    def appendRow(self, *args: Any) -> None:
+        super().appendRow(*single_item_as_row(args))
+
+    def insertRow(self, row: int, *args: Any, **kwargs: Any) -> Any:
+        return super().insertRow(row, *single_item_as_row(args), **kwargs)
 
     def __getstate__(self):
         return dict(items=[self.item(index) for index in range(self.rowCount())])

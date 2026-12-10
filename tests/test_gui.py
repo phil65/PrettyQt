@@ -1245,3 +1245,18 @@ def test_quaternion():
     assert isinstance(quat.get_inverted(), gui.Quaternion)
     assert pickle_roundtrip(quat) == quat
     repr(quat)
+
+
+@pytest.mark.parametrize("cls", [gui.StandardItem, gui.QStandardItem])
+def test_standarditem_rows_take_single_items(qapp, cls):
+    # PyQt6 picked the list overload for iterable (prettyqt) items: empty rows
+    model = gui.StandardItemModel()
+    model.appendRow(cls("a"))
+    model.insertRow(0, cls("b"))
+    model.appendRow([cls("c"), cls("d")])
+    assert model.insertRow(0)  # the parent-index overload still works
+    assert [model.index(r, 0).data() for r in range(4)] == [None, "b", "a", "c"]
+    parent = gui.StandardItem("p")
+    parent.appendRow(cls("child"))
+    parent.insertRow(0, cls("first"))
+    assert [parent.child(r).text() for r in range(2)] == ["first", "child"]
