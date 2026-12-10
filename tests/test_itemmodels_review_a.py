@@ -80,3 +80,31 @@ def test_listmixin_user_role_set_data_ignores_child_indexes(qapp):
     b1 = model.index(0, 0, model.index(0, 0))
     model.setData(b1, Item("x"), constants.USER_ROLE)
     assert model.items[0].name == "b"
+
+
+def test_modelmixin_set_data_invalid_index(qapp):
+    model = Flat([Item("a"), Item("b")])
+    assert model.setData(core.ModelIndex(), "x") is False
+    assert [i.name for i in model.items] == ["a", "b"]
+
+
+def test_modelmixin_header_data_out_of_range(qapp):
+    model = Flat([Item("a")])
+    assert model.headerData(0, constants.HORIZONTAL) == "Name"
+    assert model.headerData(-1, constants.HORIZONTAL) is None
+    assert model.headerData(1, constants.HORIZONTAL) is None
+
+
+def test_modelmixin_set_data_nested_emits_for_edited_index(qapp):
+    model = Nested(items=nested_items())
+    parent = model.index(0, 0)
+    b2 = model.index(1, 0, parent)
+    emitted = []
+    model.dataChanged.connect(lambda tl, br, *_: emitted.append((tl, br)))
+    assert model.setData(b2, "renamed")
+    assert b2.data() == "renamed"
+    assert len(emitted) == 1
+    top_left, bottom_right = emitted[0]
+    assert top_left.row() == bottom_right.row() == 1
+    assert top_left.parent() == parent
+    assert bottom_right.parent() == parent

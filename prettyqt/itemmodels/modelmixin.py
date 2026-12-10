@@ -35,8 +35,11 @@ class ModelMixin(_ModelBase):
         role: constants.ItemDataRole = constants.DISPLAY_ROLE,
     ):
         match orientation, role:
-            case constants.HORIZONTAL, constants.DISPLAY_ROLE:
+            case constants.HORIZONTAL, constants.DISPLAY_ROLE if (
+                0 <= offset < len(self.HEADER)
+            ):
                 return self.HEADER[offset]
+        return None
 
     def columnCount(self, parent=None):
         return len(self.HEADER)
@@ -94,7 +97,11 @@ class ModelMixin(_ModelBase):
             item = self.data_by_index(index)
             if fn := self.SET_DATA.get(index.column()):
                 fn(item, value)
-                self.update_row(index.row())
+                # the whole row may change, emit with the parent (nested models).
+                last_col = self.columnCount(index.parent()) - 1
+                self.dataChanged.emit(
+                    index.siblingAtColumn(0), index.siblingAtColumn(last_col)
+                )
                 return True
             return False
         return False
