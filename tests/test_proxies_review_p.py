@@ -388,3 +388,37 @@ def test_range_filter_handles_mixed_values(qtmodeltester):
     assert column(proxy) == ["abc"]
     proxy.set_range((None, None))
     assert proxy.rowCount() == 7  # noqa: PLR2004
+
+
+def test_fuzzy_filter_matches_terms_with_spaces_and_punctuation():
+    source = gui.StandardItemModel()
+    for text in ["open file", "a.b", "c++", "other"]:
+        source.appendRow(gui.StandardItem(text))
+    proxy = itemmodels.FuzzyFilterProxyModel()
+    proxy.setSourceModel(source)
+    role = proxy.Roles.BackupRole
+
+    def texts() -> list[str]:
+        return [proxy.index(row, 0).data(role) for row in range(proxy.rowCount())]
+
+    proxy.set_search_term("o f")
+    assert texts() == ["open file"]
+    proxy.set_search_term("a.b")
+    assert texts() == ["a.b"]
+    proxy.set_search_term("c+")
+    assert texts() == ["c++"]
+    assert proxy.get_search_term() == "c+"
+
+
+def test_slice_filter_sorts_by_the_shown_source_column():
+    source = gui.StandardItemModel()
+    for a, b in [("1", "z"), ("2", "y"), ("3", "x")]:
+        source.appendRow([gui.StandardItem(a), gui.StandardItem(b)])
+    proxy = itemmodels.SliceFilterProxyModel(indexer=(slice(None), slice(1, 2)))
+    proxy.setSourceModel(source)
+    proxy.sort(0)
+    assert column(proxy) == ["x", "y", "z"]
+    proxy.sort(0, constants.DESCENDING)
+    assert column(proxy) == ["z", "y", "x"]
+    proxy.sort(5)  # outside of the slice: nothing happens
+    assert column(proxy) == ["z", "y", "x"]

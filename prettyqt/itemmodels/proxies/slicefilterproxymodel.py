@@ -193,6 +193,21 @@ class SliceFilterProxyModel(FlatProxyMixin, itemmodels.SliceIdentityProxyModel):
             row_range.index(source_index.row()), col_range.index(source_index.column())
         )
 
+    def sort(
+        self,
+        column: int,
+        order: constants.SortOrder = constants.ASCENDING,
+    ):
+        """Sort the source by the source column shown at given proxy column."""
+        source = self.sourceModel()
+        if source is None:
+            return
+        rng = self.get_column_range()
+        if column < 0:  # restores the source order
+            source.sort(column, order)
+        elif column < len(rng):
+            source.sort(rng[column], order)
+
     def mapSelectionToSource(self, selection: core.QItemSelection) -> core.QItemSelection:
         result = core.QItemSelection()
         source = self.sourceModel()

@@ -85,7 +85,9 @@ class FuzzyFilterProxyModel(core.SortFilterProxyModel):
 
     def set_search_term(self, search_term: str):
         self._search_term = search_term
-        super().set_search_term(search_term)
+        # The fuzzy filter reads the pattern as plain text. setFilterFixedString
+        # (used by the base class) escapes it, so "a.b" or "o f" never matched.
+        self.setFilterRegularExpression(search_term)
         self.invalidate()
 
     def get_search_term(self):
