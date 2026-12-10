@@ -1,3 +1,4 @@
+import contextlib
 import enum
 import logging
 from typing import Literal, cast
@@ -48,11 +49,18 @@ class ScrollAreaTocModel(itemmodels.TreeModel):
         if not index.isValid():
             return None
         widget = self.data_by_index(index).obj
+        try:
+            widget.objectName()  # raises for a deleted widget
+            return self._widget_data(widget, role)
+        except RuntimeError:  # deleted: the TOC gets rebuilt on the next event loop
+            return None
+
+    def _widget_data(self, widget: widgets.QWidget, role: int):
         match role:
             case constants.DISPLAY_ROLE if widget in self._current_widgets:
-                return f"> {widget.property(self.header_property)}"
+                return f"> {widget.property(self._header_property)}"
             case constants.DISPLAY_ROLE:
-                return widget.property(self.header_property)
+                return widget.property(self._header_property)
             case constants.DECORATION_ROLE:
                 return widget.windowIcon()
             case constants.USER_ROLE:
@@ -178,7 +186,11 @@ class ScrollAreaTocWidget(widgets.TreeView):
         self._always_expanded = False
         self._last_visible = None
         self.scrollarea = scrollarea
+        self._watched: list[widgets.QWidget] = []
         super().__init__(scrollarea, **kwargs)
+        # sections added or removed: rebuild once the changes are done
+        self._rebuild_timer = core.Timer(self, single_shot=True, interval=0)
+        self._rebuild_timer.timeout.connect(self._rebuild)
         self._orientation = constants.ORIENTATION.get_enum_value(orientation)
         self.setFixedWidth(200)
         self.h_header.hide()
@@ -230,20 +242,58 @@ class ScrollAreaTocWidget(widgets.TreeView):
         )
         self.proxy.set_filter_case_sensitive(False)
         self.show_root(False)
-        inner.installEventFilter(self)
         self.selectionModel().currentRowChanged.connect(self._on_current_change)
         self.selectionModel().selectionChanged.connect(self._on_selection_change)
         # if self._always_expanded:
         self.expandAll()
+        self._watch_sections()
+
+    def _watch_sections(self):
+        """Install the event filter on the inner widget and on every listed section."""
+        for widget in self._watched:
+            with contextlib.suppress(RuntimeError):
+                widget.removeEventFilter(self)
+        self._watched = []
+        if (inner := self.scrollarea.widget()) is None:
+            return
+        model = self.model()
+        watched = [inner]
+        pending = [self.rootIndex()]
+        while pending:
+            parent = pending.pop()
+            for row in range(model.rowCount(parent)):
+                index = model.index(row, 0, parent)
+                if (widget := index.data(constants.USER_ROLE)) is not None:
+                    watched.append(widget)
+                pending.append(index)
+        for widget in watched:
+            widget.installEventFilter(self)
+        self._watched = watched
+
+    def _rebuild(self):
+        """Read the sections again (after children were added or removed)."""
+        source_model = self.get_model(skip_proxies=True)
+        if not isinstance(source_model, ScrollAreaTocModel):
+            return
+        if (inner := self.scrollarea.widget()) is None:
+            return
+        source_model.set_root_item(inner)
+        self.show_root(False)
+        self.expandAll()
+        self._watch_sections()
+        self._last_visible = None
+        self._on_scroll()
 
     def _on_current_change(self, new, old):
         if self.model() is None:
+            return
+        widget = self.model().data(new, role=constants.USER_ROLE)
+        if widget is None:  # no current entry
             return
         is_vertical = self._orientation == constants.VERTICAL
         area = self.scrollarea
         scrollbar = area.v_scrollbar if is_vertical else area.h_scrollbar
         with self.signal_blocked(scrollbar.valueChanged, self._on_scroll):
-            widget = self.model().data(new, role=constants.USER_ROLE)
             area.scroll_to_bottom()
             area.ensureWidgetVisible(widget, 10, 10)
 
@@ -279,6 +329,7 @@ class ScrollAreaTocWidget(widgets.TreeView):
                         # highlight when no children or when first child is visible.
                         if not children or children[0] in indexes:
                             self.select_index(index, clear=False)
+                    if indexes:
                         self.set_expanded(indexes)
                         self.scroll_to(indexes[0])
                         self.scroll_to(indexes[-1])
@@ -304,7 +355,6 @@ class ScrollAreaTocWidget(widgets.TreeView):
                                 .top()
                             ),
                         )
-                        self.collapseAll()
                         self.model().fetchMore(indexes[0])
                         self.set_current_index(indexes[0])
                         self.scroll_to(indexes[0])
@@ -317,9 +367,15 @@ class ScrollAreaTocWidget(widgets.TreeView):
 
     def eventFilter(self, source: core.QObject, event: core.QEvent) -> bool:
         match event.type():
-            case core.Event.Type.ChildAdded:
-                self._on_scroll()
-        return False
+            case core.Event.Type.ChildAdded if source in self._watched:
+                if isinstance(event, core.QChildEvent) and event.child().isWidgetType():
+                    self._rebuild_timer.start()
+                return False
+            case core.Event.Type.ChildRemoved if source in self._watched:
+                # the child may be half destroyed: don't look at it
+                self._rebuild_timer.start()
+                return False
+        return super().eventFilter(source, event)
 
     def _scrollMode(self) -> ScrollMode:
         return self._scroll_mode

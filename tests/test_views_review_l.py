@@ -7,7 +7,7 @@ table of the CommandPalette.
 
 from typing import Any
 
-from prettyqt import constants, custom_widgets, gui, qt, widgets
+from prettyqt import constants, core, custom_widgets, gui, qt, widgets
 
 
 def delete_now(obj: Any):
@@ -394,3 +394,88 @@ def test_filetree_restore_relative_to_a_new_root(qtbot, tmp_path):
     assert tree.rootIndex() == model.index(str(tmp_path / "a"))
     assert tree.isExpanded(model.index(str(tmp_path / "a" / "a1")))
     assert not tree.isExpanded(model.index(str(tmp_path / "b")))
+
+
+# --- ScrollAreaTocWidget ---
+
+
+def make_toc(qtbot, early: int = 0, late: int = 0, mode: str = "single"):
+    from prettyqt.custom_widgets import scrollareatocwidget
+
+    host = widgets.Widget()
+    qtbot.addWidget(host)
+    host.setGeometry(0, 0, 600, 300)
+    layout = host.set_layout("horizontal")
+    area = widgets.ScrollArea(parent=host, widget_resizable=True)
+    inner = widgets.Widget()
+    area.setWidget(inner)
+    box = inner.set_layout("vertical")
+    sections = []
+
+    def add(title: str):
+        section = scrollareatocwidget.SectionWidget(window_title=title)
+        box.add(section)
+        sections.append(section)
+
+    for i in range(early):
+        add(f"early{i}")
+    toc = scrollareatocwidget.ScrollAreaTocWidget(
+        area, widget_class=scrollareatocwidget.SectionWidget
+    )
+    toc.set_scroll_mode(mode)
+    layout.add(toc)
+    layout.add(area)
+    for i in range(late):
+        add(f"late{i}")
+    host.show()
+    return host, area, toc, sections, add
+
+
+def toc_titles(toc) -> list:
+    model = toc.model()
+    root = toc.rootIndex()
+    # display text: the title, "> title" when highlighted, None when deleted
+    texts = [model.index(row, 0, root).data() for row in range(model.rowCount(root))]
+    return [text.removeprefix("> ") if text else text for text in texts]
+
+
+def test_toc_shows_sections_added_later(qtbot):
+    _host, _area, toc, _sections, add = make_toc(qtbot, early=2, late=2)
+    qtbot.waitUntil(
+        lambda: toc_titles(toc) == ["early0", "early1", "late0", "late1"], timeout=1000
+    )
+    add("later")
+    qtbot.waitUntil(lambda: toc_titles(toc)[-1:] == ["later"], timeout=1000)
+
+
+def test_toc_survives_deleted_sections(qtbot):
+    _host, _area, toc, sections, _add = make_toc(qtbot, early=3)
+    qtbot.waitUntil(lambda: len(toc_titles(toc)) == 3, timeout=1000)  # noqa: PLR2004
+    delete_now(sections[1])
+    # painting / reading before the TOC is rebuilt must not raise
+    toc.viewport().repaint()
+    model = toc.model()
+    for row in range(model.rowCount(toc.rootIndex())):
+        model.index(row, 0, toc.rootIndex()).data()
+    qtbot.waitUntil(lambda: toc_titles(toc) == ["early0", "early2"], timeout=1000)
+
+
+def test_toc_follows_scrolling_and_scrolls_on_click(qtbot):
+    _host, area, toc, sections, _add = make_toc(qtbot, early=6)
+    qtbot.waitUntil(lambda: area.v_scrollbar.maximum() > 0, timeout=1000)
+    bar = area.v_scrollbar
+    bar.setValue(bar.maximum())
+    qtbot.waitUntil(
+        lambda: toc.currentIndex().data(constants.USER_ROLE) is not sections[0],
+        timeout=1000,
+    )
+    current = toc.currentIndex().data(constants.USER_ROLE)
+    assert current in sections[3:]
+    # clicking an entry brings its section to the top
+    index = toc.model().index(1, 0, toc.rootIndex())
+    toc.setCurrentIndex(index)
+    target = sections[1]
+    top = target.mapTo(area.viewport(), core.QPoint(0, 0)).y()
+    assert 0 <= top <= 20  # noqa: PLR2004
+    # a current index without a section (cleared) is ignored
+    toc.selectionModel().clearCurrentIndex()
