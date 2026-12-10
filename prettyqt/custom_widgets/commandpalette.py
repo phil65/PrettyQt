@@ -133,12 +133,15 @@ class CommandPalette(widgets.Widget):
         # self._line.editingFinished.connect(self.hide)
 
     def eventFilter(self, source: core.QObject, e: core.QEvent) -> bool:
+        # Unhandled events: plain False (what QObject.eventFilter returns), no call
+        # into the base: while the palette is being destroyed its line edit still
+        # sends events here (focus / hide on Windows) and the wrapper is gone.
         if (
             source != self._line
             or e.type() != core.QEvent.Type.KeyPress
             or not isinstance(e, gui.QKeyEvent)
         ):
-            return super().eventFilter(source, e)
+            return False
         if e.modifiers() in (
             constants.KeyboardModifier.NoModifier,
             constants.KeyboardModifier.KeypadModifier,
@@ -157,7 +160,7 @@ class CommandPalette(widgets.Widget):
                 case constants.Key.Key_Down:
                     self._table.move_row_selection(1)
                     return True
-        return super().eventFilter(source, e)
+        return False
 
     def populate_from_widget(self, widget: widgets.QWidget):
         self.add_actions(widget.actions())

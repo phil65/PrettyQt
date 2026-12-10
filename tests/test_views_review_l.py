@@ -981,3 +981,20 @@ def test_logrecordtableview_max_rows(qtbot):
     assert other.get_max_rows() == 10_000  # noqa: PLR2004
     with pytest.raises(ValueError):  # noqa: PT011
         custom_widgets.LogRecordTableView(max_rows=0)
+
+
+def test_commandpalette_event_filter_survives_its_destruction(qtbot):
+    # Windows sends focus / hide events of the line edit through the palette's
+    # filter while the palette is being destroyed (its wrapper is already gone).
+    palette = custom_widgets.CommandPalette()
+    other = core.QObject()
+    event = core.QEvent(core.QEvent.Type.FocusOut)
+    if qt.API == "pyside6":
+        import shiboken6
+
+        shiboken6.delete(palette)
+    else:
+        from PyQt6 import sip
+
+        sip.delete(palette)
+    assert palette.eventFilter(other, event) is False
