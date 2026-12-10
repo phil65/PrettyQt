@@ -2,6 +2,7 @@
 
 import abc
 import ast
+from importlib import metadata
 import pkgutil
 import sys
 import types
@@ -186,3 +187,37 @@ def test_ast_source_segments_match_ast(qapp):
     assert len(nodes) > 10  # noqa: PLR2004
     for node, segment in nodes:
         assert segment == ast.get_source_segment(model.code, node)
+
+
+# --- importlib distribution model ---
+
+
+@pytest.fixture
+def broken_dists(tmp_path):
+    no_metadata = tmp_path / "nometa-1.0.dist-info"
+    no_metadata.mkdir()
+    no_version = tmp_path / "noversion-1.0.dist-info"
+    no_version.mkdir()
+    (no_version / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: noversion\nRequires-Dist: nometa\n"
+    )
+    return [
+        metadata.PathDistribution(no_metadata),
+        metadata.PathDistribution(no_version),
+    ]
+
+
+def test_importlib_broken_distributions(qapp, broken_dists):
+    model = itemmodels.ImportlibTreeModel(broken_dists)
+    assert model.rowCount() == 2  # noqa: PLR2004
+    touch(model)
+    assert model.index(1, 0).data() == "noversion"
+    assert model.index(1, 1).data() == ""
+
+
+def test_importlib_list_system_modules_skips_broken(qapp, broken_dists, monkeypatch):
+    from prettyqt.itemmodels import importlibdistributionmodel as mod
+
+    monkeypatch.setattr(mod.metadata, "distributions", lambda: iter(broken_dists))
+    dists = mod.list_system_modules()
+    assert [d.metadata["Name"] for d in dists] == ["noversion"]

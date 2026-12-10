@@ -29,9 +29,13 @@ def list_system_modules() -> list[metadata.Distribution]:
     """Return all installed distributions (deduplicated by normalized name)."""
     dists: dict[str, metadata.Distribution] = {}
     for dist in metadata.distributions():
-        if name := dist.metadata.get("Name"):
+        try:
+            name = dist.metadata.get("Name")
+        except OSError:  # MetadataNotFound: a dist-info folder without METADATA
+            continue
+        if name:
             dists.setdefault(canonicalize_name(name), dist)
-    return sorted(dists.values(), key=lambda d: canonicalize_name(d.metadata["Name"]))
+    return [dists[name] for name in sorted(dists)]
 
 
 def list_package_requirements(package_name: str) -> list[metadata.Distribution]:
@@ -54,17 +58,25 @@ class DistTreeItem(itemmodels.ColumnItemModel.TreeItem):
         super().__init__(obj, parent=parent)
         self.requires: dict[str, Requirement] = {}
         self.markers: dict[str, Marker] = {}
-        is_dist = isinstance(obj, metadata.Distribution)
-        for i in (obj.requires or []) if is_dist else []:
+        # Cache the data to avoid excessive IO (obj.metadata reads file)
+        self.metadata = {}
+        self.version = None
+        requires: list[str] = []
+        if isinstance(obj, metadata.Distribution):
+            try:
+                self.metadata = obj.metadata
+                requires = obj.requires or []
+            except OSError:  # MetadataNotFound: a dist-info folder without METADATA
+                logger.warning("no metadata found for %r", obj)
+            # not obj.version: it reads the file again and raises if Version is missing
+            self.version = self.metadata.get("Version")
+        for i in requires:
             with contextlib.suppress(InvalidRequirement):
                 req = Requirement(i)
                 name = canonicalize_name(req.name)
                 self.requires[name] = req
                 if req.marker is not None:
                     self.markers[name] = req.marker
-        # Cache the data to avoid excessive IO (obj.metadata reads file)
-        self.metadata = obj.metadata if is_dist else {}
-        self.version = obj.version if is_dist else None
 
     def get_meta(self, key: str) -> str:
         return (self.metadata.get(key) if self.metadata else None) or ""
