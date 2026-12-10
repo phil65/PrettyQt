@@ -4,6 +4,8 @@ WidgetHierarchyModel, LayoutHierarchyModel, QObjectPropertiesModel,
 WidgetsDetailsModel and ModelIndexModel.
 """
 
+from typing import Any
+
 import pytest
 
 from prettyqt import constants, core, gui, itemmodels, qt, widgets
@@ -117,19 +119,9 @@ def test_hierarchy_deleted_child(qapp, cls):
     model = cls(widget)
     root = model.index(0, 0)
     child_names(model, root)
-    delete_now(button)
+    delete_now(button)  # the row goes away right away, no event loop needed
     read_all(model)
-    index = model.index(0, 0, root)
-    assert index.data() == "PushButton"
-    assert index.data(WIDGET_ROLE) is None
-    enabled = model.index(0, column_of(model, "enabled"), root)
-    assert enabled.data(constants.CHECKSTATE_ROLE) is None
-    assert not model.flags(enabled) & constants.IS_CHECKABLE
-    assert not model.setData(
-        enabled, constants.CheckState.Unchecked, constants.CHECKSTATE_ROLE
-    )
-    name = model.index(0, column_of(model, "objectName"), root)
-    assert not model.setData(name, "new")
+    assert "PushButton" not in child_names(model, root)
 
 
 @pytest.mark.parametrize("fetch_first", [False, True])
@@ -143,8 +135,9 @@ def test_hierarchy_deleted_root(qapp, cls, fetch_first):
         read_all(model)
     delete_now(widget)
     read_all(model)
-    assert model.index(0, 0).data() == "Widget"
-    assert model.index(0, 0).data(WIDGET_ROLE) is None
+    assert model.rowCount() == 0
+    model.set_base_class("QObject")  # rebuilding without the object: still empty
+    assert model.rowCount() == 0
 
 
 def test_hierarchy_header_out_of_range(qapp):
@@ -152,6 +145,284 @@ def test_hierarchy_header_out_of_range(qapp):
     model = itemmodels.WidgetHierarchyModel(widget)
     assert model.headerData(-1, constants.HORIZONTAL) is None
     assert model.headerData(model.columnCount(), constants.HORIZONTAL) is None
+
+
+# live tracking of WidgetHierarchyModel / LayoutHierarchyModel
+
+HIERARCHY_MODELS = [itemmodels.WidgetHierarchyModel, itemmodels.LayoutHierarchyModel]
+
+
+@pytest.fixture
+def no_tracking_errors(caplog):
+    """The tracking logs (instead of raising, fatal on PyQt6): fail on any error."""
+    yield
+    logger = itemmodels.widgethierarchymodel.logger.name
+    errors = [r for r in caplog.records if r.name == logger and r.levelname == "ERROR"]
+    assert not errors
+
+
+@pytest.fixture
+def testers(qtmodeltester, capfd, no_tracking_errors):
+    """Connect the Python and the C++ model tester; the C++ one only warns."""
+
+    def connect(model):
+        qtmodeltester.check(model, force_py=True)
+        qtmodeltester.check(model, force_py=False)
+        return model
+
+    yield connect
+    assert "FAIL!" not in capfd.readouterr().err
+
+
+def destroyed_receivers(obj) -> int:
+    """Count the connections to obj.destroyed.
+
+    Compare with a baseline: on xcb the platform connects to it as well.
+    """
+    if qt.API == "pyside6":
+        return obj.receivers(QtCore.SIGNAL("destroyed(QObject*)"))
+    return obj.receivers(obj.destroyed)
+
+
+def fetch_all(model, parent=None):
+    parent = parent or core.ModelIndex()
+    if model.canFetchMore(parent):
+        model.fetchMore(parent)
+    for row in range(model.rowCount(parent)):
+        fetch_all(model, model.index(row, 0, parent))
+
+
+def wait_names(qtbot, model, parent, expected):
+    qtbot.waitUntil(lambda: child_names(model, parent) == expected, timeout=1000)
+
+
+@pytest.mark.parametrize("cls", HIERARCHY_MODELS)
+def test_hierarchy_tracks_added_child(qtbot, testers, cls):
+    widget, _button = make_widget()
+    qtbot.addWidget(widget)
+    model = testers(cls(widget))
+    root = model.index(0, 0)
+    before = child_names(model, root)
+    if cls is itemmodels.WidgetHierarchyModel:
+        # ChildAdded arrives while the LineEdit is still a QWidget: the row must get
+        # the finished class.
+        widgets.LineEdit(parent=widget)
+        core.Object(widget)  # not a QWidget: filtered by the base class
+    else:
+        widget.layout().addWidget(widgets.LineEdit())
+    wait_names(qtbot, model, root, [*before, "LineEdit"])
+    read_all(model)
+
+
+@pytest.mark.parametrize("cls", HIERARCHY_MODELS)
+def test_hierarchy_tracks_child_added_to_childless_object(qtbot, testers, cls):
+    widget = widgets.Widget()
+    qtbot.addWidget(widget)
+    model = testers(cls(widget))
+    root = model.index(0, 0)
+    assert child_names(model, root) == []
+    assert not model.hasChildren(root)
+    if cls is itemmodels.WidgetHierarchyModel:
+        widgets.PushButton(parent=widget)
+    else:
+        layout = widgets.VBoxLayout(widget)
+        layout.addWidget(widgets.PushButton())
+    wait_names(qtbot, model, root, ["PushButton"])
+    assert model.hasChildren(root)
+
+
+@pytest.mark.parametrize("cls", HIERARCHY_MODELS)
+def test_hierarchy_tracks_reparented_away_child(qtbot, testers, cls):
+    widget, button = make_widget()
+    qtbot.addWidget(widget)
+    model = testers(cls(widget))
+    root = model.index(0, 0)
+    before = child_names(model, root)
+    button.setParent(None)
+    qtbot.addWidget(button)
+    wait_names(qtbot, model, root, [n for n in before if n != "PushButton"])
+
+
+def test_layouthierarchy_tracks_layout_changes_of_visible_widget(qtbot, testers):
+    widget, button = make_widget()
+    qtbot.addWidget(widget)
+    widget.show()
+    model = testers(itemmodels.LayoutHierarchyModel(widget))
+    root = model.index(0, 0)
+    fetch_all(model)
+    inner = model.index(1, 0, root)
+    assert child_names(model, inner) == ["Label"]
+    layout = widget.layout()
+    layout.removeWidget(button)  # no ChildRemoved: the button stays a child
+    wait_names(qtbot, model, root, ["HBoxLayout"])
+    inner = model.index(0, 0, root)
+    inner_layout = inner.data(WIDGET_ROLE)
+    inner_layout.addWidget(button)  # a nested layout
+    wait_names(qtbot, model, inner, ["Label", "PushButton"])
+    layout.addLayout(widgets.GridLayout())
+    wait_names(qtbot, model, root, ["HBoxLayout", "GridLayout"])
+
+
+@pytest.mark.parametrize("container", ["tab", "stacked", "splitter", "toolbox"])
+def test_layouthierarchy_tracks_container_pages(qtbot, testers, container):
+    widget: Any = {
+        "tab": widgets.TabWidget,
+        "stacked": widgets.StackedWidget,
+        "splitter": widgets.Splitter,
+        "toolbox": widgets.ToolBox,
+    }[container]()
+    qtbot.addWidget(widget)
+    model = testers(itemmodels.LayoutHierarchyModel(widget))
+    root = model.index(0, 0)
+    assert child_names(model, root) == []
+    page = widgets.Label("page")
+    match container:
+        case "tab":
+            widget.addTab(page, "a")
+        case "toolbox":
+            widget.addItem(page, "a")
+        case _:
+            widget.addWidget(page)
+    wait_names(qtbot, model, root, ["Label"])
+    match container:
+        case "tab":
+            widget.removeTab(0)
+        case "toolbox":
+            widget.removeItem(0)
+        case "stacked":
+            widget.removeWidget(page)
+        case "splitter":
+            page.setParent(None)
+            qtbot.addWidget(page)
+    wait_names(qtbot, model, root, [])
+
+
+def test_widgethierarchy_tracks_moved_child(qtbot, testers):
+    widget = widgets.Widget()
+    qtbot.addWidget(widget)
+    first = widgets.Frame(widget)
+    second = widgets.GroupBox(widget)
+    label = widgets.Label("x", parent=first)
+    model = testers(itemmodels.WidgetHierarchyModel(widget))
+    fetch_all(model)
+    root = model.index(0, 0)
+    first_index, second_index = model.index(0, 0, root), model.index(1, 0, root)
+    assert child_names(model, first_index) == ["Label"]
+    assert child_names(model, second_index) == []
+    label.setParent(second)
+    wait_names(qtbot, model, second_index, ["Label"])
+    assert child_names(model, first_index) == []
+    assert model.index(0, 0, second_index).data(WIDGET_ROLE) is label
+
+
+def find_row(model, parent, name: str):
+    for row in range(model.rowCount(parent)):
+        if model.index(row, 0, parent).data() == name:
+            return model.index(row, 0, parent)
+    raise KeyError(name)
+
+
+@pytest.mark.parametrize("show_root", [True, False])
+@pytest.mark.parametrize("cls", HIERARCHY_MODELS)
+def test_hierarchy_deleting_expanded_objects(qtbot, testers, cls, show_root):
+    widget, button = make_widget()
+    model = testers(cls(widget, show_root=show_root))
+    fetch_all(model)
+    top = model.index(0, 0) if show_root else core.ModelIndex()
+    delete_now(button)  # rows go away right away
+    assert "PushButton" not in child_names(model, top)
+    if cls is itemmodels.LayoutHierarchyModel:
+        # an expanded layout row with a label below it
+        inner = find_row(model, top, "HBoxLayout").data(WIDGET_ROLE)
+        delete_now(inner)
+        assert child_names(model, top) == []
+    read_all(model)
+    delete_now(widget)
+    assert model.rowCount() == 0
+    read_all(model)
+    qtbot.wait(5)  # pending updates for the deleted objects do nothing
+
+
+@pytest.mark.parametrize("cls", HIERARCHY_MODELS)
+def test_hierarchy_deleting_parent_with_cpp_created_children(qtbot, testers, cls):
+    # a tab widget creates its stacked widget and tab bar in C++
+    widget = widgets.Widget()
+    layout = widgets.VBoxLayout(widget)
+    tabs = widgets.TabWidget()
+    layout.addWidget(tabs)
+    tabs.addTab(widgets.Label("a"), "a")
+    model = cls(widget)
+    model.set_base_class("QObject")
+    # connected after the reset: pytest-qt's testers fetch from their modelReset slots
+    testers(model)
+    fetch_all(model)
+    read_all(model)
+    delete_now(tabs)
+    read_all(model)
+    delete_now(widget)
+    assert model.rowCount() == 0
+    qtbot.wait(5)
+
+
+@pytest.mark.parametrize("cls", HIERARCHY_MODELS)
+def test_hierarchy_model_deleted_first(qtbot, cls, no_tracking_errors):
+    widget, button = make_widget()
+    base = {obj: destroyed_receivers(obj) for obj in (widget, button)}
+    model = cls(widget)
+    fetch_all(model)
+    assert destroyed_receivers(button) > base[button]
+    delete_now(model)
+    assert destroyed_receivers(widget) == base[widget]
+    assert destroyed_receivers(button) == base[button]
+    widgets.PushButton(parent=widget)
+    widget.layout().addWidget(widgets.LineEdit())
+    qtbot.wait(5)
+    delete_now(button)
+    delete_now(widget)
+    qtbot.wait(5)
+
+
+@pytest.mark.parametrize("cls", HIERARCHY_MODELS)
+def test_hierarchy_reset_releases_objects(qtbot, cls, no_tracking_errors):
+    widget, button = make_widget()
+    qtbot.addWidget(widget)
+    other = widgets.Widget()
+    qtbot.addWidget(other)
+    base = {obj: destroyed_receivers(obj) for obj in (widget, button, other)}
+    model = cls(widget)
+    fetch_all(model)
+    assert destroyed_receivers(widget) > base[widget]
+    assert destroyed_receivers(button) > base[button]
+    signals = []
+    model.set_root_item(other)
+    assert destroyed_receivers(widget) == base[widget]
+    assert destroyed_receivers(button) == base[button]
+    assert destroyed_receivers(other) > base[other]
+    model.rowsInserted.connect(lambda *args: signals.append(args))
+    model.rowsRemoved.connect(lambda *args: signals.append(args))
+    widgets.PushButton(parent=widget)
+    qtbot.wait(5)
+    delete_now(button)
+    assert signals == []
+    # set_base_class rebuilds the tree with the new filter
+    tracked = destroyed_receivers(other)
+    model.set_base_class("QObject")
+    assert destroyed_receivers(other) == tracked
+
+
+@pytest.mark.parametrize("cls", HIERARCHY_MODELS)
+def test_hierarchy_removed_rows_release_objects(qtbot, cls, no_tracking_errors):
+    widget, button = make_widget()
+    qtbot.addWidget(widget)
+    base = destroyed_receivers(button)
+    model = cls(widget)
+    fetch_all(model)
+    assert destroyed_receivers(button) > base
+    button.setParent(None)
+    qtbot.addWidget(button)
+    root = model.index(0, 0)
+    qtbot.waitUntil(lambda: "PushButton" not in child_names(model, root), timeout=1000)
+    assert destroyed_receivers(button) == base
 
 
 # QObjectPropertiesModel
