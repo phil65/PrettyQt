@@ -11,6 +11,24 @@ from prettyqt.utils import datatypes
 logger = logging.getLogger(__name__)
 
 
+def _get_node_name(node: Any) -> str:
+    """Return the tag of an element, or a DOM-like name for comments, PIs, entities.
+
+    Works for ElementTree and lxml nodes (their tag is a factory function there).
+    """
+    tag = node.tag
+    if isinstance(tag, str):
+        return tag
+    match getattr(tag, "__name__", ""):
+        case "Comment":
+            return "#comment"
+        case "ProcessingInstruction" | "PI":
+            return getattr(node, "target", None) or "#processing-instruction"
+        case "Entity":
+            return f"&{node.name};"
+    return str(tag)
+
+
 class XmlColumnItem(itemmodels.ColumnItem):
     def get_data(self, item: XmlModel.TreeItem, role: constants.ItemDataRole):
         match role:
@@ -25,7 +43,7 @@ class TagColumn(XmlColumnItem):
     def get_data(self, item: XmlModel.TreeItem, role: constants.ItemDataRole):
         match role:
             case constants.DISPLAY_ROLE:
-                return item.obj.tag
+                return _get_node_name(item.obj)
         return super().get_data(item, role)
 
 
@@ -88,11 +106,14 @@ class XmlModel(BaseXmlModel):
     Model cant be modified, that only really makes sense for a full DOM implementation.
     """
 
-    SUPPORTS = io.StringIO | str | datatypes.IsTreeIterator | ET.ElementTree | ET.Element
+    SUPPORTS = (
+        io.StringIO | str | bytes | datatypes.IsTreeIterator | ET.ElementTree | ET.Element
+    )
 
     def __init__(
         self,
         obj: str
+        | bytes
         | io.StringIO
         | datatypes.IsTreeIterator
         | ET.ElementTree[Any]
@@ -103,7 +124,7 @@ class XmlModel(BaseXmlModel):
         match obj:
             case io.StringIO():
                 root = ET.parse(obj).getroot()
-            case str():
+            case str() | bytes():
                 root = ET.fromstring(obj)
             case ET.Element():
                 root = obj

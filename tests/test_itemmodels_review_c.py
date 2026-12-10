@@ -1,5 +1,9 @@
 """Model/view contract checks for the tree models for Python data (review batch C)."""
 
+import io
+
+import pytest
+
 from prettyqt import constants, itemmodels
 
 
@@ -160,3 +164,75 @@ def test_json_set_root_item_takes_plain_data(qapp):
     model.fetchMore(root)
     assert model.index(0, 0, root).data() == "b"
     assert model.index(0, 1, root).data() == "[1, 2]"
+
+
+# XmlModel / LxmlModel / LazyLxmlModel
+
+XML_DECL = (
+    '<?xml version="1.0" encoding="utf-8"?><root><a k="v">\u00fc</a><b><c/></b></root>'
+)
+XML_COMMENT = "<root><!-- note --><?target data?><a/></root>"
+
+
+def _lxml():
+    return pytest.importorskip("prettyqt.itemmodels.lxmlmodel", exc_type=ImportError)
+
+
+def _children(model, index):
+    if model.canFetchMore(index):
+        model.fetchMore(index)
+    return [model.index(i, 0, index).data() for i in range(model.rowCount(index))]
+
+
+@pytest.mark.parametrize("kind", ["xml", "lxml", "lazylxml"])
+@pytest.mark.parametrize("data", [XML_DECL, XML_DECL.encode()], ids=["str", "bytes"])
+def test_xml_models_parse_str_and_bytes_with_declaration(qapp, kind, data):
+    match kind:
+        case "xml":
+            model = itemmodels.XmlModel(data)
+        case "lxml":
+            model = _lxml().LxmlModel(data)
+        case _:
+            model = _lxml().LazyLxmlModel(data)
+    root = model.index(0, 0)
+    assert root.data() == "root"
+    assert _children(model, root) == ["a", "b"]
+    assert model.index(0, 1, root).data() == "\u00fc"
+
+
+@pytest.mark.parametrize("kind", ["lxml", "lazylxml"])
+def test_lxml_comments_and_pis_have_a_text_name(qapp, kind):
+    module = _lxml()
+    cls = module.LxmlModel if kind == "lxml" else module.LazyLxmlModel
+    model = cls(XML_COMMENT)
+    assert _children(model, model.index(0, 0)) == ["#comment", "target", "a"]
+
+
+def test_xml_comments_have_a_text_name(qapp):
+    import xml.etree.ElementTree as ET
+
+    parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True, insert_pis=True))
+    model = itemmodels.XmlModel(ET.fromstring(XML_COMMENT, parser=parser))
+    names = _children(model, model.index(0, 0))
+    assert names == ["#comment", "#processing-instruction", "a"]
+
+
+def test_lazylxml_reads_the_whole_document(qapp):
+    module = _lxml()
+    count = 5000
+    xml = "<root>" + "".join(f"<a i='{i}'>{'x' * 50}</a>" for i in range(count))
+    xml += "</root>"
+    for data in (xml, xml.encode(), io.BytesIO(xml.encode())):
+        model = module.LazyLxmlModel(data)
+        root = model.index(0, 0)
+        model.fetchMore(root)
+        assert model.rowCount(root) == count
+
+
+def test_lxml_xpath_finds_unfetched_nodes_with_visible_root(qapp):
+    module = _lxml()
+    model = module.LxmlModel("<a><b x='1'/><c><d/><e/></c></a>")
+    indexes = model.get_indexes_from_xpath("c/e | //@*")
+    assert [i.data() for i in indexes] == ["e"]
+    assert indexes[0].parent().data() == "c"
+    assert indexes[0].parent().parent() == model.index(0, 0)

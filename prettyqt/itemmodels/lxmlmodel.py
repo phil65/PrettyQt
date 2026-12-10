@@ -9,6 +9,23 @@ from prettyqt import core, itemmodels
 logger = logging.getLogger(__name__)
 
 
+def _parse_str(text: str):
+    # lxml refuses str input with an encoding declaration: parse the UTF-8 bytes and
+    # make the parser ignore the declared encoding.
+    return etree.XML(text.encode(), etree.XMLParser(encoding="utf-8"))
+
+
+def _iterparse_root(context):
+    """Return the first element of an iterparse context, after parsing everything.
+
+    Abandoning the iterator would leave the rest of the document unparsed.
+    """
+    _, root = next(context)
+    for _ in context:
+        pass
+    return root
+
+
 class LxmlModel(itemmodels.BaseXmlModel):
     """DOM xml model based on lxml. Parses full xml.
 
@@ -27,7 +44,7 @@ class LxmlModel(itemmodels.BaseXmlModel):
                 xml_str = etree.XML(obj)
                 tree = etree.ElementTree(xml_str)
             case str():
-                tree = etree.ElementTree(etree.XML(obj))
+                tree = etree.ElementTree(_parse_str(obj))
             case etree.ElementTree():
                 tree = obj
             case _:
@@ -60,10 +77,28 @@ class LxmlModel(itemmodels.BaseXmlModel):
         key.reverse()
         return key
 
-    def get_indexes_from_xpath(self, xpath: str):
-        elements = self.tree.xpath(xpath)
-        keys = [self.get_key_for_element(element) for element in elements]
-        return [self.index_from_key(key) for key in keys]
+    def get_indexes_from_xpath(self, xpath: str) -> list[core.ModelIndex]:
+        """Return the indexes of the elements an XPath expression selects.
+
+        Unfetched nodes on the way are fetched; non-element results (attributes,
+        strings, numbers) are skipped.
+        """
+        result = self.tree.xpath(xpath)
+        elements = result if isinstance(result, list) else []
+        return [
+            self._index_for_key(self.get_key_for_element(element))
+            for element in elements
+            if etree.iselement(element)
+        ]
+
+    def _index_for_key(self, key: list[int]) -> core.ModelIndex:
+        # the key starts below the root element, which is a row itself if visible.
+        index = self.index(0, 0) if self.show_root else core.ModelIndex()
+        for row in key:
+            if self.canFetchMore(index):
+                self.fetchMore(index)
+            index = self.index(row, 0, index)
+        return index
 
 
 class LazyLxmlModel(itemmodels.BaseXmlModel):
@@ -83,17 +118,17 @@ class LazyLxmlModel(itemmodels.BaseXmlModel):
         match obj:
             case io.BytesIO():
                 context = etree.iterparse(obj, events=("start",), tag=tag)
-                _, root = next(context)
+                root = _iterparse_root(context)
             case bytes():
                 context = etree.iterparse(io.BytesIO(obj), events=("start",), tag=tag)
-                _, root = next(context)
+                root = _iterparse_root(context)
             case str():
                 context = etree.iterparse(
-                    io.BytesIO(obj.encode()), events=("start",), tag=tag
+                    io.BytesIO(obj.encode()), events=("start",), tag=tag, encoding="utf-8"
                 )
-                _, root = next(context)
+                root = _iterparse_root(context)
             case etree.iterparse():
-                _, root = next(obj)
+                root = _iterparse_root(obj)
             case etree.Element():
                 root = obj
             case _:
