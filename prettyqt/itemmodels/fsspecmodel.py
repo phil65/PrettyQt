@@ -405,6 +405,14 @@ class FSSpecTreeModel(
         sep = getattr(self.fs, "sep", "/")
         return f"{folder.rstrip(sep)}{sep}{name}" if folder else name
 
+    def _get_parent_path(self, path: str) -> str:
+        """Return the folder of given path ("/" for "/a", "" for "a")."""
+        sep = getattr(self.fs, "sep", "/")
+        path = path.rstrip(sep)
+        if sep not in path:
+            return ""
+        return path.rsplit(sep, 1)[0] or sep
+
     def get_file_name(self, path: str) -> str:
         """Return the last part of given path (the path itself for the root)."""
         sep = getattr(self.fs, "sep", "/")
@@ -636,15 +644,36 @@ class FSSpecTreeModel(
         """Create a folder in given parent folder, return its index."""
         if isinstance(parent, str):
             parent = self.index(parent)
+        parent = parent.siblingAtColumn(0) if parent.isValid() else parent
         parent_item = self.data_by_index(parent)
+        if parent_item.obj is None:  # the invisible root (show_root)
+            return core.ModelIndex()
         path = self.join(parent_item.obj["name"], name)
         try:
             self.fs.mkdir(path)
         except OSError, NotImplementedError:
             logger.exception("Could not create folder %s", path)
             return core.ModelIndex()
-        self.refresh(parent)
+        if self.canFetchMore(parent):
+            self.fetchMore(parent)
+        elif getattr(self.fs, "sep", "/") in name:  # nested folders created
+            self.refresh(parent)
+        else:
+            self._insert_child(parent, self._get_info(path))
         return self.index(path)
+
+    def _insert_child(self, parent: core.ModelIndex, info: dict[str, Any]):
+        """Insert a row for a new file / folder at its sorted position."""
+        match self._accept(info):
+            case False:
+                return
+            case None:
+                info["_disabled"] = True
+        parent_item = self.data_by_index(parent)
+        item = self.TreeItem(obj=info)
+        row = self._sorted([*parent_item.children, item]).index(item)
+        with self.insert_rows(row, row, parent):
+            parent_item.insert_children(row, [item])
 
     def _remove_index(self, index: core.QModelIndex | str, func) -> bool:
         if isinstance(index, str):
@@ -670,31 +699,44 @@ class FSSpecTreeModel(
         return self._remove_index(index, self.fs.rmdir)
 
     def rename_item(self, item: FSSpecTreeModel.TreeItem, new_name: str) -> bool:
+        """Rename the file / folder of given item, like QFileSystemModel.setData.
+
+        Fails for an existing target and for names with a path separator.
+        """
         path = item.obj["name"]
-        folder = path.rstrip("/").rsplit("/", 1)[0] if "/" in path else ""
+        folder = self._get_parent_path(path)
         old_name = self.get_file_name(path)
-        if self._read_only or not new_name or new_name == old_name:
+        if (
+            self._read_only
+            or item is self.inspected_item
+            or not new_name
+            or new_name == old_name
+            or getattr(self.fs, "sep", "/") in new_name
+        ):
             return False
         target = self.join(folder, new_name)
         try:
+            if self.fs.exists(target):
+                logger.warning("Could not rename %s: %s exists", path, target)
+                return False
             self.fs.mv(path, target, recursive=True)
         except OSError, NotImplementedError:
             logger.exception("Could not rename %s", path)
             return False
-        item.obj = self._get_info(target)
+        index = self.index_for_item(item)
         # children (if loaded) still have the old paths.
-        item.children.clear()
+        if item.children:
+            with self.remove_rows(0, len(item.children) - 1, index):
+                item.children.clear()
         item.children_fetched = False
+        item.obj = self._get_info(target)
+        self.dataChanged.emit(index, index.siblingAtColumn(self.columnCount() - 1))
         self.fileRenamed.emit(folder, old_name, new_name)
         return True
 
     def rename(self, index: core.QModelIndex | str, value: str) -> bool:
         item = self._item_for(index)
-        if item is None or not self.rename_item(item, value):
-            return False
-        index = self.index_for_item(item)
-        self.dataChanged.emit(index, index.siblingAtColumn(self.columnCount() - 1))
-        return True
+        return item is not None and self.rename_item(item, value)
 
     # QFileSystemModel API
 
@@ -921,7 +963,7 @@ class FSSpecTreeModel(
         info = parent_index.internalPointer().obj
         if self.is_dir_info(info):
             return info["name"]
-        return info["name"].rstrip("/").rsplit("/", 1)[0]
+        return self._get_parent_path(info["name"])
 
     def dropMimeData(
         self,
@@ -942,9 +984,13 @@ class FSSpecTreeModel(
             if path in (target, folder) or folder.startswith(path + "/"):
                 continue
             try:
+                # like QFileSystemModel: never overwrite.
+                if self.fs.exists(target):
+                    logger.warning("Could not drop %s: %s exists", path, target)
+                    continue
                 if action == constants.DropAction.MoveAction:
                     self.fs.mv(path, target, recursive=True)
-                    source_folders.add(path.rstrip("/").rsplit("/", 1)[0])
+                    source_folders.add(self._get_parent_path(path))
                 else:
                     self.fs.copy(path, target, recursive=True)
             except OSError, NotImplementedError:

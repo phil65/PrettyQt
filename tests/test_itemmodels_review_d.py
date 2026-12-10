@@ -160,3 +160,108 @@ def test_fsspec_directory_loaded_after_rows_inserted(mem_model):
 def test_fsspec_dump(mem_model):
     text = dump_model(mem_model, fetch_more=True)
     assert "c.txt" in text
+
+
+# rename
+
+
+def test_fsspec_rename_loaded_folder_removes_children(mem_model, qtbot):
+    """The children of a renamed folder go away with rowsRemoved, not silently."""
+    model = mem_model
+    _names(model, "/d/sub")
+    child = core.PersistentModelIndex(model.index("/d/sub/c.txt"))
+    d = model.index("/d")
+    with qtbot.waitSignal(model.rowsRemoved) as blocker:
+        assert model.rename("/d", "e")
+    assert blocker.args[1:] == [0, 2]
+    assert not child.isValid()
+    assert model.rowCount(d) == 0
+    assert model.canFetchMore(d)
+    assert _names(model, "/e/sub") == ["c.txt"]
+    assert model.filePath(model.index("/e/sub/c.txt")) == "/e/sub/c.txt"
+
+
+def test_fsspec_rename_emits_data_changed_for_row(mem_model, qtbot):
+    model = mem_model
+    index = model.index("/z.txt")
+    last = model.columnCount() - 1
+    with qtbot.waitSignal(model.dataChanged) as blocker:
+        assert model.setData(index, "y.txt")
+    assert blocker.args[0].column() == 0
+    assert blocker.args[1].column() == last
+
+
+def test_fsspec_rename_does_not_overwrite(mem_model):
+    model = mem_model
+    fs = model.fs
+    fs.pipe("/d/x.txt", b"x")
+    model.refresh("/d")
+    assert not model.rename("/d/x.txt", "b.txt")
+    assert not model.setData(model.index("/d/x.txt"), "a.py")
+    assert fs.cat("/d/b.txt") == b"xx"
+    assert fs.cat("/d/x.txt") == b"x"
+
+
+def test_fsspec_rename_refuses_separator(mem_model):
+    """Like QFileSystemModel: a new name with a separator would move the file."""
+    model = mem_model
+    assert not model.rename("/d/a.py", "sub/a.py")
+    assert model.fs.exists("/d/a.py")
+
+
+def test_fsspec_rename_top_level_item_keeps_absolute_path(mem_model, monkeypatch):
+    """Renaming "/z.txt" must target "/y.txt", not "y.txt" (relative to the CWD)."""
+    model = mem_model
+    fs = model.fs
+    targets = []
+    mv = fs.mv
+
+    def spy(path1, path2, **kwargs):
+        targets.append(path2)
+        return mv(path1, path2, **kwargs)
+
+    monkeypatch.setattr(fs, "mv", spy)
+    assert model.rename("/z.txt", "y.txt")
+    assert targets == ["/y.txt"]
+    mime = model.mimeData([model.index("/d/b.txt")])
+    # dropped onto a top-level file: goes to its folder, the root.
+    assert model.dropMimeData(mime, MOVE, -1, 0, model.index("/y.txt"))
+    assert targets[-1] == "/b.txt"
+
+
+# drag and drop
+
+
+def test_fsspec_drop_does_not_overwrite(mem_model):
+    model = mem_model
+    fs = model.fs
+    fs.pipe("/d/sub/z.txt", b"other")
+    mime = model.mimeData([model.index("/z.txt")])
+    assert not model.dropMimeData(mime, MOVE, -1, 0, model.index("/d/sub"))
+    assert not model.dropMimeData(mime, COPY, -1, 0, model.index("/d/sub"))
+    assert fs.cat("/d/sub/z.txt") == b"other"
+    assert fs.exists("/z.txt")
+
+
+# mkdir
+
+
+def test_fsspec_mkdir_keeps_siblings(mem_model):
+    """Creating a folder inserts one row: indexes into sibling folders stay valid."""
+    model = mem_model
+    _names(model, "/d/sub")
+    child = core.PersistentModelIndex(model.index("/d/sub/c.txt"))
+    index = model.mkdir("/d", "new")
+    assert index.isValid()
+    assert model.filePath(index) == "/d/new"
+    assert child.isValid()
+    assert child.data() == "c.txt"
+    assert _names(model, "/d") == ["new", "sub", "a.py", "b.txt"]
+
+
+def test_fsspec_mkdir_on_invisible_root(qapp, mem_model):
+    model = fsspecmodel.FSSpecTreeModel("memory", root="/d", show_root=True)
+    assert not model.mkdir(core.ModelIndex(), "x").isValid()
+    assert not model.fs.exists("/x")
+    assert model.mkdir(model.index(0, 0), "x").isValid()
+    assert model.fs.isdir("/d/x")
