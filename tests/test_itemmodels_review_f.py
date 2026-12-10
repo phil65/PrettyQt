@@ -37,7 +37,8 @@ def read_all(model, parent=None, depth: int = 5):
     for section in range(-1, model.columnCount(parent) + 1):
         for orientation in (constants.HORIZONTAL, constants.VERTICAL):
             model.headerData(section, orientation, constants.DISPLAY_ROLE)
-    model.hasChildren(parent)
+    if not isinstance(model, QtCore.QAbstractTableModel):  # private in PyQt6
+        model.hasChildren(parent)
     if model.canFetchMore(parent):
         model.fetchMore(parent)
     for row in range(model.rowCount(parent)):
@@ -143,3 +144,28 @@ def test_hierarchy_header_out_of_range(qapp):
     model = itemmodels.WidgetHierarchyModel(widget)
     assert model.headerData(-1, constants.HORIZONTAL) is None
     assert model.headerData(model.columnCount(), constants.HORIZONTAL) is None
+
+
+# QObjectPropertiesModel
+
+
+def test_qobjectproperties_deleted_object(qapp):
+    widget = widgets.LineEdit("abc")
+    model = itemmodels.QObjectPropertiesModel(widget)
+    row = next(r for r in range(model.rowCount()) if model.index(r, 0).data() == "text")
+    assert model.index(row, 1).data() == "abc"
+    delete_now(widget)
+    read_all(model)
+    assert model.index(row, 0).data() == "text"
+    assert model.index(row, 1).data() == ""
+    assert model.index(row, 1).data(constants.EDIT_ROLE) is None
+    assert not model.setData(model.index(row, 1), "new")
+
+
+def test_qobjectproperties_header_out_of_range(qapp):
+    model = itemmodels.QObjectPropertiesModel(widgets.Widget())
+    assert model.headerData(-1, constants.HORIZONTAL) is None
+    assert model.headerData(model.columnCount(), constants.HORIZONTAL) is None
+    assert model.headerData(0, constants.VERTICAL) == "0"
+    assert model.headerData(-1, constants.VERTICAL) is None
+    assert model.headerData(model.rowCount(), constants.VERTICAL) is None

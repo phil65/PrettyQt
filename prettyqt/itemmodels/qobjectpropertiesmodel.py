@@ -9,6 +9,13 @@ logger = logging.getLogger(__name__)
 
 
 class QObjectPropertiesModel(core.AbstractTableModel):
+    """Table model showing the meta properties of a QObject, one per row.
+
+    Values are read whenever a cell is painted; the model does not watch the object
+    (`QObjectPropertiesTableView` connects the notify signals). Dynamic properties
+    are not shown. If the object gets deleted, the values are empty.
+    """
+
     HEADER: ClassVar = [
         "Property name",
         "Value",
@@ -54,17 +61,21 @@ class QObjectPropertiesModel(core.AbstractTableModel):
         role: constants.ItemDataRole = constants.DISPLAY_ROLE,
     ) -> str | None:
         match orientation, role:
-            case constants.HORIZONTAL, constants.DISPLAY_ROLE if section < len(
-                self.HEADER
+            case constants.HORIZONTAL, constants.DISPLAY_ROLE if (
+                0 <= section < len(self.HEADER)
             ):
                 return self.HEADER[section]
-            case constants.HORIZONTAL, constants.DISPLAY_ROLE if section >= len(
-                self.HEADER
+            case constants.VERTICAL, constants.DISPLAY_ROLE if (
+                0 <= section < self.rowCount()
             ):
-                return None
-            case constants.VERTICAL, constants.DISPLAY_ROLE:
                 return str(section)
         return None
+
+    def _read(self, prop: core.MetaProperty):
+        try:
+            return prop.read(self._qobject)
+        except RuntimeError:  # the inspected object was deleted
+            return None
 
     def data(  # noqa: PLR0911
         self,
@@ -84,9 +95,9 @@ class QObjectPropertiesModel(core.AbstractTableModel):
                 font.setBold(True)
                 return font
             case constants.DISPLAY_ROLE, 1:
-                return self.to_display_text(prop.read(self._qobject))
+                return self.to_display_text(self._read(prop))
             case constants.EDIT_ROLE, 1:
-                return prop.read(self._qobject)
+                return self._read(prop)
             case constants.DISPLAY_ROLE, 2:
                 return prop.get_meta_type().get_name()
             case constants.FONT_ROLE, 2:
@@ -124,7 +135,7 @@ class QObjectPropertiesModel(core.AbstractTableModel):
             #     enumerator = prop.get_enumerator()
             #     return "" if enumerator is None else enumerator.get_name()
             case constants.USER_ROLE, _:
-                return prop.read(self._qobject)
+                return self._read(prop)
         return None
 
     def setData(
@@ -138,7 +149,10 @@ class QObjectPropertiesModel(core.AbstractTableModel):
         prop = self._metaobj.get_property(index.row())
         match role, index.column():
             case (constants.USER_ROLE, _) | (constants.EDIT_ROLE, 1):
-                if not prop.write(self._qobject, value):
+                try:
+                    if not prop.write(self._qobject, value):
+                        return False
+                except RuntimeError:  # the inspected object was deleted
                     return False
                 self.update_row(index.row())
                 return True
