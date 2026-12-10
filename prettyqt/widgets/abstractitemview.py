@@ -186,23 +186,35 @@ class AbstractItemViewMixin(widgets.AbstractScrollAreaMixin, _AbstractItemViewBa
         super().selectAll()
 
     def set_model(self, model: core.QAbstractItemModel | None):
-        """Set the model of this View."""
-        # Delete old selection model explicitely, seems to help with memory usage.
+        """Set the model of this View.
+
+        A model without a parent gets the view as parent (PySide6 needs one for
+        proxying); a model owned by someone else keeps its owner. The view gets a
+        new `core.ItemSelectionModel`. The previous selection models are deleted
+        if the view owns them (Qt creates one per `setModel`); selection models
+        owned by someone else (e.g. shared with another view) are left alone.
+        """
         old_model = self.model()
+        if old_model is None and model is None:
+            return None
         old_sel_model = self.selectionModel()
-        if old_model is not None or model is not None:
-            self.setModel(model)
-            if model is not None:
-                # always set a parent. PySide6 needs one for proxying.
+        self.setModel(model)
+        qt_sel_model = self.selectionModel()  # the one setModel() created
+        if model is not None:
+            if model.parent() is None:
                 model.setParent(self)
-                self.setSelectionModel(core.ItemSelectionModel(model))
-            self.model_changed.emit(model)
-        # if old_model:
-        #     old_model.deleteLater()
-        #     del old_model
-        if old_sel_model:
-            old_sel_model.deleteLater()
-            del old_sel_model
+            self.setSelectionModel(core.ItemSelectionModel(model, self))
+        current = self.selectionModel()
+        if qt_sel_model is old_sel_model:  # setModel() was a no-op (same model)
+            qt_sel_model = None
+        for sel_model in (old_sel_model, qt_sel_model):
+            if (
+                sel_model is not None
+                and sel_model is not current
+                and sel_model.parent() is self
+            ):
+                sel_model.deleteLater()
+        self.model_changed.emit(model)
         return model
 
     def set_model_for(self, data: Any):

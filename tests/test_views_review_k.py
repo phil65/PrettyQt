@@ -1,0 +1,119 @@
+"""Review of the base view wrappers.
+
+AbstractItemViewMixin, HeaderView, TreeView, TableView, ListView and ColumnView.
+"""
+
+from prettyqt import core, gui, widgets
+
+
+def make_table_model(rows: int = 3, columns: int = 3, labels=None):
+    model = gui.StandardItemModel(rows, columns)
+    for row in range(rows):
+        for column in range(columns):
+            model.setItem(row, column, gui.StandardItem(f"{row}{column}"))
+    if labels is not None:
+        model.setHorizontalHeaderLabels(labels)
+    return model
+
+
+def make_tree_model():
+    """Return a model with p (children a, b, c), q and r on top level."""
+    model = gui.StandardItemModel()
+    parent = gui.StandardItem("p")
+    for name in "abc":
+        parent.appendRow(gui.StandardItem(name))
+    model.appendRow(parent)
+    model.appendRow(gui.StandardItem("q"))
+    model.appendRow(gui.StandardItem("r"))
+    return model
+
+
+def flush_deletes(objects):
+    """Run the deferred deletes of the given objects only."""
+    app = widgets.QApplication.instance()
+    for obj in objects:
+        app.sendPostedEvents(obj, core.QEvent.Type.DeferredDelete.value)
+
+
+def selection_model_children(view):
+    return [c for c in view.children() if isinstance(c, core.QItemSelectionModel)]
+
+
+# set_model
+
+
+def test_set_model_keeps_parent_of_foreign_model(qtbot):
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    owner = core.QObject()
+    model = make_table_model()
+    model.setParent(owner)
+    view.set_model(model)
+    assert model.parent() is owner
+    assert view.model() is model
+
+
+def test_set_model_parents_orphan_model(qtbot):
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    model = make_table_model()
+    view.set_model(model)
+    assert model.parent() is view
+
+
+def test_set_model_keeps_selection_model_shared_with_other_view(qtbot):
+    view_1 = widgets.TableView()
+    view_2 = widgets.TableView()
+    qtbot.addWidget(view_1)
+    qtbot.addWidget(view_2)
+    model = make_table_model()
+    view_1.set_model(model)
+    view_2.setModel(model)
+    shared = core.ItemSelectionModel(model)
+    view_1.setSelectionModel(shared)
+    view_2.setSelectionModel(shared)
+    view_1.set_model(make_table_model())
+    flush_deletes([shared])
+    assert view_2.selectionModel() is shared
+    view_2.select_index((1, 1))
+    assert shared.isSelected(model.index(1, 1))
+
+
+def test_set_model_swaps_do_not_accumulate_selection_models(qtbot):
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    model_1 = make_table_model()
+    model_2 = make_table_model()
+    for i in range(6):
+        view.set_model(model_1 if i % 2 == 0 else model_2)
+        flush_deletes(selection_model_children(view))
+    remaining = selection_model_children(view)
+    assert remaining == [view.selectionModel()]
+    assert view.selectionModel().model() is model_2
+    view.select_index((2, 1))
+    assert view.selectionModel().isSelected(model_2.index(2, 1))
+
+
+def test_set_model_tree_and_column_view_selection_works(qtbot):
+    for kls in (widgets.TreeView, widgets.ColumnView, widgets.ListView):
+        view = kls()
+        qtbot.addWidget(view)
+        model = make_tree_model()
+        view.set_model(make_tree_model())
+        view.set_model(model)
+        flush_deletes(selection_model_children(view))
+        assert isinstance(view.selectionModel(), core.ItemSelectionModel)
+        view.set_current_index(model.index(1, 0), current=True)
+        assert view.current_index() == model.index(1, 0)
+
+
+def test_set_model_none(qtbot):
+    view = widgets.TreeView()
+    qtbot.addWidget(view)
+    view.set_model(make_table_model())
+    with qtbot.waitSignal(view.model_changed):
+        view.set_model(None)
+    assert view.model() is None
+    assert view.selectionModel() is not None
+    assert len(view) == 0
+    assert list(view.selected_rows()) == []
