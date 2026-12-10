@@ -180,3 +180,43 @@ def test_display_text_formats_dates_and_passes_other_roles():
     proxy.setSourceModel(source)
     assert proxy.index(0, 0).data() == "2020-01-02"
     assert proxy.index(0, 0).data(constants.TOOLTIP_ROLE) == "tip"
+
+
+# SliceValueTransformationProxyModel
+
+
+def test_value_transformation_fn_gets_the_selector_role_value():
+    # LogRecordTableView relies on this: color_log gets the displayed level name.
+    source = make_table()
+    source.item(0, 0).setData("tip", constants.TOOLTIP_ROLE)
+    proxy = itemmodels.SliceValueTransformationProxyModel()
+    proxy.setSourceModel(source)
+    proxy.add_transformer(
+        lambda x: f"{x}!", role=constants.TOOLTIP_ROLE, selector=lambda x: x == "00"
+    )
+    assert proxy.index(0, 0).data(constants.TOOLTIP_ROLE) == "00!"
+    assert proxy.index(1, 0).data(constants.TOOLTIP_ROLE) is None
+    assert proxy.index(0, 0).data() == "00"
+
+
+def test_value_transformation_raising_transformer_is_skipped():
+    source = make_table()
+    proxy = itemmodels.SliceValueTransformationProxyModel()
+    proxy.setSourceModel(source)
+    proxy.add_transformer(lambda x: f"{x}B")
+    proxy.add_transformer(lambda x: 1 / 0)
+    proxy.add_transformer(lambda x: f"{x}C", selector=lambda x: x.missing)
+    assert proxy.index(0, 0).data() == "00B"
+
+
+def test_value_transformation_add_and_clear_emit_data_changed():
+    source = make_table()
+    proxy = itemmodels.SliceValueTransformationProxyModel(indexer=(slice(1, 3), 1))
+    proxy.setSourceModel(source)
+    calls = record_data_changed(proxy)
+    proxy.add_transformer(str.upper, role=constants.TOOLTIP_ROLE)
+    assert calls == [(None, 1, 1, 2, 1, role_ints(constants.TOOLTIP_ROLE))]
+    calls.clear()
+    proxy.clear()
+    assert calls == [(None, 1, 1, 2, 1, role_ints(constants.TOOLTIP_ROLE))]
+    assert proxy.index(1, 1).data() == "11"

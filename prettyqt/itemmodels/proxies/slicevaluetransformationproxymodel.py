@@ -52,9 +52,15 @@ class SliceValueTransformationProxyModel(itemmodels.SliceIdentityProxyModel):
         super().__init__(*args, **kwargs)
         self._transformers: list[Transformer] = []
 
+    def _slice_roles(self) -> list[int]:
+        return list(dict.fromkeys(t.role for t in self._transformers))
+
     def clear(self):
         """Clear all transformers."""
+        roles = self._slice_roles()
         self._transformers = []
+        if roles:
+            self._emit_slice_data_changed(roles)
 
     def add_transformer(
         self,
@@ -67,10 +73,14 @@ class SliceValueTransformationProxyModel(itemmodels.SliceIdentityProxyModel):
 
         If a selector callable is given, the transformer will only be applied if the
         selector returns True.
-        The selector receives the content of given data role as an argument.
+        Both the selector and the transformer receive the content of the selector
+        role (default: DisplayRole) as an argument, so a transformer for the
+        BackgroundRole can compute a color from the displayed value.
+        Transformers for the same role do not chain: the last one which applies
+        wins. A transformer or selector which raises is skipped.
 
         Arguments:
-            fn: Callable to transform data of given role
+            fn: Callable which returns the data for given role
             role: Data role to transform
             selector: Callable to filter the indexes which should be transformed
             selector_role: Role to use for the selector callable
@@ -82,6 +92,7 @@ class SliceValueTransformationProxyModel(itemmodels.SliceIdentityProxyModel):
             selector_role=selector_role,
         )
         self._transformers.append(tr)
+        self._emit_slice_data_changed([role])
 
     def data(
         self,
@@ -89,13 +100,17 @@ class SliceValueTransformationProxyModel(itemmodels.SliceIdentityProxyModel):
         role: constants.ItemDataRole = constants.DISPLAY_ROLE,
     ):
         val = super().data(index, role)
-        if not self.indexer_contains(index):
+        transformers = [t for t in self._transformers if t.role == role]
+        if not transformers or not self.indexer_contains(index):
             return val
-        for t in self._transformers:
-            if t.role == role:
+        for t in transformers:
+            # exceptions escaping data() are fatal on PyQt6: skip the transformer.
+            try:
                 selector_val = super().data(index, t.selector_role)
                 if t.selector is None or t.selector(selector_val):
                     val = t.fn(selector_val)
+            except Exception:
+                logger.debug("Transformer %r failed", t, exc_info=True)
         return val
 
 
