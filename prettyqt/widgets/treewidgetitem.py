@@ -80,20 +80,19 @@ class TreeWidgetItem(serializemixin.SerializeMixin, QtWidgets.QTreeWidgetItem):
     ):
         match index:
             case int():
-                item = self.child(index)
+                item = self.child(index + self.childCount() if index < 0 else index)
                 if item is None:
                     raise KeyError(index)
                 return item
             case slice():
-                count = self.childCount() if index.stop is None else index.stop
-                values = list(range(count)[index])
-                ls = [self.child(i) for i in values]
+                ls = [self.child(i) for i in range(self.childCount())[index]]
                 return listdelegators.ListDelegator(ls)
             case _:
                 raise TypeError(index)
 
     def __delitem__(self, index: int):
-        self.takeChild(index)
+        if self.takeChild(index + self.childCount() if index < 0 else index) is None:
+            raise KeyError(index)
 
     def __add__(self, other: QtWidgets.QTreeWidgetItem) -> TreeWidgetItem:
         self.addChild(other)

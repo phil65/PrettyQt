@@ -34,20 +34,19 @@ class ListWidget(widgets.ListViewMixin, widgets.QListWidget):
     ) -> widgets.QListWidgetItem | listdelegators.ListDelegator[widgets.QListWidgetItem]:
         match row:
             case int():
-                item = self.item(row)
+                item = self.item(row + self.count() if row < 0 else row)
                 if item is None:
                     raise KeyError(row)
                 return item
             case slice():
-                count = self.count() if row.stop is None else row.stop
-                values = list(range(count)[row])
-                ls = [self.item(i) for i in values]
+                ls = [self.item(i) for i in range(self.count())[row]]
                 return listdelegators.ListDelegator(ls)
             case _:
                 raise TypeError(row)
 
     def __delitem__(self, row: int):
-        self.takeItem(row)
+        if self.takeItem(row + self.count() if row < 0 else row) is None:
+            raise KeyError(row)
 
     def __add__(self, other: widgets.QListWidgetItem):
         self.addItem(other)

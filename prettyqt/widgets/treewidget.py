@@ -5,6 +5,8 @@ from prettyqt.utils import listdelegators
 
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from prettyqt.qt import QtWidgets
 
     _TreeWidgetBase = QtWidgets.QTreeWidget
@@ -21,17 +23,20 @@ class TreeWidgetMixin(widgets.TreeViewMixin, _TreeWidgetBase):
     ) -> widgets.QTreeWidgetItem | listdelegators.ListDelegator[widgets.QTreeWidgetItem]:
         match index:
             case int():
-                item = self.topLevelItem(index)
+                count = self.topLevelItemCount()
+                item = self.topLevelItem(index + count if index < 0 else index)
                 if item is None:
                     raise KeyError(index)
                 return item
             case slice():
-                count = self.topLevelItemCount() if index.stop is None else index.stop
-                values = list(range(count)[index])
-                ls = [self.topLevelItem(i) for i in values]
+                indexes = range(self.topLevelItemCount())[index]
+                ls = [self.topLevelItem(i) for i in indexes]
                 return listdelegators.ListDelegator(ls)
             case _:
                 raise TypeError(index)
+
+    def __iter__(self) -> Iterator[widgets.QTreeWidgetItem]:
+        return iter(self.get_items())
 
     def sort(self, column: int = 0, reverse: bool = False):
         order = constants.DESCENDING if reverse else constants.ASCENDING

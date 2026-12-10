@@ -2,6 +2,8 @@
 
 import gc
 
+import pytest
+
 from prettyqt import widgets
 
 
@@ -82,3 +84,63 @@ def test_treewidgetitem_with_tree_parent(qtbot):
 def test_treewidgetitem_is_truthy_without_children(qapp):
     # __len__ counts the children: a leaf was falsy (`if item := tree.currentItem()`).
     assert widgets.TreeWidgetItem(["leaf"])
+
+
+# Indexing and iteration
+
+
+def test_listwidget_indexing(qtbot):
+    widget = make_list(qtbot, "a", "b", "c", "d", "e")
+    assert widget[-1].text() == "e"
+    assert widget[-5].text() == "a"
+    assert texts(widget[0:-1]) == ["a", "b", "c", "d"]
+    assert texts(widget[1:10]) == ["b", "c", "d", "e"]
+    assert texts(widget[::2]) == ["a", "c", "e"]
+    assert texts(widget[-2:]) == ["d", "e"]
+    for index in (5, -6):
+        with pytest.raises(KeyError):
+            widget[index]
+    empty = make_list(qtbot)
+    assert list(empty[:]) == []
+    with pytest.raises(KeyError):
+        empty[0]
+    with pytest.raises(KeyError):
+        empty[-1]
+
+
+def test_listwidget_delitem(qtbot):
+    widget = make_list(qtbot, "a", "b", "c")
+    del widget[-1]
+    assert texts(widget) == ["a", "b"]
+    with pytest.raises(KeyError):
+        del widget[5]
+    assert texts(widget) == ["a", "b"]
+
+
+def test_treewidget_indexing_and_iteration(qtbot):
+    widget = make_tree(qtbot, "a", "b", "c")
+    assert tree_texts(widget) == ["a", "b", "c"]
+    assert widget[-1].text(0) == "c"
+    assert tree_texts(widget[0:-1]) == ["a", "b"]
+    assert tree_texts(widget[1:10]) == ["b", "c"]
+    with pytest.raises(KeyError):
+        widget[3]
+    with pytest.raises(KeyError):
+        widget[-4]
+    assert list(make_tree(qtbot)) == []
+
+
+def test_treewidgetitem_indexing(qapp):
+    parent = widgets.TreeWidgetItem(["p"])
+    parent.addChildren([widgets.TreeWidgetItem([t]) for t in "abc"])
+    assert parent[-1].text(0) == "c"
+    assert tree_texts(parent[0:-1]) == ["a", "b"]
+    assert tree_texts(parent[1:10]) == ["b", "c"]
+    with pytest.raises(KeyError):
+        parent[3]
+    with pytest.raises(KeyError):
+        parent[-4]
+    del parent[-1]
+    assert tree_texts(parent) == ["a", "b"]
+    with pytest.raises(KeyError):
+        del parent[5]
