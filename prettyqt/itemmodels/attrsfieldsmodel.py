@@ -69,6 +69,10 @@ class AttrsFieldsModel(itemmodels.BaseFieldsModel):
                 font.setItalic(True)
                 return font
             case constants.DISPLAY_ROLE, 2:
+                # default factories show empty, like in the dataclass / pydantic models
+                # (the class from _make: attrs.Factory is typed as a function)
+                if isinstance(field.default, _make.Factory):
+                    return ""
                 return self._to_display(field.default)
             case constants.DISPLAY_ROLE, 3:
                 return str(dict(field.metadata)) if field.metadata else ""

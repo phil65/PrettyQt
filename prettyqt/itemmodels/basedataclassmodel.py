@@ -52,6 +52,20 @@ def get_field_description(field: Any) -> str | None:
     return getattr(field, "description", None) or getattr(field, "doc", None) or None
 
 
+def get_value_tooltip(value: Any) -> str | None:
+    """Return the repr() of values whose display text doesn't tell everything.
+
+    Display text is plain (`RED`, `[1, 2]`, empty for None); the tooltip names the
+    exact value for enums, None, containers and other objects.
+    """
+    match value:
+        case enum.Enum():
+            return repr(value)
+        case str() | bool() | int() | float():
+            return None
+    return repr(value)
+
+
 def _fallback_sort_key(value: Any) -> tuple:
     """Sort key for values which can't be compared with each other.
 
@@ -87,6 +101,9 @@ class BaseDataclassModel(core.AbstractTableModel):
     """Base table model for a list of dataclass-like instances.
 
     Rows are the instances, columns are the fields of their closest common ancestor.
+    Cells show plain text (`to_display_text()`: enums by name, no quotes around
+    strings), the tooltip the repr() of non-plain values, EditRole the value itself.
+    Bool fields are check boxes.
     The model keeps its own copy of the list: use `set_items()` to replace the rows,
     `sort()` (or a view with sorting enabled) reorders only that copy, never the
     caller's list. The instances themselves are shared, edits write through to them.
@@ -184,7 +201,9 @@ class BaseDataclassModel(core.AbstractTableModel):
         _instance, _field_name, value = self._get_value(index)
         match role:
             case constants.DISPLAY_ROLE if not isinstance(value, bool):
-                return repr(value)
+                return self.to_display_text(value)
+            case constants.TOOLTIP_ROLE:
+                return get_value_tooltip(value)
             case constants.CHECKSTATE_ROLE if isinstance(value, bool):
                 return self.to_checkstate(value)
             case constants.USER_ROLE | constants.EDIT_ROLE:

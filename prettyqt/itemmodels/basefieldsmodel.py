@@ -6,6 +6,7 @@ from prettyqt import constants, core, gui
 from prettyqt.itemmodels.basedataclassmodel import (
     coerce_edit_value,
     get_field_description,
+    get_value_tooltip,
 )
 
 
@@ -20,7 +21,10 @@ class BaseFieldsModel(core.AbstractTableModel):
     """Base table model showing the fields of a single dataclass-like instance.
 
     Each row is a field (field name in the vertical header), column 0 contains the
-    (editable) value, the other columns contain field metadata.
+    (editable) value, the other columns contain field metadata. The value shows as
+    plain text (`to_display_text()`: enums by name, no quotes around strings), its
+    tooltip as repr() for non-plain values, EditRole is the value itself. Bool values
+    are check boxes.
     """
 
     HEADER: ClassVar[list[str]] = []
@@ -73,13 +77,15 @@ class BaseFieldsModel(core.AbstractTableModel):
             return ""
         if isinstance(value, type):
             return value.__name__
-        return value if isinstance(value, str) else repr(value)
+        return core.AbstractItemModelMixin.to_display_text(value)
 
     def _get_value_data(self, value: Any, role: constants.ItemDataRole):
         """Data for the value column (column 0)."""
         match role:
             case constants.DISPLAY_ROLE if not isinstance(value, bool):
-                return repr(value)
+                return self.to_display_text(value)
+            case constants.TOOLTIP_ROLE:
+                return get_value_tooltip(value)
             case constants.CHECKSTATE_ROLE if isinstance(value, bool):
                 return self.to_checkstate(value)
             case constants.EDIT_ROLE | constants.USER_ROLE:

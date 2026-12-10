@@ -323,3 +323,72 @@ def test_view_with_sorting_enabled(qapp):
     assert [model.index(r, 0).data(constants.EDIT_ROLE) for r in range(3)] == [3, 2, 1]
     view.sortByColumn(0, constants.ASCENDING)
     assert [model.index(r, 0).data(constants.EDIT_ROLE) for r in range(3)] == [1, 2, 3]
+
+
+# --- plain display text ---
+
+EXPECTED_DISPLAY = {
+    "i": "1",
+    "f": "1.5",
+    "s": "x",
+    "b": None,  # check box
+    "c": "RED",
+    "lst": "[1, 2]",
+    "d": "{'k': 1}",
+}
+
+
+@pytest.mark.parametrize(("kind", "flavour"), KINDS, ids=IDS)
+def test_display_text_is_plain(qapp, kind, flavour):
+    _model, instance, idx = make(kind, flavour)
+    display = {name: idx(name).data(constants.DISPLAY_ROLE) for name in FIELDS}
+    assert display == EXPECTED_DISPLAY
+    # EditRole stays the typed value
+    for name in FIELDS:
+        assert idx(name).data(constants.EDIT_ROLE) == getattr(instance, name)
+    assert idx("c").data(constants.EDIT_ROLE) is Color.RED
+    assert idx("b").data(constants.CHECKSTATE_ROLE) == constants.CheckState.Unchecked
+
+
+@pytest.mark.parametrize(("kind", "flavour"), KINDS, ids=IDS)
+def test_tooltip_shows_repr_of_non_plain_values(qapp, kind, flavour):
+    _model, _instance, idx = make(kind, flavour)
+    assert idx("c").data(constants.TOOLTIP_ROLE) == repr(Color.RED)
+    assert idx("lst").data(constants.TOOLTIP_ROLE) == "[1, 2]"
+    assert idx("i").data(constants.TOOLTIP_ROLE) is None
+    assert idx("s").data(constants.TOOLTIP_ROLE) is None
+
+
+def test_display_text_of_none_and_qt_enums(qapp):
+    @dataclasses.dataclass
+    class Item:
+        opt: int | None = None
+        policy: constants.FocusPolicy = constants.FocusPolicy.StrongFocus
+        align: constants.AlignmentFlag = (
+            constants.AlignmentFlag.AlignLeft | constants.AlignmentFlag.AlignTop
+        )
+
+    for model, idx in (
+        (m := itemmodels.DataClassModel([Item()]), lambda c, m=m: m.index(0, c)),
+        (n := itemmodels.DataClassFieldsModel(Item()), lambda r, n=n: n.index(r, 0)),
+    ):
+        assert idx(0).data() == ""
+        assert idx(0).data(constants.TOOLTIP_ROLE) == "None"
+        assert idx(1).data() == "StrongFocus"
+        assert idx(2).data() == "AlignLeft|AlignTop"
+        assert model.index(0, 0).data(constants.EDIT_ROLE) is None
+
+
+@pytest.mark.parametrize("flavour", FLAVOURS)
+def test_fields_model_default_column_display(qapp, flavour):
+    model = FIELDS_MODELS[flavour](ITEM_CLASSES[flavour]())
+    default = {name: model.index(row, 2).data() for row, name in enumerate(FIELDS)}
+    assert default == {
+        "i": "1",
+        "f": "1.5",
+        "s": "x",
+        "b": "False",
+        "c": "RED",
+        "lst": "",  # default factory
+        "d": "",
+    }
