@@ -57,9 +57,12 @@ class HeaderWrapper:
             self._widget.setSortIndicator(i, sort_order)
 
     def is_in_visual_range(self) -> bool:
+        """Return whether the first and the last section of the range are visible."""
+        if not self._range:
+            return False
         return self._widget.is_in_visual_range(
-            self._range.start
-        ) and self._widget.is_in_visual_range(self._range.stop)
+            self._range[0]
+        ) and self._widget.is_in_visual_range(self._range[-1])
 
 
 if TYPE_CHECKING:
@@ -92,7 +95,7 @@ class HeaderViewMixin(widgets.AbstractItemViewMixin, _HeaderViewBase):
         self.setResizeContentsPrecision(100)
         self._widget_name = parent.objectName() if parent is not None else ""
 
-    def __getitem__(self, index: int | str) -> HeaderWrapper:
+    def __getitem__(self, index: int | str | slice) -> HeaderWrapper:
         match index:
             case int():
                 idx = self.count() + index if index < 0 else index
@@ -101,6 +104,8 @@ class HeaderViewMixin(widgets.AbstractItemViewMixin, _HeaderViewBase):
                 return HeaderWrapper(idx, self)
             case str():
                 index = self.get_section_for_label(index)
+                return HeaderWrapper(index, self)
+            case slice():
                 return HeaderWrapper(index, self)
             case _:
                 raise TypeError(index)
@@ -141,7 +146,7 @@ class HeaderViewMixin(widgets.AbstractItemViewMixin, _HeaderViewBase):
 
     def generate_header_id(self):
         # return f"{self._widget_name}.state"
-        column_names = ",".join(self.get_section_labels())
+        column_names = ",".join(str(label) for label in self.get_section_labels())
         columns_hash = hashlib.md5(column_names.encode()).hexdigest()
         return f"{type(self).__name__}_{columns_hash}.state"
 
@@ -151,13 +156,13 @@ class HeaderViewMixin(widgets.AbstractItemViewMixin, _HeaderViewBase):
         settings[key] = self.saveState()
 
     def load_state(self, settings: Mapping | None = None, key: str | None = None) -> bool:
+        """Restore the state saved by save_state; return whether it was restored."""
         settings = core.Settings() if settings is None else settings
         key = self.generate_header_id() if key is None else key
         if (state := settings.get(key)) is not None:
             if isinstance(state, str):
                 state = state.encode()
-            self.restoreState(state)
-            return True
+            return self.restoreState(state)
         return False
 
     def resize_sections(self, mode: ResizeModeStr = "resize_to_contents"):
@@ -201,12 +206,10 @@ class HeaderViewMixin(widgets.AbstractItemViewMixin, _HeaderViewBase):
         ]
 
     def is_in_visual_range(self, section: int) -> bool:
-        if self.orientation() == constants.VERTICAL:
-            length = self.height()
-            count = self.model().rowCount()
-        else:
-            length = self.width()
-            count = self.model().columnCount()
+        length = (
+            self.height() if self.orientation() == constants.VERTICAL else self.width()
+        )
+        count = self.count()
         if count == 0 or section >= count:
             return False
         start = max(self.visualIndexAt(0), 0)
@@ -229,6 +232,7 @@ class HeaderViewMixin(widgets.AbstractItemViewMixin, _HeaderViewBase):
         if event.type() == core.Event.Type.ContextMenu:
             menu = self.createPopupMenu()
             menu.exec(self.mapToGlobal(event.pos()))
+            menu.deleteLater()
             logger.info("KeypressEvent %s taken by EventFilter", event)
             return True
         return False

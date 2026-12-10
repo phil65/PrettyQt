@@ -218,3 +218,106 @@ def test_set_delegate_none_has_parent(qtbot):
     dlg = view.set_delegate(None)
     assert dlg.parent() is view
     assert view.itemDelegate() is dlg
+
+
+# HeaderView
+
+
+def test_header_id_with_non_str_labels(qtbot):
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+
+    class Model(core.QAbstractTableModel):
+        def rowCount(self, parent=None):
+            return 2
+
+        def columnCount(self, parent=None):
+            return 2
+
+        def data(self, index, role=constants.DISPLAY_ROLE):
+            return None
+
+    view.set_model(Model(view))
+    header_id = view.h_header.generate_header_id()
+    assert header_id.endswith(".state")
+    settings: dict = {}
+    view.h_header.save_state(settings)
+    assert view.h_header.load_state(settings)
+
+
+def test_header_id_unchanged_for_str_labels(qtbot):
+    import hashlib
+
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    view.set_model(make_table_model(labels=["a", "b", "c"]))
+    digest = hashlib.md5(b"a,b,c").hexdigest()
+    assert view.h_header.generate_header_id() == f"HeaderView_{digest}.state"
+
+
+def test_header_slice(qtbot):
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    view.set_model(make_table_model(labels=["a", "b", "c"]))
+    view.h_header[1:].set_hidden(True)
+    assert [view.h_header.isSectionHidden(i) for i in range(3)] == [False, True, True]
+    view.h_header[:].resize(120)
+    assert view.columnWidth(0) == 120  # noqa: PLR2004
+
+
+def test_header_load_state_reports_failure(qtbot):
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    view.set_model(make_table_model())
+    assert not view.h_header.load_state({"k": b"garbage"}, "k")
+    assert not view.h_header.load_state({}, "k")
+    settings: dict = {}
+    view.h_header.resizeSection(1, 77)
+    view.h_header.save_state(settings, "k")
+    other = widgets.TableView()
+    qtbot.addWidget(other)
+    other.set_model(make_table_model())
+    assert other.h_header.load_state(settings, "k")
+    assert other.columnWidth(1) == 77  # noqa: PLR2004
+
+
+def test_header_wrapper_visual_range_includes_last_section(qtbot):
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    view.set_model(make_table_model(labels=["a", "b", "c"]))
+    view.resize(500, 300)
+    view.show()
+    qtbot.waitExposed(view)
+    assert view.h_header.is_in_visual_range(2)
+    assert view.h_header[-1].is_in_visual_range()
+    assert view.h_header[0:3].is_in_visual_range()
+
+
+def test_header_visual_range_without_model(qtbot):
+    header = widgets.HeaderView("horizontal")
+    qtbot.addWidget(header)
+    assert not header.is_in_visual_range(0)
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    assert not view.is_cell_visible(0, 0)
+
+
+def test_header_context_menu_is_released(qtbot):
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    view.set_model(make_table_model(labels=["a", "b", "c"]))
+    header = view.h_header
+
+    def close_menu():
+        if (popup := widgets.QApplication.activePopupWidget()) is not None:
+            popup.close()
+
+    for _ in range(2):
+        core.QTimer.singleShot(0, close_menu)
+        event = gui.QContextMenuEvent(
+            gui.QContextMenuEvent.Reason.Mouse, core.QPoint(5, 5), core.QPoint(5, 5)
+        )
+        widgets.QApplication.sendEvent(header, event)
+    menus = header.findChildren(widgets.QMenu)
+    flush_deletes(menus)
+    assert header.findChildren(widgets.QMenu) == []
