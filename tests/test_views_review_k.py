@@ -121,6 +121,61 @@ def test_set_model_none(qtbot):
     assert list(view.selected_rows()) == []
 
 
+# model_changed fires once, with the model the view shows
+
+
+def is_deleted(obj) -> bool:
+    from prettyqt import debugging
+
+    return debugging.is_deleted(obj)
+
+
+def make_filter_view(qtbot, model=None):
+    from prettyqt import custom_widgets
+
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    if model is not None:
+        view.set_model(model)
+    header = custom_widgets.FilterHeader(parent=view)
+    view.setHorizontalHeader(header)
+    return view, header
+
+
+def test_model_changed_fires_once_with_final_model(qtbot):
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    seen = []
+    view.model_changed.connect(seen.append)
+    model = make_table_model()
+    view.set_model(model)
+    assert seen == [model]
+
+
+def test_model_changed_fires_once_with_filterheader_proxy(qtbot):
+    view, header = make_filter_view(qtbot, make_table_model())
+    seen = []
+    view.model_changed.connect(seen.append)
+    model = make_table_model()
+    view.set_model(model)
+    assert seen == [header._proxy]
+    assert view.model() is header._proxy
+    assert header._proxy.sourceModel() is model
+    assert len(header._editors) == 3  # noqa: PLR2004
+
+
+def test_replaced_filterheader_stops_wrapping(qtbot):
+    view, header = make_filter_view(qtbot, make_table_model())
+    view.setHorizontalHeader(widgets.HeaderView(constants.HORIZONTAL, view))
+    assert is_deleted(header)
+    seen = []
+    view.model_changed.connect(seen.append)
+    model = make_table_model()
+    view.set_model(model)
+    assert seen == [model]
+    assert view.model() is model
+
+
 # selection helpers
 
 

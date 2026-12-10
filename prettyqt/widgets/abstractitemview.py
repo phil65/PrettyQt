@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 import functools
 import logging
 from typing import TYPE_CHECKING, Any, Literal
@@ -25,6 +25,11 @@ DelegateStr = Literal[
 ]
 
 logger = logging.getLogger(__name__)
+
+type ModelWrapper = Callable[
+    [core.QAbstractItemModel | None], core.QAbstractItemModel | None
+]
+
 
 EditTriggerStr = Literal[
     "none",
@@ -149,6 +154,8 @@ class AbstractItemViewMixin(widgets.AbstractScrollAreaMixin, _AbstractItemViewBa
         vertical_scroll_mode="pixel",
         **kwargs,
     ):
+        # (owner, wrapper) pairs: set_model passes a new model through each wrapper
+        self._model_wrappers: list[tuple[core.QObject, ModelWrapper]] = []
         super().__init__(
             *args,
             horizontal_scroll_mode=horizontal_scroll_mode,
@@ -193,16 +200,21 @@ class AbstractItemViewMixin(widgets.AbstractScrollAreaMixin, _AbstractItemViewBa
         new `core.ItemSelectionModel`. The previous selection models are deleted
         if the view owns them (Qt creates one per `setModel`); selection models
         owned by someone else (e.g. shared with another view) are left alone.
+
+        Model wrappers (e.g. a `FilterHeader`'s filter proxy) put themselves on top
+        of the given model first; `model_changed` fires once, with the model the
+        view finally shows.
         """
         old_model = self.model()
+        if model is not None and model.parent() is None:
+            model.setParent(self)
+        model = self._wrap_model(model)
         if old_model is None and model is None:
             return None
         old_sel_model = self.selectionModel()
         self.setModel(model)
         qt_sel_model = self.selectionModel()  # the one setModel() created
         if model is not None:
-            if model.parent() is None:
-                model.setParent(self)
             self.setSelectionModel(core.ItemSelectionModel(model, self))
         current = self.selectionModel()
         if qt_sel_model is old_sel_model:  # setModel() was a no-op (same model)
@@ -215,6 +227,28 @@ class AbstractItemViewMixin(widgets.AbstractScrollAreaMixin, _AbstractItemViewBa
             ):
                 sel_model.deleteLater()
         self.model_changed.emit(model)
+        return model
+
+    def add_model_wrapper(self, owner: core.QObject, wrapper: ModelWrapper):
+        """Let `wrapper` put a proxy on top of every model set via set_model.
+
+        The wrapper gets the model (or None) and returns the model to show. It
+        is dropped when `owner` is deleted. Used by `FilterHeader`.
+        """
+        self._model_wrappers.append((owner, wrapper))
+
+    def _wrap_model(
+        self, model: core.QAbstractItemModel | None
+    ) -> core.QAbstractItemModel | None:
+        from prettyqt import debugging
+
+        self._model_wrappers = [
+            (owner, fn)
+            for owner, fn in self._model_wrappers
+            if not debugging.is_deleted(owner)
+        ]
+        for _owner, wrapper in self._model_wrappers:
+            model = wrapper(model)
         return model
 
     def set_model_for(self, data: Any):

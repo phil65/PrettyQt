@@ -86,9 +86,11 @@ class FilterHeader(widgets.HeaderView):
         self._editors = []
         # editors made while the model had no rows (no column types to guess yet)
         self._untyped = False
-        self._proxy: MultiColumnFilterProxyModel = parent.proxifier.get_proxy(  # type: ignore
-            "multi_column_filter",
-            recursive_filtering_enabled=True,
+        from prettyqt import itemmodels
+
+        # lives as long as the view: set_model re-wraps each new model in it
+        self._proxy: MultiColumnFilterProxyModel = itemmodels.MultiColumnFilterProxyModel(
+            parent=parent, recursive_filtering_enabled=True
         )
         self._padding = 6
         super().__init__(constants.HORIZONTAL, parent)
@@ -110,6 +112,8 @@ class FilterHeader(widgets.HeaderView):
         self._proxy.rowsInserted.connect(self._on_rows_changed)
         self._proxy.modelReset.connect(self._on_rows_changed)
         parent.h_scrollbar.valueChanged.connect(self._adjust_positions)
+        parent.add_model_wrapper(self, self._wrap_model)
+        parent.set_model(parent.model())  # put the filter proxy on top
         parent.model_changed.connect(self._on_model_changed)
         self._update_filter_boxes()
         self.updateGeometries()
@@ -138,18 +142,20 @@ class FilterHeader(widgets.HeaderView):
             model = model.sourceModel()
         return False
 
-    def _on_model_changed(self, model: core.QAbstractItemModel | None):
-        parent = self.parent()
-        if (
-            model is not None
-            and isinstance(parent, widgets.AbstractItemViewMixin)
-            and not self._is_filtering(model)
-        ):
-            # the view got a new model: put the filter proxy back on top of it.
-            # set_model emits model_changed again, which updates the editors.
+    def _wrap_model(
+        self, model: core.QAbstractItemModel | None
+    ) -> core.QAbstractItemModel | None:
+        """Put the filter proxy on top of a model the view gets (set_model hook)."""
+        if model is None:
+            self._proxy.setSourceModel(None)  # ty: ignore[invalid-argument-type]
+            return None
+        if self._is_filtering(model):
+            return model
+        if self._proxy.sourceModel() is not model:
             self._proxy.setSourceModel(model)
-            parent.set_model(self._proxy)
-            return
+        return self._proxy
+
+    def _on_model_changed(self, model: core.QAbstractItemModel | None):
         self._update_filter_boxes()
 
     def _schedule_positions(self, *_):
