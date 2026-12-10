@@ -191,12 +191,22 @@ class ColumnTableModel(
     ):
         self.set_columns(columns)
         self.mime_type = mime_type
-        self.MIME_TYPE = mime_type or ""
+        # keep a MIME_TYPE defined on a subclass unless one is passed.
+        self.MIME_TYPE = mime_type or self.MIME_TYPE
         super().__init__(items=items, **kwargs)
 
     def columnCount(self, parent: core.ModelIndex | None = None) -> int:
         parent = parent or core.ModelIndex()
         return 0 if parent.isValid() else len(self._attr_cols)
+
+    def flags(self, index: core.ModelIndex) -> constants.ItemFlag:
+        flags = super().flags(index)
+        if not self.MIME_TYPE:
+            return flags
+        # internal move via drag and drop (see ListMixin): drag rows, drop in between.
+        if index.isValid():
+            return flags | constants.DRAG_ENABLED
+        return flags | constants.DROP_ENABLED
 
 
 if __name__ == "__main__":

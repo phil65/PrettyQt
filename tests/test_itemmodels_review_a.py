@@ -180,3 +180,40 @@ def test_selection_mixin_checkstate_column(qapp):
     checked = constants.CheckState.Checked
     assert not model.setData(col0, checked, constants.CHECKSTATE_ROLE)
     assert None not in model.selected
+
+
+class NameColumn(itemmodels.ColumnItem):
+    name = "Name"
+
+    def get_data(self, item, role):
+        match role:
+            case constants.DISPLAY_ROLE:
+                return item.name
+        return None
+
+
+def test_columntablemodel_drag_and_drop_flags(qapp):
+    model = itemmodels.ColumnTableModel(
+        [Item("a"), Item("b"), Item("c")], columns=[NameColumn], mime_type="x-test"
+    )
+    assert model.flags(model.index(0, 0)) & constants.DRAG_ENABLED
+    assert model.flags(core.ModelIndex()) & constants.DROP_ENABLED
+    # internal move: drag row 0 to the end
+    mime = model.mimeData([model.index(0, 0)])
+    model.dropMimeData(mime, constants.MOVE_ACTION, -1, -1, core.ModelIndex())
+    assert [i.name for i in model.items] == ["b", "c", "a"]
+    # without mime type no drag and drop
+    plain = itemmodels.ColumnTableModel([Item("a")], columns=[NameColumn])
+    assert not plain.flags(plain.index(0, 0)) & constants.DRAG_ENABLED
+    assert not plain.flags(core.ModelIndex()) & constants.DROP_ENABLED
+
+
+def test_columntablemodel_keeps_subclass_mime_type(qapp):
+    class Model(itemmodels.ColumnTableModel):
+        MIME_TYPE = "x-sub"
+
+    model = Model([Item("a")], columns=[NameColumn])
+    assert model.MIME_TYPE == "x-sub"
+    assert model.mimeTypes() == ["x-sub"]
+    assert model.flags(model.index(0, 0)) & constants.DRAG_ENABLED
+    assert Model([], columns=[NameColumn], mime_type="x-other").MIME_TYPE == "x-other"
