@@ -9,14 +9,25 @@ Widget selection and UI hints come from the field's `json_schema_extra`:
 - `widget`: editor override: `"line_edit"`, `"text_edit"`, `"spin_box"`,
   `"check_box"`, `"combo_box"`, `"file"`, `"directory"`, `"list"`, `"json"`, or the
   name of a factory passed via `widget_factories` (e.g. a column chooser)
-- `placeholder`: placeholder text for text / list editors
+- `placeholder`: placeholder text for text / list / json editors
 - `multiline`: multi-line editor for `str`, one item per line for `list[str]`
 - `step`: single step of spin boxes
 - `decimals`: decimals of float spin boxes (default 4)
 - `prefix` / `suffix`: prefix / suffix text of spin boxes (e.g. a unit)
-- `mapping`: `{value: label}`: combo box with these values and labels
-- `choices`: list of allowed values: combo box
+- `mapping`: `{value: label}` or `[[value, label], ...]`: combo box with these values
+  and labels
+- `choices`: list of allowed values, or `[[value, label], ...]` pairs (JSON-serializable):
+  combo box
 - `editable`: combo box (from `mapping` / `choices`) also accepts free text
+- `optional_checkbox`: set to `False` to omit the `OptionalEditor` check box for
+  `X | None` fields (combo boxes whose choices include `None`, spin boxes with
+  `none_text`, string lists with `empty_as_none`, and custom editors with
+  `handles_none = True` omit it automatically)
+- `none_text`: `specialValueText` for `int | None` spin boxes (minimum represents `None`)
+- `empty_as_none`: treat empty input in `list[str] | None` (`StringListEditor`) as `None`
+- `section`: group the field into a collapsible section with this title (shows a
+  modified-count badge and auto-expands on non-default values or validation errors)
+- `section_expanded`: start the field's section expanded (default `False`)
 - `file_mode` / `mode` / `extensions`: passed to `FileChooserButton` (`Path` fields)
 - `readonly`: editor is disabled
 - `hidden`: no editor; the value is kept from `set_value()` or the default
@@ -24,8 +35,9 @@ Widget selection and UI hints come from the field's `json_schema_extra`:
 Hint values end up in the model's JSON schema, so keep them JSON-serializable.
 
 Translation: pass `translate` (e.g. a gettext function) to translate field titles,
-descriptions and `mapping` labels; they can then be marked as msgids (`N_()`).
-`retranslate()` re-applies it after a language change.
+descriptions, placeholders, prefixes / suffixes, `none_text`, `mapping` / paired
+`choices` labels, section titles and the optional check-box tooltip; they can then be
+marked as msgids (`N_()`). `retranslate()` re-applies it after a language change.
 
 All widget code runs on the GUI thread; `value_changed` is emitted on the GUI thread.
 """
@@ -43,6 +55,7 @@ from typing import (
     Any,
     Literal,
     Protocol,
+    TypeAliasType,
     Union,
     cast,
     get_args,
@@ -71,6 +84,7 @@ logger = logging.getLogger(__name__)
 
 ROOT_KEY = "__root__"
 DEFAULT_DECIMALS = 4
+DEFAULT_OPTIONAL_TOOLTIP = "Set a value"
 ERROR_COLOR = "#d32f2f"
 STRING_LIST_ORIGINS = (list, tuple, set, frozenset, Sequence)
 
@@ -100,15 +114,40 @@ def _get_hints(info: FieldInfo) -> dict[str, Any]:
     return dict(extra) if isinstance(extra, Mapping) else {}
 
 
+def _value_equals(a: Any, b: Any) -> bool:
+    """Compare values without conflating `bool` with `int` (`0 == False`, `1 == True`)."""
+    if a is b:
+        return True
+    if isinstance(a, bool) is not isinstance(b, bool):
+        return False
+    return bool(a == b)
+
+
+def _is_default_value(current: Any, default: Any) -> bool:
+    """Compare an editor's raw value against a field's default value."""
+    if isinstance(default, pydantic.BaseModel) and isinstance(current, Mapping):
+        return default.model_dump() == dict(current)
+    return _value_equals(current, default)
+
+
 def _unwrap_annotated(annotation: Any) -> tuple[Any, tuple[Any, ...]]:
     metadata: list[Any] = []
-    while get_origin(annotation) is Annotated:
-        annotation, *meta = get_args(annotation)
-        for m in meta:
-            if isinstance(m, FieldInfo):
-                metadata.extend(m.metadata)
-            else:
-                metadata.append(m)
+    seen: set[int] = set()
+    while True:
+        if isinstance(annotation, TypeAliasType):
+            if id(annotation) in seen:
+                break
+            seen.add(id(annotation))
+            annotation = annotation.__value__
+        elif get_origin(annotation) is Annotated:
+            annotation, *meta = get_args(annotation)
+            for m in meta:
+                if isinstance(m, FieldInfo):
+                    metadata.extend(m.metadata)
+                else:
+                    metadata.append(m)
+        else:
+            break
     return annotation, tuple(metadata)
 
 
@@ -117,17 +156,27 @@ def _is_union(annotation: Any) -> bool:
 
 
 def resolve_field(name: str, info: FieldInfo) -> FieldSpec:
-    """Resolve the editable type of a field (strips `Optional` and `Annotated`)."""
+    """Resolve the editable type of a field (strips `Optional`, `Annotated`, aliases)."""
     annotation, metadata = _unwrap_annotated(info.annotation)
     optional = False
-    if _is_union(annotation):
-        args = [a for a in get_args(annotation) if a is not types.NoneType]
-        optional = len(args) < len(get_args(annotation))
+    while _is_union(annotation):
+        raw_args = get_args(annotation)
+        args = []
+        had_none = False
+        for a in raw_args:
+            unwrapped_a, _ = _unwrap_annotated(a)
+            if unwrapped_a is types.NoneType:
+                had_none = True
+            else:
+                args.append(a)
+        optional = optional or had_none
         if len(args) == 1:
             annotation, inner_meta = _unwrap_annotated(args[0])
             metadata += inner_meta
         else:
-            annotation = Union[tuple(args)]  # noqa: UP007
+            if args:
+                annotation = Union[tuple(args)]  # noqa: UP007
+            break
     return FieldSpec(
         name=name,
         info=info,
@@ -143,10 +192,35 @@ def _is_model(annotation: Any) -> bool:
 
 
 def _choices_for(annotation: Any) -> list[tuple[str, Any]] | None:
+    annotation, _ = _unwrap_annotated(annotation)
     if get_origin(annotation) is Literal:
         return [(str(v), v) for v in get_args(annotation)]
     if isinstance(annotation, type) and issubclass(annotation, enum.Enum):
         return [(m.name, m) for m in annotation]
+    return None
+
+
+def _parse_choice_hints(
+    hints: Mapping[str, Any],
+) -> tuple[list[tuple[str, Any]], bool] | None:
+    """Parse `mapping` / `choices` hints into `([(label, value), ...], translatable)`."""
+    if "mapping" in hints:
+        raw = hints["mapping"]
+        if isinstance(raw, Mapping):
+            return [(str(label), value) for value, label in raw.items()], True
+        if isinstance(raw, Sequence) and not isinstance(raw, str | bytes):
+            return [(str(label), value) for value, label in raw], True
+    if "choices" in hints:
+        raw = hints["choices"]
+        if isinstance(raw, Sequence) and not isinstance(raw, str | bytes):
+            if raw and all(
+                isinstance(item, list | tuple)
+                and len(item) == 2  # noqa: PLR2004
+                and isinstance(item[1], str)
+                for item in raw
+            ):
+                return [(label, value) for value, label in raw], True
+            return [(str(v), v) for v in raw], False
     return None
 
 
@@ -202,8 +276,10 @@ class ChoiceEditor(widgets.ComboBox):
         for label, value in choices:
             self._values.append(value)
             self.addItem(label)
+        self.handles_none = any(v is None for v in self._values)
         if editable:
             self.set_editable(True)
+            self.set_insert_policy("no_insert")
             self.editTextChanged.connect(
                 lambda _: self.value_changed.emit(self.get_value())
             )
@@ -213,9 +289,20 @@ class ChoiceEditor(widgets.ComboBox):
 
     def set_labels(self, labels: Sequence[str]):
         """Replace the item labels (same order as the choices); keeps the value."""
+        idx = self.currentIndex()
+        editable = self.isEditable()
+        prev_text = self.currentText() if editable else ""
+        matched_item = (
+            editable and 0 <= idx < self.count() and prev_text == self.itemText(idx)
+        )
         with self.signals_blocked():
             for i, label in enumerate(labels):
                 self.setItemText(i, label)
+            if editable:
+                if matched_item:
+                    self.setEditText(self.itemText(idx))
+                elif prev_text != self.currentText():
+                    self.setEditText(prev_text)
 
     def get_value(self) -> Any:
         idx = self.currentIndex()
@@ -225,11 +312,15 @@ class ChoiceEditor(widgets.ComboBox):
 
     def set_value(self, value: Any):
         for i, v in enumerate(self._values):
-            if v == value:
+            if _value_equals(v, value):
                 self.setCurrentIndex(i)
+                if self.isEditable() and self.currentText() != self.itemText(i):
+                    self.setEditText(self.itemText(i))
                 return
         if self.isEditable() and value is not None:
-            self.setCurrentText(str(value))
+            with self.signals_blocked():
+                self.setCurrentIndex(-1)
+            self.setEditText(str(value))
         else:
             self.setCurrentIndex(-1)
 
@@ -264,11 +355,34 @@ class MultiChoiceEditor(widgets.ListWidget):
             for i, v in enumerate(self._values):
                 state = (
                     core.Qt.CheckState.Checked
-                    if v in value
+                    if any(_value_equals(v, item) for item in value)
                     else core.Qt.CheckState.Unchecked
                 )
                 self.item(i).setCheckState(state)
         self.value_changed.emit(self.get_value())
+
+
+class NullableSpinBox(widgets.AbstractSpinBoxMixin, widgets.QSpinBox):
+    """Integer spin box whose minimum value represents `None` via `specialValueText`."""
+
+    value_changed = core.Signal(object)
+    handles_none = True
+
+    def __init__(self, none_text: str = "", **kwargs: Any):
+        super().__init__(maximum=widgets.spinbox.MAX_VAL, **kwargs)
+        self.setSpecialValueText(none_text)
+        self.valueChanged.connect(lambda _: self.value_changed.emit(self.get_value()))
+
+    def set_range(self, start: int | None, end: int | None):
+        self.setMinimum(-widgets.spinbox.MAX_VAL if start is None else start)
+        self.setMaximum(widgets.spinbox.MAX_VAL if end is None else end)
+
+    def get_value(self) -> int | None:
+        val = self.value()
+        return None if val == self.minimum() else val
+
+    def set_value(self, value: int | None):
+        self.setValue(self.minimum() if value is None else value)
 
 
 class StringListEditor(widgets.Widget):
@@ -276,10 +390,18 @@ class StringListEditor(widgets.Widget):
 
     value_changed = core.Signal(object)
 
-    def __init__(self, multiline: bool = False, placeholder: str = ""):
+    def __init__(
+        self,
+        multiline: bool = False,
+        placeholder: str = "",
+        *,
+        empty_as_none: bool = False,
+    ):
         super().__init__()
         layout = self.set_layout("horizontal", margin=0)
         self._multiline = multiline
+        self._empty_as_none = empty_as_none
+        self.handles_none = empty_as_none
         self.editor = widgets.PlainTextEdit() if multiline else widgets.LineEdit()
         self.editor.setPlaceholderText(placeholder)
         self.editor.value_changed.connect(
@@ -287,10 +409,13 @@ class StringListEditor(widgets.Widget):
         )
         layout.add(self.editor)
 
-    def get_value(self) -> list[str]:
+    def get_value(self) -> list[str] | None:
         text = self.editor.get_value()
         parts = text.splitlines() if self._multiline else text.split(",")
-        return [p.strip() for p in parts if p.strip()]
+        items = [p.strip() for p in parts if p.strip()]
+        if not items and self._empty_as_none:
+            return None
+        return items
 
     def set_value(self, value: Sequence[Any] | None):
         sep = "\n" if self._multiline else ", "
@@ -331,11 +456,11 @@ class OptionalEditor(widgets.Widget):
 
     value_changed = core.Signal(object)
 
-    def __init__(self, editor: widgets.QWidget):
+    def __init__(self, editor: widgets.QWidget, tooltip: str = DEFAULT_OPTIONAL_TOOLTIP):
         super().__init__()
         layout = self.set_layout("horizontal", margin=0)
         self.checkbox = widgets.CheckBox()
-        self.checkbox.setToolTip("Set a value")
+        self.checkbox.setToolTip(tooltip)
         self.editor = editor
         layout.add(self.checkbox)
         layout.addWidget(editor, 1)
@@ -364,6 +489,72 @@ class OptionalEditor(widgets.Widget):
         self.checkbox.setChecked(value is not None)
 
 
+class CollapsibleSection(widgets.Widget):
+    """Collapsible section for grouped form fields with a modified-count badge."""
+
+    toggled = core.Signal(bool)
+
+    def __init__(
+        self,
+        title: str,
+        expanded: bool = False,
+        parent: widgets.QWidget | None = None,
+    ):
+        super().__init__(parent=parent)
+        self._title = title
+        self._modified_count = 0
+        layout = self.set_layout("vertical", margin=0, spacing=4)
+        self._button = widgets.ToolButton(
+            self,
+            checkable=True,
+            checked=expanded,
+            auto_raise=True,
+            arrow_type="down" if expanded else "right",
+        )
+        self._button.set_style("text_beside_icon")
+        self._button.toggled.connect(self._on_toggled)
+        layout.addWidget(self._button)
+
+        self._content = widgets.Widget(self)
+        self.form_layout = widgets.FormLayout()
+        self.form_layout.set_field_growth_policy("all_non_fixed_fields_grow")
+        self.form_layout.setContentsMargins(12, 4, 0, 4)
+        self._content.setLayout(self.form_layout)
+        self._content.setVisible(expanded)
+        layout.addWidget(self._content)
+        self._refresh_button_text()
+
+    def _on_toggled(self, expanded: bool):
+        self._button.set_arrow_type("down" if expanded else "right")
+        self._content.setVisible(expanded)
+        self.toggled.emit(expanded)
+
+    def _refresh_button_text(self):
+        text = (
+            f"{self._title} ({self._modified_count})"
+            if self._modified_count
+            else self._title
+        )
+        self._button.setText(text)
+
+    def is_expanded(self) -> bool:
+        return self._button.isChecked()
+
+    def set_expanded(self, expanded: bool):
+        self._button.setChecked(expanded)
+
+    def get_modified_count(self) -> int:
+        return self._modified_count
+
+    def set_modified_count(self, count: int):
+        self._modified_count = count
+        self._refresh_button_text()
+
+    def set_title(self, title: str):
+        self._title = title
+        self._refresh_button_text()
+
+
 class ModelEditor(widgets.GroupBox):
     """Group box holding a sub-form for a nested model field."""
 
@@ -382,7 +573,7 @@ class ModelEditor(widgets.GroupBox):
         if optional:
             self.setChecked(False)
         layout = self.set_layout("vertical")
-        self.form = PydanticForm(
+        self.form: PydanticForm[Any] = PydanticForm(
             model,
             debounce_ms=0,
             widget_factories=widget_factories,
@@ -412,20 +603,22 @@ class ModelEditor(widgets.GroupBox):
 # ---------------------------------------------------------------------------
 
 
-class PydanticForm(widgets.Widget):
+class PydanticForm[M: pydantic.BaseModel](widgets.Widget):
     """Form with an editor per field of a pydantic v2 model.
 
     Supported field types: `str`, `int`, `float` (spin boxes respecting `ge` / `gt` /
     `le` / `lt` / `multiple_of`), `bool`, `Literal` / `Enum` (combo box),
     `list[str]` (and other scalar lists), `list[Literal]` / `list[Enum]` (checkable
     list), `pathlib.Path` (file chooser), `X | None` (check box enabling the editor),
-    nested models (group box with a sub-form). Anything else gets a JSON line edit.
-    See the module docstring for the `json_schema_extra` UI hints.
+    PEP 695 `type` aliases, nested models (group box with a sub-form). Anything else
+    gets a JSON line edit. See the module docstring for the `json_schema_extra` UI
+    hints.
 
     Labels come from the field's `title` (fallback: the field name), tooltips from
-    `description`. With `translate`, titles, descriptions and `mapping` labels are
-    passed through it (the name fallback and `Literal` / `Enum` values are not);
-    call `retranslate()` after a language change.
+    `description`. With `translate`, titles, descriptions, placeholders, prefixes,
+    suffixes, `none_text`, `mapping` / paired `choices` labels, section titles and
+    the optional check-box tooltip are passed through it (the name fallback and
+    `Literal` / `Enum` values are not); call `retranslate()` after a language change.
 
     Signals (all emitted on the GUI thread; the widget must only be used from it):
 
@@ -442,7 +635,7 @@ class PydanticForm(widgets.Widget):
 
     def __init__(
         self,
-        model: type[pydantic.BaseModel] | pydantic.BaseModel,
+        model: type[M] | M,
         *,
         debounce_ms: int = 200,
         widget_factories: Mapping[str, WidgetFactory] | None = None,
@@ -458,15 +651,16 @@ class PydanticForm(widgets.Widget):
                          0 validates synchronously on every edit.
             widget_factories: named editor factories, selected with the
                               `widget` hint (e.g. a column chooser)
-            translate: translation function applied to titles, descriptions and
-                       `mapping` labels (e.g. `gettext`)
+            translate: translation function applied to titles, descriptions,
+                       placeholders, prefixes / suffixes, `none_text`, `mapping` /
+                       paired `choices` labels and section titles (e.g. `gettext`)
             parent: parent widget
             kwargs: passed to `widgets.Widget`
         """
         super().__init__(parent=parent, **kwargs)
         if isinstance(model, pydantic.BaseModel):
-            instance: pydantic.BaseModel | None = model
-            self._model_cls: type[pydantic.BaseModel] = type(model)
+            instance: M | None = model
+            self._model_cls: type[M] = type(model)
         else:
             instance = None
             self._model_cls = model
@@ -476,6 +670,10 @@ class PydanticForm(widgets.Widget):
         self._editors: dict[str, widgets.QWidget] = {}
         self._labels: dict[str, widgets.Label] = {}
         self._error_labels: dict[str, widgets.Label] = {}
+        self._sections: dict[str, CollapsibleSection] = {}
+        self._section_fields: dict[str, list[str]] = {}
+        self._field_section: dict[str, str] = {}
+        self._defaults: dict[str, Any] = {}
         self._kept_values: dict[str, Any] = {}
         self._errors: dict[str, str] = {}
         self._loading = False
@@ -487,6 +685,7 @@ class PydanticForm(widgets.Widget):
         self._timer.timeout.connect(self.validate)
 
         self._layout = widgets.FormLayout()
+        self._layout.set_field_growth_policy("all_non_fixed_fields_grow")
         self.setLayout(self._layout)
         self._root_error = self._make_error_label()
         for name, info in self._model_cls.model_fields.items():
@@ -518,6 +717,26 @@ class PydanticForm(widgets.Widget):
             return self._tr(spec.info.title)
         return spec.name.replace("_", " ").capitalize()
 
+    def _target_layout(self, spec: FieldSpec) -> widgets.FormLayout:
+        section_name = spec.hints.get("section")
+        if not section_name:
+            return self._layout
+        section_key = str(section_name)
+        section = self._sections.get(section_key)
+        if section is None:
+            section = CollapsibleSection(
+                self._tr(section_key),
+                expanded=bool(spec.hints.get("section_expanded", False)),
+            )
+            self._sections[section_key] = section
+            self._section_fields[section_key] = []
+            self._layout.addRow(section)
+        elif spec.hints.get("section_expanded"):
+            section.set_expanded(True)
+        self._section_fields[section_key].append(spec.name)
+        self._field_section[spec.name] = section_key
+        return section.form_layout
+
     def _add_field(self, spec: FieldSpec):
         hints = spec.hints
         if hints.get("hidden"):
@@ -531,9 +750,10 @@ class PydanticForm(widgets.Widget):
         self._editors[spec.name] = editor
         error_label = self._make_error_label()
         self._error_labels[spec.name] = error_label
+        target = self._target_layout(spec)
         if isinstance(editor, ModelEditor):
-            self._layout.addRow(editor)
-            self._layout.addRow(error_label)
+            target.addRow(editor)
+            target.addRow(error_label)
         else:
             container = widgets.Widget()
             box = container.set_layout("vertical", margin=0, spacing=2)
@@ -542,11 +762,11 @@ class PydanticForm(widgets.Widget):
             label = widgets.Label()
             label.setBuddy(editor)
             self._labels[spec.name] = label
-            self._layout.addRow(label, container)
+            target.addRow(label, container)
         self._apply_texts(spec)
 
     def _apply_texts(self, spec: FieldSpec):
-        """Set the (translated) label, tooltips and choice labels of a field."""
+        """Set the (translated) label, tooltips, placeholders, affixes and choices."""
         editor = self._editors[spec.name]
         title = self._title(spec)
         description = self._tr(spec.info.description) if spec.info.description else ""
@@ -558,20 +778,50 @@ class PydanticForm(widgets.Widget):
             editor.setTitle(title)
             editor.form.retranslate()
             return
+        if isinstance(editor, OptionalEditor):
+            editor.checkbox.setToolTip(self._tr(DEFAULT_OPTIONAL_TOOLTIP))
         inner = editor.editor if isinstance(editor, OptionalEditor) else editor
-        mapping = spec.hints.get("mapping")
-        if isinstance(inner, ChoiceEditor) and isinstance(mapping, Mapping):
-            labels = [self._tr(str(label)) for label in mapping.values()]
-            if len(labels) == inner.count():
-                inner.set_labels(labels)
+        parsed = _parse_choice_hints(spec.hints)
+        if isinstance(inner, ChoiceEditor) and parsed is not None:
+            choices, translatable = parsed
+            if translatable and len(choices) == inner.count():
+                inner.set_labels([self._tr(lbl) for lbl, _ in choices])
+        if (placeholder := spec.hints.get("placeholder")) is not None:
+            translated = self._tr(str(placeholder))
+            match inner:
+                case widgets.LineEdit() | widgets.PlainTextEdit():
+                    inner.setPlaceholderText(translated)
+                case StringListEditor():
+                    inner.editor.setPlaceholderText(translated)
+                case JsonEditor():
+                    inner.lineedit.setPlaceholderText(translated)
+        if isinstance(inner, widgets.QSpinBox | widgets.QDoubleSpinBox):
+            if prefix := spec.hints.get("prefix"):
+                inner.setPrefix(self._tr(str(prefix)))
+            if suffix := spec.hints.get("suffix"):
+                inner.setSuffix(self._tr(str(suffix)))
+            if isinstance(inner, NullableSpinBox) and (
+                none_text := spec.hints.get("none_text")
+            ):
+                inner.setSpecialValueText(self._tr(str(none_text)))
 
     def retranslate(self):
         """Re-apply `translate` to all labels / tooltips (e.g. on language change).
 
-        Values and validation state are kept. Nested forms are retranslated too.
+        Values and validation state are kept. Nested forms and sections are
+        retranslated too.
         """
         for spec in self._specs.values():
             self._apply_texts(spec)
+        for section_name, section in self._sections.items():
+            section.set_title(self._tr(section_name))
+
+    def _should_wrap_optional(self, spec: FieldSpec, editor: widgets.QWidget) -> bool:
+        if not spec.optional:
+            return False
+        if spec.hints.get("optional_checkbox") is False:
+            return False
+        return not getattr(editor, "handles_none", False)
 
     def create_editor(self, spec: FieldSpec) -> widgets.QWidget:
         """Create the editor widget for a field (override to customize)."""
@@ -579,7 +829,11 @@ class PydanticForm(widgets.Widget):
         widget_name = hints.get("widget")
         if widget_name in self._factories:
             editor = self._factories[widget_name](spec.name, spec.info, hints)
-            return OptionalEditor(editor) if spec.optional else editor
+            return (
+                OptionalEditor(editor, tooltip=self._tr(DEFAULT_OPTIONAL_TOOLTIP))
+                if self._should_wrap_optional(spec, editor)
+                else editor
+            )
         if _is_model(spec.annotation) and widget_name is None:
             return ModelEditor(
                 spec.annotation,
@@ -589,7 +843,11 @@ class PydanticForm(widgets.Widget):
                 translate=self._translate,
             )
         editor = self._create_plain_editor(spec, widget_name)
-        return OptionalEditor(editor) if spec.optional else editor
+        return (
+            OptionalEditor(editor, tooltip=self._tr(DEFAULT_OPTIONAL_TOOLTIP))
+            if self._should_wrap_optional(spec, editor)
+            else editor
+        )
 
     def _create_plain_editor(  # noqa: PLR0911
         self, spec: FieldSpec, widget_name: str | None
@@ -597,11 +855,8 @@ class PydanticForm(widgets.Widget):
         ann = spec.annotation
         hints = spec.hints
         origin = get_origin(ann)
-        if "mapping" in hints:
-            choices = [(str(label), value) for value, label in hints["mapping"].items()]
-            return ChoiceEditor(choices, editable=hints.get("editable", False))
-        if "choices" in hints:
-            choices = [(str(v), v) for v in hints["choices"]]
+        if (parsed := _parse_choice_hints(hints)) is not None:
+            choices, _ = parsed
             return ChoiceEditor(choices, editable=hints.get("editable", False))
         match widget_name:
             case "line_edit":
@@ -613,9 +868,7 @@ class PydanticForm(widgets.Widget):
             case "file" | "directory":
                 return self._path_editor(spec, directory=widget_name == "directory")
             case "list":
-                return StringListEditor(
-                    hints.get("multiline", False), hints.get("placeholder", "")
-                )
+                return self._string_list_editor(spec)
             case "check_box":
                 return widgets.CheckBox()
             case "spin_box" | "combo_box" | None:
@@ -642,10 +895,20 @@ class PydanticForm(widgets.Widget):
             if (choices := _choices_for(item_type)) is not None:
                 return MultiChoiceEditor(choices)
             if item_type in (str, int, float):
-                return StringListEditor(
-                    hints.get("multiline", False), hints.get("placeholder", "")
-                )
+                return self._string_list_editor(spec)
         return JsonEditor(hints.get("placeholder", ""))
+
+    @staticmethod
+    def _string_list_editor(spec: FieldSpec) -> StringListEditor:
+        hints = spec.hints
+        empty_as_none = spec.optional and bool(
+            hints.get("empty_as_none") or hints.get("optional_checkbox") is False
+        )
+        return StringListEditor(
+            hints.get("multiline", False),
+            hints.get("placeholder", ""),
+            empty_as_none=empty_as_none,
+        )
 
     @staticmethod
     def _text_editor(spec: FieldSpec, multiline: bool) -> widgets.QWidget:
@@ -666,11 +929,20 @@ class PydanticForm(widgets.Widget):
         decimals = hints.get("decimals", DEFAULT_DECIMALS)
         minimum, maximum, multiple = _bounds(spec.metadata, is_int, decimals)
         if is_int:
-            editor = widgets.SpinBox()
-            editor.set_range(
-                None if minimum is None else int(minimum),
-                None if maximum is None else int(maximum),
-            )
+            none_text = hints.get("none_text") if spec.optional else None
+            if none_text is not None:
+                editor: NullableSpinBox | widgets.SpinBox | widgets.DoubleSpinBox = (
+                    NullableSpinBox(str(none_text))
+                )
+                min_val = None if minimum is None else int(minimum) - 1
+                editor.set_range(min_val, None if maximum is None else int(maximum))
+                editor.set_value(None)
+            else:
+                editor = widgets.SpinBox()
+                editor.set_range(
+                    None if minimum is None else int(minimum),
+                    None if maximum is None else int(maximum),
+                )
         else:
             editor = widgets.DoubleSpinBox()
             editor.setDecimals(decimals)
@@ -701,17 +973,36 @@ class PydanticForm(widgets.Widget):
         for name, info in self._model_cls.model_fields.items():
             if not info.is_required():
                 values[name] = info.get_default(call_default_factory=True)
-        self.set_raw_value(values)
+        self._defaults = dict(values)
+        self._set_raw_value(values, auto_expand=False)
+
+    def _update_sections(self, *, auto_expand: bool = False):
+        for section_name, field_names in self._section_fields.items():
+            modified = 0
+            for name in field_names:
+                if name not in self._defaults:
+                    continue
+                current = cast("_Editor", self._editors[name]).get_value()
+                if not _is_default_value(current, self._defaults[name]):
+                    modified += 1
+            section = self._sections[section_name]
+            section.set_modified_count(modified)
+            if auto_expand and modified > 0:
+                section.set_expanded(True)
 
     # --- values -----------------------------------------------------------
 
-    def get_model(self) -> type[pydantic.BaseModel]:
+    def get_model(self) -> type[M]:
         """Return the model class of this form."""
         return self._model_cls
 
     def get_editor(self, name: str) -> widgets.QWidget:
         """Return the editor widget of a field."""
         return self._editors[name]
+
+    def get_section(self, name: str) -> CollapsibleSection:
+        """Return the collapsible section widget by its raw section name."""
+        return self._sections[name]
 
     def get_raw_value(self) -> dict[str, Any]:
         """Return the unvalidated editor values (plus hidden / kept values)."""
@@ -720,8 +1011,7 @@ class PydanticForm(widgets.Widget):
             values[name] = cast("_Editor", editor).get_value()
         return values
 
-    def set_raw_value(self, value: pydantic.BaseModel | Mapping[str, Any]):
-        """Load values into the editors without validating / emitting."""
+    def _set_raw_value(self, value: M | Mapping[str, Any], *, auto_expand: bool):
         if isinstance(value, pydantic.BaseModel):
             data = {name: getattr(value, name) for name in type(value).model_fields}
         else:
@@ -735,8 +1025,13 @@ class PydanticForm(widgets.Widget):
                     cast("_Editor", editor).set_value(val)
         finally:
             self._loading = False
+        self._update_sections(auto_expand=auto_expand)
 
-    def set_value(self, value: pydantic.BaseModel | Mapping[str, Any]):
+    def set_raw_value(self, value: M | Mapping[str, Any]):
+        """Load values into the editors without validating / emitting."""
+        self._set_raw_value(value, auto_expand=True)
+
+    def set_value(self, value: M | Mapping[str, Any]):
         """Load a model instance (or a dict of field values), then validate.
 
         Emits `value_changed` (debounced) if the values are valid.
@@ -744,7 +1039,7 @@ class PydanticForm(widgets.Widget):
         self.set_raw_value(value)
         self._schedule()
 
-    def get_value(self) -> pydantic.BaseModel | None:
+    def get_value(self) -> M | None:
         """Validate now and return the model instance, or None if invalid."""
         self._timer.stop()
         return self._validate()
@@ -761,6 +1056,7 @@ class PydanticForm(widgets.Widget):
     def _on_edit(self, *_):
         if self._loading:
             return
+        self._update_sections(auto_expand=False)
         self.edited.emit()
         self._schedule()
 
@@ -773,14 +1069,14 @@ class PydanticForm(widgets.Widget):
             self._timer.start()
 
     @core.Slot()
-    def validate(self) -> pydantic.BaseModel | None:
+    def validate(self) -> M | None:
         """Validate the current input, update inline errors, emit signals."""
         instance = self._validate()
         if instance is not None:
             self.value_changed.emit(instance)
         return instance
 
-    def _validate(self) -> pydantic.BaseModel | None:
+    def _validate(self) -> M | None:
         try:
             instance = self._model_cls.model_validate(self.get_raw_value(), by_name=True)
         except pydantic.ValidationError as e:
@@ -818,22 +1114,29 @@ class PydanticForm(widgets.Widget):
         handled: set[str] = set()
         for name, label in self._error_labels.items():
             msg = self._errors.get(name)
+            has_nested_error = False
             if isinstance(self._editors[name], ModelEditor):
-                handled |= {k for k in self._errors if k.startswith(f"{name}.")}
+                nested = {k for k in self._errors if k.startswith(f"{name}.")}
+                handled |= nested
+                has_nested_error = bool(nested)
             label.setText(msg or "")
             label.setVisible(bool(msg))
+            if (msg or has_nested_error) and (
+                section_name := self._field_section.get(name)
+            ):
+                self._sections[section_name].set_expanded(True)
             handled.add(name)
         rest = [msg for path, msg in self._errors.items() if path not in handled]
         self._root_error.setText("\n".join(rest))
         self._root_error.setVisible(bool(rest))
 
 
-class PydanticDialog(widgets.Dialog):
+class PydanticDialog[M: pydantic.BaseModel](widgets.Dialog):
     """Dialog with a `PydanticForm` and OK / Cancel; OK is enabled only if valid."""
 
     def __init__(
         self,
-        model: type[pydantic.BaseModel] | pydantic.BaseModel,
+        model: type[M] | M,
         *,
         title: str | None = None,
         widget_factories: Mapping[str, WidgetFactory] | None = None,
@@ -857,7 +1160,7 @@ class PydanticDialog(widgets.Dialog):
         self._model_name = model_cls.__name__
         self._translate = translate
         layout = self.set_layout("vertical")
-        self.form = PydanticForm(
+        self.form: PydanticForm[M] = PydanticForm(
             model,
             debounce_ms=0,
             widget_factories=widget_factories,
@@ -893,19 +1196,19 @@ class PydanticDialog(widgets.Dialog):
         if self.form.is_valid():
             super().accept()
 
-    def get_value(self) -> pydantic.BaseModel | None:
+    def get_value(self) -> M | None:
         return self.form.get_value()
 
-    def set_value(self, value: pydantic.BaseModel | Mapping[str, Any]):
+    def set_value(self, value: M | Mapping[str, Any]):
         self.form.set_value(value)
 
     @classmethod
     def get_model_instance(
         cls,
-        model: type[pydantic.BaseModel] | pydantic.BaseModel,
+        model: type[M] | M,
         parent: widgets.QWidget | None = None,
         **kwargs: Any,
-    ) -> pydantic.BaseModel | None:
+    ) -> M | None:
         """Show the dialog modally; return the model instance, or None if cancelled."""
         dialog = cls(model, parent=parent, **kwargs)
         return dialog.get_value() if dialog.exec() else None

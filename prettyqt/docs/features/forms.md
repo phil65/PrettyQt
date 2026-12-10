@@ -52,18 +52,25 @@ Field types and their editors:
 | anything else | JSON line edit |
 
 UI hints go into `json_schema_extra`: `widget`, `placeholder`, `multiline`, `step`,
-`decimals`, `prefix`, `suffix`, `mapping` (`{value: label}` combo box), `choices`,
-`editable`, `file_mode`, `mode`, `extensions`, `readonly`, `hidden`. App-specific
-editors (e.g. a column chooser) are passed as `widget_factories={"column": factory}`
-and selected with `json_schema_extra={"widget": "column"}`; a factory gets
+`decimals`, `prefix`, `suffix`, `mapping` (`{value: label}` or `[[value, label], ...]`
+combo box), `choices` (flat list or JSON-serializable `[[value, label], ...]` pairs),
+`editable`, `optional_checkbox` (`False` to omit the `OptionalEditor` check box),
+`none_text` (`specialValueText` for `int | None` spin boxes), `empty_as_none` (empty
+`list[str] | None` becomes `None`), `section` / `section_expanded` (collapsible group
+with a modified-count badge that auto-expands on non-default values or validation
+errors), `file_mode`, `mode`, `extensions`, `readonly`, `hidden`. App-specific editors
+(e.g. a column chooser) are passed as `widget_factories={"column": factory}` and
+selected with `json_schema_extra={"widget": "column"}`; a factory gets
 `(field_name, field_info, hints)` and returns a widget with `get_value()`,
-`set_value()` and a `value_changed` signal.
+`set_value()` and a `value_changed` signal (set `handles_none = True` on the widget to
+skip the `OptionalEditor` wrapper automatically).
 
 Labels come from `title` (fallback: the field name), tooltips from `description`.
-To translate them, pass a translation function: titles, descriptions and `mapping`
-labels go through it, so they can be gettext msgids (marked with `N_()`).
-After a language change, `retranslate()` updates the texts in place (values and
-errors are kept, nested forms included):
+To translate them, pass a translation function: titles, descriptions, placeholders,
+prefixes / suffixes, `none_text`, `mapping` / paired `choices` labels, section titles
+and the optional check-box tooltip go through it, so they can be gettext msgids (marked
+with `N_()`). After a language change, `retranslate()` updates the texts in place
+(values and errors are kept, nested forms and sections included):
 
 ```py
 form = custom_widgets.PydanticForm(FillParams, translate=i18n.gettext)
