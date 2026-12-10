@@ -82,6 +82,20 @@ def format_value(value: Any, max_width: int = 40) -> str:
     return text if len(text) <= max_width else text[: max_width - 1] + "…"
 
 
+def _column_count(model: QtCore.QAbstractItemModel, parent: QtCore.QModelIndex) -> int:
+    try:
+        return model.columnCount(parent)
+    except TypeError:  # private in QAbstractListModel: one column, flat
+        return 0 if parent.isValid() else 1
+
+
+def _has_children(model: QtCore.QAbstractItemModel, index: QtCore.QModelIndex) -> bool:
+    try:
+        return model.hasChildren(index)
+    except TypeError:  # private in QAbstractTableModel / QAbstractListModel
+        return QtCore.QAbstractItemModel.hasChildren(model, index)
+
+
 def _flags(model: QtCore.QAbstractItemModel, index: QtCore.QModelIndex) -> str:
     flags = model.flags(index)
     names = [name for flag, name in FLAGS.items() if flags & flag]
@@ -129,7 +143,7 @@ def dump_model(
         root = view.rootIndex() if view else QtCore.QModelIndex()
     role_list = [_role(r) for r in roles]
     if columns is None:
-        columns = range(model.columnCount(root))
+        columns = range(_column_count(model, root))
         if view is not None and hasattr(view, "isColumnHidden"):
             columns = [c for c in columns if not view.isColumnHidden(c)]
     columns = list(columns)
@@ -138,7 +152,7 @@ def dump_model(
         text = model.headerData(column, QtCore.Qt.Orientation.Horizontal)
         return f"{column}={format_value(text, max_width)}"
 
-    size = f"rows={model.rowCount(root)}, columns={model.columnCount(root)}"
+    size = f"rows={model.rowCount(root)}, columns={_column_count(model, root)}"
     lines = [
         f"{type(model).__name__}: {size}",
         "columns: " + " | ".join(header(c) for c in columns),
@@ -169,7 +183,7 @@ def dump_model(
             if flags and cells:
                 line += f"  ({_flags(model, cells[0])})"
             lines.append(line)
-            if not model.hasChildren(first):
+            if not _has_children(model, first):
                 continue
             if max_depth is not None and depth + 1 >= max_depth:
                 lines.append(f"{prefix}{INDENT}… children not shown (max_depth)")

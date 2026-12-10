@@ -1,5 +1,7 @@
 """prettyqt.debugging.dump_model: item model contents as text."""
 
+import dataclasses
+
 import pytest
 
 from prettyqt import debugging, gui, itemmodels, widgets
@@ -78,3 +80,18 @@ def test_values_are_short_and_unambiguous():
 def test_unknown_role_names_are_rejected():
     with pytest.raises(ValueError, match="Unknown role"):
         debugging.dump_model(gui.StandardItemModel(), roles=["nope"])
+
+
+def test_table_and_list_models(qapp):
+    # hasChildren() is private in QAbstractTableModel / QAbstractListModel
+    from prettyqt import core
+
+    @dataclasses.dataclass
+    class Point:
+        x: int
+        y: int
+
+    text = debugging.dump_model(itemmodels.DataClassModel([Point(1, 2)]))
+    assert text.splitlines()[2] == "[0] '1' | '2'"
+    strings = core.QStringListModel(["a", "b"])
+    assert debugging.dump_model(strings).splitlines()[2:] == ["[0] 'a'", "[1] 'b'"]
