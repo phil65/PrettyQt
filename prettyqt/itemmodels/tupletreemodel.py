@@ -1,4 +1,4 @@
-from collections.abc import Hashable
+from collections.abc import Hashable, Mapping
 import logging
 import pathlib
 from typing import TYPE_CHECKING, ClassVar
@@ -25,14 +25,40 @@ class TupleTreeModel(itemmodels.TreeModel):
     table.set_model(model)
     table.show()
     ```
+
+    The children of each node come from an index built when the mapping is set
+    (constructor / `set_root_item`). After changing `model.mapping` directly, call
+    `model.set_root_item(model.mapping)` to rebuild it.
     """
 
     SUPPORTS = dict[tuple[Hashable, ...] | pathlib.PurePath, str]
     HEADER: ClassVar = ["Name"]
 
-    def __init__(self, mapping: dict, **kwargs):
-        self.mapping = {(): "root"} | {_to_tuple(k): v for k, v in mapping.items()}
+    def __init__(self, mapping: Mapping, **kwargs):
+        self._set_mapping(mapping)
         super().__init__((), **kwargs)
+
+    def set_root_item(self, obj: Mapping | tuple | pathlib.PurePath):
+        """Show a new mapping, or the subtree of a key of the current one.
+
+        Rebuilds the child index from the mapping in both cases. Resets the model.
+        """
+        if isinstance(obj, Mapping):
+            self._set_mapping(obj)
+            obj = ()
+        else:
+            self._set_mapping(self.mapping)
+            obj = _to_tuple(obj)
+        super().set_root_item(obj)
+
+    def _set_mapping(self, mapping: Mapping):
+        self.mapping = {(): "root"} | {_to_tuple(k): v for k, v in mapping.items()}
+        # parent key -> child keys; a dict keeps insertion order and removes duplicates
+        index: dict[tuple, dict[tuple, None]] = {}
+        for key in self.mapping:
+            for depth in range(len(key)):
+                index.setdefault(key[:depth], {})[key[: depth + 1]] = None
+        self._children_index = index
 
     def columnCount(self, parent: core.ModelIndex | None = None):
         return len(self.HEADER)
@@ -77,14 +103,7 @@ class TupleTreeModel(itemmodels.TreeModel):
         return False
 
     def _child_keys(self, parts: tuple) -> list[tuple]:
-        depth = len(parts)
-        # dict keeps insertion order and removes duplicates
-        children = {
-            k[: depth + 1]: None
-            for k in self.mapping
-            if len(k) > depth and k[:depth] == parts
-        }
-        return list(children)
+        return list(self._children_index.get(parts, ()))
 
     def _fetch_object_children(
         self, item: TupleTreeModel.TreeItem
@@ -92,8 +111,7 @@ class TupleTreeModel(itemmodels.TreeModel):
         return [self.TreeItem(obj=k) for k in self._child_keys(item.obj)]
 
     def _has_children(self, item: TupleTreeModel.TreeItem) -> bool:
-        depth = len(item.obj)
-        return any(len(k) > depth and k[:depth] == item.obj for k in self.mapping)
+        return bool(self._children_index.get(item.obj))
 
 
 def _to_tuple(key) -> tuple:

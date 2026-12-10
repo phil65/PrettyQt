@@ -425,3 +425,77 @@ def test_fsspec_sort_and_remove_keep_rows_current(qapp, qtmodeltester):
     d = model.index("/d")
     names = [model.index(i, 0, d).data() for i in range(model.rowCount(d))]
     assert names == ["new", "f.txt", "e.txt", "d.txt", "b.txt", "a.txt"]
+
+
+# TupleTreeModel child index and set_root_item
+
+
+def _tree_names(model, parent=None, fetch=True):
+    """Nested (name, children) list of all rows, fetching on the way."""
+    parent = parent if parent is not None else model.index(-1, -1)
+    if fetch and model.canFetchMore(parent):
+        model.fetchMore(parent)
+    return [
+        (model.index(i, 0, parent).data(), _tree_names(model, model.index(i, 0, parent)))
+        for i in range(model.rowCount(parent))
+    ]
+
+
+class _NoIterDict(dict):
+    def __iter__(self):
+        raise AssertionError("the mapping was scanned")
+
+    def keys(self):
+        raise AssertionError("the mapping was scanned")
+
+    def items(self):
+        raise AssertionError("the mapping was scanned")
+
+
+TUPLE_MAPPING = {
+    ("a", "b", "c"): "abc",
+    ("a",): "A",
+    ("x", "y"): "xy",
+    ("a", "d"): "ad",
+}
+
+
+def test_tupletree_children_come_from_an_index(qapp, qtmodeltester):
+    import pathlib
+
+    mapping = dict(TUPLE_MAPPING) | {pathlib.PurePosixPath("x/z"): "xz"}
+    model = itemmodels.TupleTreeModel(mapping)
+    plain = model.mapping
+    model.mapping = _NoIterDict(plain)  # hasChildren / fetch use the index
+    assert _tree_names(model) == [
+        (
+            "root",
+            [
+                ("A", [("b", [("abc", [])]), ("ad", [])]),
+                ("x", [("xy", []), ("xz", [])]),  # "x" is no key: its last part
+            ],
+        )
+    ]
+    leaf = model.index(1, 0, model.index(0, 0, model.index(0, 0)))
+    assert leaf.data() == "ad"
+    assert not model.hasChildren(leaf)
+    assert leaf.data(constants.USER_ROLE) == ("a", "d")
+    model.mapping = plain
+    qtmodeltester.check(model, force_py=True)
+    hidden = itemmodels.TupleTreeModel(TUPLE_MAPPING, show_root=False)
+    assert [name for name, _ in _tree_names(hidden)] == ["A", "x"]
+
+
+def test_tupletree_set_root_item_takes_a_mapping(qapp, qtbot):
+    model = itemmodels.TupleTreeModel(TUPLE_MAPPING)
+    _tree_names(model)
+    with qtbot.waitSignals([model.modelAboutToBeReset, model.modelReset]):
+        model.set_root_item({("p", "q"): "pq", "r": "R"})
+    assert _tree_names(model) == [("root", [("p", [("pq", [])]), ("R", [])])]
+    # after editing model.mapping directly, set_root_item() rebuilds the index
+    model.mapping["r", "s"] = "rs"
+    model.set_root_item(model.mapping)
+    assert _tree_names(model)[0][1][1] == ("R", [("rs", [])])
+    # a key shows that subtree
+    model.set_root_item(("p",))
+    assert _tree_names(model) == [("p", [("pq", [])])]
