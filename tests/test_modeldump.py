@@ -95,3 +95,11 @@ def test_table_and_list_models(qapp):
     assert text.splitlines()[2] == "[0] '1' | '2'"
     strings = core.QStringListModel(["a", "b"])
     assert debugging.dump_model(strings).splitlines()[2:] == ["[0] 'a'", "[1] 'b'"]
+
+
+def test_an_empty_view_is_still_a_view(qapp):
+    # prettyqt views define __len__: an empty one is falsy
+    view = widgets.TableView()
+    view.set_model(gui.StandardItemModel(0, 2))
+    assert len(view) == 0
+    assert debugging.dump_model(view).startswith("StandardItemModel: rows=0, columns=2")

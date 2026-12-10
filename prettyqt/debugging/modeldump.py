@@ -136,11 +136,11 @@ def dump_model(
         fetch_more: Call `fetchMore()` while `canFetchMore()` (lazy models).
     """
     view = source if hasattr(source, "rootIndex") else None
-    model: QtCore.QAbstractItemModel = view.model() if view else source
+    model: QtCore.QAbstractItemModel = view.model() if view is not None else source
     if model is None:
         return f"{type(source).__name__}: no model"
     if root is None:
-        root = view.rootIndex() if view else QtCore.QModelIndex()
+        root = view.rootIndex() if view is not None else QtCore.QModelIndex()
     role_list = [_role(r) for r in roles]
     if columns is None:
         columns = range(_column_count(model, root))
