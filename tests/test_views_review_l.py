@@ -810,3 +810,78 @@ def test_filetree_root_maps_through_proxies(qtbot, tmp_path):
     role = widgets.FileSystemModel.Roles.FilePathRole
     assert root.data(role) == str(tmp_path / "a")
     wait_for_rows(qtbot, tree, root, 3)
+
+
+@pytest.fixture
+def properties_view(qtbot):
+    host = widgets.Widget()
+    qtbot.addWidget(host)
+    host.setGeometry(0, 0, 400, 300)
+    view = custom_widgets.QObjectPropertiesTableView(parent=host)
+    view.setGeometry(0, 0, 400, 300)
+    # a plain Qt class: on PySide6, QObjectPropertiesModel does not survive the
+    # deletion of a python subclass (its meta object goes with it)
+    target = widgets.QWidget(host)
+    target.setGeometry(0, 0, 50, 50)
+    view.set_qobject(target)
+    host.show()
+    model = view.get_model(skip_proxies=True)
+    changes: list[int] = []
+    model.layoutChanged.connect(lambda *_: changes.append(1))
+    yield view, target, model, changes
+    # the view goes before the object it shows
+    delete_now(view)
+
+
+def test_properties_view_coalesces_refreshes(qtbot, properties_view):
+    view, target, _model, changes = properties_view
+    qtbot.wait(10)
+    changes.clear()
+    for i in range(20):
+        target.resize(60 + i, 60)
+        target.move(i, 0)
+        target.setObjectName(f"name{i}")
+    assert changes == []  # nothing synchronously
+    qtbot.waitUntil(lambda: changes == [1], timeout=1000)
+    qtbot.wait(10)
+    assert changes == [1]
+    view.unhook()
+
+
+def test_properties_view_unhook_stops_a_pending_refresh(qtbot, properties_view):
+    view, target, _model, changes = properties_view
+    qtbot.wait(10)
+    changes.clear()
+    target.setObjectName("renamed")
+    view.unhook()
+    qtbot.wait(20)
+    assert changes == []
+
+
+def test_properties_view_switch_stops_a_pending_refresh(qtbot, properties_view):
+    view, target, model, changes = properties_view
+    qtbot.wait(10)
+    changes.clear()
+    target.setObjectName("renamed")
+    view.set_qobject(widgets.Widget())
+    new_model = view.get_model(skip_proxies=True)
+    assert new_model is not model
+    new_changes: list[int] = []
+    new_model.layoutChanged.connect(lambda *_: new_changes.append(1))
+    qtbot.wait(20)
+    assert new_changes == []
+
+
+def test_properties_view_inspected_object_deleted_with_pending_refresh(
+    qtbot, properties_view
+):
+    view, target, _model, changes = properties_view
+    qtbot.wait(10)
+    changes.clear()
+    target.setObjectName("renamed")
+    # no repaint: QObjectPropertiesModel can not read a deleted object on PySide6 yet
+    view.hide()
+    delete_now(target)
+    qtbot.wait(20)  # must not raise
+    assert changes == []
+    view.unhook()
