@@ -1,4 +1,6 @@
+import json
 from typing import TYPE_CHECKING, Any, ClassVar
+import uuid
 
 from prettyqt import constants, core
 
@@ -37,11 +39,16 @@ class ListMixin(_ListBase):
 
     Provides the list interface (`append`, `pop`, `__getitem__` etc.) with correct
     model signals, internal drag & drop and sorting.
+
+    Drag & drop (with a `MIME_TYPE`) only moves rows inside the same model: the MIME
+    data holds the rows and an id of the source model, drops from other models
+    (even of the same class) are refused.
     """
 
     SORT_METHODS: ClassVar[dict[int, Callable[[Any], Any]]] = {}
     """Optional sort key callables per column, called with the list item."""
     MIME_TYPE: str = ""
+    _mime_source_id: str = ""
 
     def __init__(self, items: Sequence | None = None, **kwargs):
         super().__init__(**kwargs)
@@ -84,14 +91,41 @@ class ListMixin(_ListBase):
     def data_by_index(self, index: core.ModelIndex):
         return self.items[index.row()]
 
-    def dropMimeData(self, mime_data, action, row, column, parent_index) -> bool:
+    def _get_source_id(self) -> str:
+        """Return the id of this model in its MIME data (created on first use)."""
+        if not self._mime_source_id:
+            self._mime_source_id = uuid.uuid4().hex
+        return self._mime_source_id
+
+    def _get_dropped_rows(self, mime_data: core.QMimeData) -> list[int]:
+        """Return the dragged rows if the MIME data comes from this model, else []."""
         if not self.MIME_TYPE or not mime_data.hasFormat(self.MIME_TYPE):
+            return []
+        try:
+            data = json.loads(bytes(mime_data.data(self.MIME_TYPE).data()))
+        except ValueError:
+            return []
+        if not isinstance(data, dict) or data.get("source") != self._get_source_id():
+            return []
+        rows = data.get("rows")
+        if not isinstance(rows, list):
+            return []
+        count = len(self.items)
+        return sorted({r for r in rows if isinstance(r, int) and 0 <= r < count})
+
+    def canDropMimeData(self, mime_data, action, row, column, parent_index) -> bool:
+        if not self._get_dropped_rows(mime_data):
             return False
+        return super().canDropMimeData(mime_data, action, row, column, parent_index)
+
+    def dropMimeData(self, mime_data, action, row, column, parent_index) -> bool:
         # Since we only drop in between items, parent_index must be invalid,
         # and we use the row arg to know where the drop took place.
         if parent_index.isValid():
             return False
-        indexes = sorted(set(mime_data.get_json_data(self.MIME_TYPE)))
+        # only rows dragged from this model (a foreign drop would move our rows).
+        if not (indexes := self._get_dropped_rows(mime_data)):
+            return False
         pos = row if 0 <= row < len(self.items) else len(self.items)
         moved = [self.items[i] for i in indexes]
         remaining = [item for i, item in enumerate(self.items) if i not in indexes]
@@ -177,10 +211,14 @@ class ListMixin(_ListBase):
     def mimeData(self, indexes):
         """AbstractItemModel override, defines the data used for drag and drop.
 
-        Contains the rows of the dragged items.
+        Contains the id of this model and the rows of the dragged top-level items
+        (only those are list items; child indexes of tree subclasses are ignored).
         """
         mime_data = core.MimeData()
-        data = sorted({i.row() for i in indexes})
+        rows = sorted({
+            i.row() for i in indexes if i.isValid() and not i.parent().isValid()
+        })
+        data = {"source": self._get_source_id(), "rows": rows}
         mime_data.set_json_data(self.MIME_TYPE, data)
         return mime_data
 

@@ -233,3 +233,64 @@ def test_modelmixin_set_data_refuses_none(qapp):
     model = Flat([Item("a")])
     assert not model.setData(model.index(0, 0), None)
     assert model.items[0].name == "a"
+
+
+# ListMixin drag & drop: internal moves only
+
+
+class DragFlat(Flat):
+    MIME_TYPE = "x-test-list"
+
+
+def _flat_names(model) -> list[str]:
+    return [i.name for i in model.items]
+
+
+def test_listmixin_refuses_drop_from_other_model(qapp):
+    source = DragFlat([Item("a"), Item("b")])
+    target = DragFlat([Item("x"), Item("y")])
+    mime = source.mimeData([source.index(0, 0)])
+    parent = core.ModelIndex()
+    assert not target.canDropMimeData(mime, constants.MOVE_ACTION, 0, 0, parent)
+    with_layout = []
+    target.layoutChanged.connect(lambda *_: with_layout.append(True))
+    assert not target.dropMimeData(mime, constants.MOVE_ACTION, 0, 0, parent)
+    assert with_layout == []
+    assert _flat_names(target) == ["x", "y"]
+    assert _flat_names(source) == ["a", "b"]
+
+
+def test_listmixin_internal_move_still_works(qapp):
+    model = DragFlat([Item("a"), Item("b"), Item("c")])
+    c = core.PersistentModelIndex(model.index(2, 0))
+    mime = model.mimeData([model.index(2, 0)])
+    parent = core.ModelIndex()
+    assert model.canDropMimeData(mime, constants.MOVE_ACTION, 0, 0, parent)
+    # returns False: the model moved the rows itself, the view must not remove them.
+    assert not model.dropMimeData(mime, constants.MOVE_ACTION, 0, 0, parent)
+    assert _flat_names(model) == ["c", "a", "b"]
+    assert c.row() == 0
+
+
+def test_listmixin_refuses_foreign_or_broken_mime_data(qapp):
+    model = DragFlat([Item("a"), Item("b")])
+    parent = core.ModelIndex()
+    plain = core.MimeData()
+    plain.setData(model.MIME_TYPE, core.QByteArray(b"[0]"))  # rows without a source
+    broken = core.MimeData()
+    broken.setData(model.MIME_TYPE, core.QByteArray(b"not json"))
+    for mime in (plain, broken, core.MimeData()):
+        assert not model.canDropMimeData(mime, constants.MOVE_ACTION, 0, 0, parent)
+        assert not model.dropMimeData(mime, constants.MOVE_ACTION, 0, 0, parent)
+    assert _flat_names(model) == ["a", "b"]
+
+
+def test_columntablemodel_refuses_drop_from_other_model(qapp):
+    def make(*names):
+        items = [Item(n) for n in names]
+        return itemmodels.ColumnTableModel(items, columns=[NameColumn], mime_type="x")
+
+    source, target = make("a", "b"), make("x", "y")
+    mime = source.mimeData([source.index(1, 0)])
+    assert not target.dropMimeData(mime, constants.MOVE_ACTION, 0, 0, core.ModelIndex())
+    assert _flat_names(target) == ["x", "y"]
