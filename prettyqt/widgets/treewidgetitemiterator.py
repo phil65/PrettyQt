@@ -1,7 +1,11 @@
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from prettyqt.qt import QtWidgets
 from prettyqt.utils import bidict
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 
 mod = QtWidgets.QTreeWidgetItemIterator
@@ -61,7 +65,9 @@ class TreeWidgetItemIterator(QtWidgets.QTreeWidgetItemIterator):
             | QtWidgets.QTreeWidgetItem
             | QtWidgets.QTreeWidgetItemIterator
         ),
-        flags: QtWidgets.QTreeWidgetItemIterator.IteratorFlag | None = None,
+        flags: IteratorFlagStr
+        | QtWidgets.QTreeWidgetItemIterator.IteratorFlag
+        | None = None,
         hidden: bool | None = None,
         selected: bool | None = None,
         selectable: bool | None = None,
@@ -76,8 +82,11 @@ class TreeWidgetItemIterator(QtWidgets.QTreeWidgetItemIterator):
         if isinstance(other, QtWidgets.QTreeWidgetItemIterator):
             super().__init__(other)
         else:
-            if flags is None:
-                flags = mod.IteratorFlag.All
+            flags = (
+                mod.IteratorFlag.All
+                if flags is None
+                else ITERATOR_FLAGS.get_enum_value(flags)
+            )
             if hidden is True:
                 flags |= mod.IteratorFlag.Hidden
             elif hidden is False:
@@ -117,6 +126,15 @@ class TreeWidgetItemIterator(QtWidgets.QTreeWidgetItemIterator):
             if user_flag:
                 flags |= mod.IteratorFlag.UserFlag
             super().__init__(other, flags)
+
+    def __iter__(self) -> Iterator[QtWidgets.QTreeWidgetItem]:
+        """Iterate over the items from the current one on, advancing the iterator.
+
+        PyQt6's iterator is not iterable and PySide6's yields the iterator itself.
+        """
+        while (item := self.value()) is not None:
+            yield item
+            self.__iadd__(1)
 
 
 if __name__ == "__main__":

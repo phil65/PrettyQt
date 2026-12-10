@@ -292,3 +292,18 @@ def test_undoview_follows_group(qtbot):
     group.setActiveStack(stack_b)
     assert view[0].text() == "b1"
     assert "b1" in dump_model(view)
+
+
+# TreeWidgetItemIterator
+
+
+def test_treewidgetitemiterator_iterates_items(qtbot):
+    tree = make_tree(qtbot)
+    for text in "ab":
+        widgets.TreeWidgetItem(widgets.TreeWidgetItem(tree, [text]), [f"{text}1"])
+    assert tree_texts(widgets.TreeWidgetItemIterator(tree)) == ["a", "a1", "b", "b1"]
+    parents = widgets.TreeWidgetItemIterator(tree, has_children=True)
+    assert tree_texts(parents) == ["a", "b"]
+    leaves = widgets.TreeWidgetItemIterator(tree, flags="no_children")
+    assert tree_texts(leaves) == ["a1", "b1"]
+    assert list(widgets.TreeWidgetItemIterator(make_tree(qtbot))) == []
