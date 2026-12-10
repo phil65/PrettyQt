@@ -1,0 +1,156 @@
+"""Review of the filter proxies while their filters and their sources change.
+
+SliceFilterProxyModel, SubsetFilterProxyModel, MultiColumnFilterProxyModel,
+FuzzyFilterProxyModel, PredicateFilterProxyModel, ValueFilterProxyModel and
+RangeFilterProxyModel.
+"""
+
+from prettyqt import constants, core, gui, itemmodels, widgets
+
+
+def make_table(rows: int = 6) -> gui.StandardItemModel:
+    model = gui.StandardItemModel()
+    for i in range(rows):
+        model.appendRow([gui.StandardItem(f"name{i}"), gui.StandardItem(str(i))])
+    model.setHorizontalHeaderLabels(["Name", "Value"])
+    return model
+
+
+def column(model, col: int = 0) -> list:
+    return [model.index(row, col).data() for row in range(model.rowCount())]
+
+
+def cells(selection: core.QItemSelection) -> list[tuple[int, int]]:
+    return sorted((index.row(), index.column()) for index in selection.indexes())
+
+
+# SliceFilterProxyModel
+
+
+def test_slice_filter_row_and_column_slice_setters_refilter(qtmodeltester):
+    source = make_table()
+    proxy = itemmodels.SliceFilterProxyModel(indexer=(slice(None), slice(None)))
+    proxy.setSourceModel(source)
+    qtmodeltester.check(proxy, force_py=True)
+    resets = []
+    proxy.modelReset.connect(lambda: resets.append(True))
+    proxy.set_row_slice(slice(0, 2))
+    assert column(proxy) == ["name0", "name1"]
+    proxy.set_column_slice(1)
+    assert proxy.columnCount() == 1
+    assert column(proxy) == ["0", "1"]
+    proxy.setProperty("row_slice", [None, None, 2])
+    assert column(proxy) == ["0", "2", "4"]
+    proxy.setProperty("column_slice", [None, None, None])
+    assert proxy.columnCount() == 2  # noqa: PLR2004
+    assert len(resets) == 4  # noqa: PLR2004
+    # set_indexer resets once, not once per slice
+    proxy.set_indexer((slice(1, 3), slice(0, 1)))
+    assert len(resets) == 5  # noqa: PLR2004
+    assert column(proxy) == ["name1", "name2"]
+
+
+def test_slice_filter_remove_rows_removes_the_shown_source_rows():
+    source = make_table()
+    proxy = itemmodels.SliceFilterProxyModel(indexer=(slice(1, None, 2), slice(None)))
+    proxy.setSourceModel(source)
+    assert column(proxy) == ["name1", "name3", "name5"]
+    assert proxy.removeRows(1, 2)
+    assert column(source) == ["name0", "name1", "name2", "name4"]
+    assert column(proxy) == ["name1", "name4"]
+    assert not proxy.removeRows(5, 1)
+    assert not proxy.removeRows(0, 1, proxy.index(0, 0))
+
+
+def test_slice_filter_remove_columns_removes_the_shown_source_columns():
+    source = make_table()
+    source.appendColumn([gui.StandardItem(f"x{i}") for i in range(6)])
+    proxy = itemmodels.SliceFilterProxyModel(indexer=(slice(None), slice(1, None)))
+    proxy.setSourceModel(source)
+    assert proxy.removeColumns(1, 1)
+    assert source.columnCount() == 2  # noqa: PLR2004
+    assert column(source, 1) == [str(i) for i in range(6)]
+
+
+def test_slice_filter_insert_rows_inserts_before_the_shown_source_row():
+    source = make_table()
+    proxy = itemmodels.SliceFilterProxyModel(indexer=(slice(2, None), slice(None)))
+    proxy.setSourceModel(source)
+    assert proxy.insertRows(1, 1)
+    # proxy row 1 shows source row 3, so the new row goes in front of it
+    assert column(source)[:5] == ["name0", "name1", "name2", None, "name3"]
+    assert column(proxy)[1] is None
+    # appending goes behind the last shown source row
+    assert proxy.insertRows(proxy.rowCount(), 1)
+    assert source.rowCount() == 8  # noqa: PLR2004
+    assert column(source)[-1] is None
+
+
+def test_slice_filter_maps_selections_with_steps():
+    source = make_table()
+    proxy = itemmodels.SliceFilterProxyModel(indexer=(slice(0, None, 2), slice(None)))
+    proxy.setSourceModel(source)
+    to_source = proxy.mapSelectionToSource(
+        core.QItemSelection(proxy.index(0, 0), proxy.index(1, 0))
+    )
+    assert cells(to_source) == [(0, 0), (2, 0)]
+    from_source = proxy.mapSelectionFromSource(
+        core.QItemSelection(source.index(0, 0), source.index(3, 1))
+    )
+    assert cells(from_source) == [(0, 0), (0, 1), (1, 0), (1, 1)]
+
+
+def test_slice_filter_forwards_data_changes_without_reset(qtbot, qtmodeltester):
+    source = make_table()
+    proxy = itemmodels.SliceFilterProxyModel(indexer=(slice(1, None, 2), slice(1, 2)))
+    proxy.setSourceModel(source)
+    qtmodeltester.check(proxy, force_py=True)
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    view.set_model(proxy)
+    view.setCurrentIndex(proxy.index(1, 0))
+    resets = []
+    changes = []
+    proxy.modelReset.connect(lambda: resets.append(True))
+    proxy.dataChanged.connect(lambda tl, br, roles: changes.append((tl, br)))
+    source.setData(source.index(3, 1), "changed")
+    assert not resets
+    assert [(tl.row(), tl.column(), br.row(), br.column()) for tl, br in changes] == [
+        (1, 0, 1, 0)
+    ]
+    assert view.currentIndex() == proxy.index(1, 0)
+    assert proxy.index(1, 0).data() == "changed"
+    # changes outside of the slice are not forwarded
+    changes.clear()
+    source.setData(source.index(2, 1), "outside")
+    source.setData(source.index(3, 0), "outside")
+    assert not changes
+    # a change over the whole table maps to the whole proxy
+    source.dataChanged.emit(source.index(0, 0), source.index(5, 1), [])
+    assert [(tl.row(), tl.column(), br.row(), br.column()) for tl, br in changes] == [
+        (0, 0, 2, 0)
+    ]
+    # header changes are forwarded for the shown sections only
+    headers = []
+    proxy.headerDataChanged.connect(lambda *args: headers.append(args))
+    source.setHeaderData(1, constants.HORIZONTAL, "Val")
+    source.setHeaderData(0, constants.HORIZONTAL, "Hidden")
+    assert headers == [(constants.HORIZONTAL, 0, 0)]
+    assert not resets
+    # structural changes still reset
+    source.removeRow(0)
+    assert resets
+
+
+def test_slice_filter_stops_forwarding_from_old_source():
+    first = make_table()
+    second = make_table()
+    proxy = itemmodels.SliceFilterProxyModel(indexer=(slice(None), slice(None)))
+    proxy.setSourceModel(first)
+    proxy.setSourceModel(second)
+    changes = []
+    proxy.dataChanged.connect(lambda *args: changes.append(args))
+    first.setData(first.index(0, 0), "x")
+    assert not changes
+    second.setData(second.index(0, 0), "x")
+    assert len(changes) == 1

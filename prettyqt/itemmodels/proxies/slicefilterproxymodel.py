@@ -1,5 +1,33 @@
+import bisect
+import contextlib
+
 from prettyqt import constants, core, itemmodels
 from prettyqt.itemmodels.proxies.flatproxymodel import FlatProxyMixin
+
+
+def _positions(rng: range, lo: int, hi: int) -> range:
+    """Return the positions in rng whose values lie within lo..hi.
+
+    Since a range is monotonic, these positions are contiguous.
+    """
+    if rng.step > 0:
+        return range(bisect.bisect_left(rng, lo), bisect.bisect_right(rng, hi))
+    ascending = rng[::-1]
+    start = bisect.bisect_left(ascending, lo)
+    stop = bisect.bisect_right(ascending, hi)
+    return range(len(rng) - stop, len(rng) - start)
+
+
+def _blocks(values: range) -> list[tuple[int, int]]:
+    """Split the values of a range into (first, last) blocks of contiguous values.
+
+    The blocks are sorted descending, so they can get removed one after another.
+    """
+    if not values:
+        return []
+    if abs(values.step) == 1:
+        return [(min(values), max(values))]
+    return [(v, v) for v in sorted(values, reverse=True)]
 
 
 class SliceFilterProxyModel(FlatProxyMixin, itemmodels.SliceIdentityProxyModel):
@@ -30,6 +58,57 @@ class SliceFilterProxyModel(FlatProxyMixin, itemmodels.SliceIdentityProxyModel):
 
     ID = "slice_filter"
     ICON = "mdi.table-filter"
+    _in_slice_change = False
+
+    @staticmethod
+    def _structure_signals(model: core.QAbstractItemModel):
+        # data and header changes do not change the shape, they get forwarded.
+        return [
+            model.rowsInserted,
+            model.rowsRemoved,
+            model.rowsMoved,
+            model.columnsInserted,
+            model.columnsRemoved,
+            model.columnsMoved,
+            model.modelReset,
+            model.layoutChanged,
+        ]
+
+    def setSourceModel(self, model: core.QAbstractItemModel):
+        if (old := self.sourceModel()) is not None:
+            old.dataChanged.disconnect(self._on_source_data_changed)
+            old.headerDataChanged.disconnect(self._on_source_header_data_changed)
+        super().setSourceModel(model)
+        if model is not None:
+            model.dataChanged.connect(self._on_source_data_changed)
+            model.headerDataChanged.connect(self._on_source_header_data_changed)
+
+    def _on_source_data_changed(
+        self,
+        top_left: core.ModelIndex,
+        bottom_right: core.ModelIndex,
+        roles: list[int] | None = None,
+    ):
+        if top_left.parent().isValid():
+            return
+        rows = _positions(self.get_row_range(), top_left.row(), bottom_right.row())
+        cols = _positions(
+            self.get_column_range(), top_left.column(), bottom_right.column()
+        )
+        if rows and cols:
+            self.dataChanged.emit(
+                self.index(rows[0], cols[0]),
+                self.index(rows[-1], cols[-1]),
+                roles or [],
+            )
+
+    def _on_source_header_data_changed(
+        self, orientation: constants.Orientation, first: int, last: int
+    ):
+        is_horizontal = orientation == constants.HORIZONTAL
+        rng = self.get_column_range() if is_horizontal else self.get_row_range()
+        if sections := _positions(rng, first, last):
+            self.headerDataChanged.emit(orientation, sections[0], sections[-1])
 
     def rowCount(self, parent: core.ModelIndex | None = None) -> int:
         parent = parent or core.ModelIndex()
@@ -114,11 +193,148 @@ class SliceFilterProxyModel(FlatProxyMixin, itemmodels.SliceIdentityProxyModel):
             row_range.index(source_index.row()), col_range.index(source_index.column())
         )
 
-    def set_indexer(self, indexer):
-        super().set_indexer(indexer)
+    def mapSelectionToSource(self, selection: core.QItemSelection) -> core.QItemSelection:
+        result = core.QItemSelection()
+        source = self.sourceModel()
+        if source is None:
+            return result
+        row_range = self.get_row_range()
+        col_range = self.get_column_range()
+        for sel_range in selection:  # ty: ignore[not-iterable]  # stub lacks __iter__
+            if sel_range.parent().isValid() or sel_range.model() is not self:
+                continue
+            top, bottom = max(sel_range.top(), 0), sel_range.bottom()
+            left, right = max(sel_range.left(), 0), sel_range.right()
+            for first_row, last_row in _blocks(row_range[top : bottom + 1]):
+                for first_col, last_col in _blocks(col_range[left : right + 1]):
+                    result.select(
+                        source.index(first_row, first_col),
+                        source.index(last_row, last_col),
+                    )
+        return result
+
+    def mapSelectionFromSource(
+        self, selection: core.QItemSelection
+    ) -> core.QItemSelection:
+        result = core.QItemSelection()
+        if self.sourceModel() is None:
+            return result
+        row_range = self.get_row_range()
+        col_range = self.get_column_range()
+        for sel_range in selection:  # ty: ignore[not-iterable]  # stub lacks __iter__
+            if sel_range.parent().isValid():
+                continue
+            rows = _positions(row_range, sel_range.top(), sel_range.bottom())
+            cols = _positions(col_range, sel_range.left(), sel_range.right())
+            if rows and cols:
+                result.select(
+                    self.index(rows[0], cols[0]), self.index(rows[-1], cols[-1])
+                )
+        return result
+
+    def _remove(self, first: int, count: int, parent: core.ModelIndex | None, *, rows):
+        source = self.sourceModel()
+        rng = self.get_row_range() if rows else self.get_column_range()
+        parent = parent or core.ModelIndex()
+        if source is None or parent.isValid() or count < 1 or first < 0:
+            return False
+        if first + count > len(rng):
+            return False
+        remove = source.removeRows if rows else source.removeColumns
+        results = [remove(a, b - a + 1) for a, b in _blocks(rng[first : first + count])]
+        return all(results)
+
+    def _insert(self, first: int, count: int, parent: core.ModelIndex | None, *, rows):
+        source = self.sourceModel()
+        rng = self.get_row_range() if rows else self.get_column_range()
+        parent = parent or core.ModelIndex()
+        if source is None or parent.isValid() or count < 1 or rng.step < 0:
+            return False
+        if not 0 <= first <= len(rng):
+            return False
+        source_count = source.rowCount() if rows else source.columnCount()
+        if first < len(rng):  # in front of the source item shown at that position
+            source_pos = rng[first]
+        elif rng:  # behind the last shown source item
+            source_pos = rng[-1] + 1
+        else:
+            source_pos = min(max(rng.start, 0), source_count)
+        insert = source.insertRows if rows else source.insertColumns
+        return insert(source_pos, count)
+
+    def removeRows(
+        self, row: int, count: int, parent: core.ModelIndex | None = None
+    ) -> bool:
+        """Remove the source rows shown at the given proxy rows."""
+        return self._remove(row, count, parent, rows=True)
+
+    def removeColumns(
+        self, column: int, count: int, parent: core.ModelIndex | None = None
+    ) -> bool:
+        """Remove the source columns shown at the given proxy columns."""
+        return self._remove(column, count, parent, rows=False)
+
+    def insertRows(
+        self, row: int, count: int, parent: core.ModelIndex | None = None
+    ) -> bool:
+        """Insert source rows in front of the source row shown at given proxy row.
+
+        Only supported for slices with a positive step.
+        """
+        return self._insert(row, count, parent, rows=True)
+
+    def insertColumns(
+        self, column: int, count: int, parent: core.ModelIndex | None = None
+    ) -> bool:
+        """Insert source columns in front of the one shown at given proxy column.
+
+        Only supported for slices with a positive step.
+        """
+        return self._insert(column, count, parent, rows=False)
+
+    @contextlib.contextmanager
+    def _slice_change(self):
+        """Reset the proxy around a change of the slices (once when nested)."""
         # model might not be initialized yet when called from __init__
-        if self.sourceModel() is not None:
-            self.force_reset()
+        if self._in_slice_change or self.sourceModel() is None:
+            yield
+            return
+        self._in_slice_change = True
+        try:
+            with self.reset_model():
+                yield
+        finally:
+            self._in_slice_change = False
+
+    def set_indexer(self, indexer):
+        with self._slice_change():
+            super().set_indexer(indexer)
+
+    def set_column_slice(
+        self, value: slice | int | tuple[int | None, int | None, int | None] | None
+    ):
+        with self._slice_change():
+            super().set_column_slice(value)
+
+    def set_row_slice(
+        self, value: slice | int | tuple[int | None, int | None, int | None] | None
+    ):
+        with self._slice_change():
+            super().set_row_slice(value)
+
+    # redeclared so that the properties use the setters which reset the proxy.
+    column_slice = core.Property(
+        list,
+        itemmodels.SliceIdentityProxyModel.get_column_tuple,
+        set_column_slice,
+        doc="Column slice to include for the proxy",
+    )
+    row_slice = core.Property(
+        list,
+        itemmodels.SliceIdentityProxyModel.get_row_tuple,
+        set_row_slice,
+        doc="Row slice to include for the proxy",
+    )
 
 
 if __name__ == "__main__":
