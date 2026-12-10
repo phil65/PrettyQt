@@ -23,8 +23,35 @@ CHILD_INDICATOR_POLICY: bidict[ChildIndicatorPolicyStr, mod.ChildIndicatorPolicy
 
 
 class TreeWidgetItem(serializemixin.SerializeMixin, QtWidgets.QTreeWidgetItem):
+    def __init__(self, *args: Any, **kwargs: Any):
+        # PySide6 takes a sequence as the `strings` argument, and a TreeWidgetItem is a
+        # sequence of its children: `TreeWidgetItem(parent_item)` stayed an orphan,
+        # `TreeWidgetItem(parent_item, ["text"])` raised TypeError and
+        # `TreeWidgetItem(parent, after)` ignored `after`. Attach to the parent here
+        # instead, the way Qt's constructors do.
+        if not args or not isinstance(
+            args[0], QtWidgets.QTreeWidgetItem | QtWidgets.QTreeWidget
+        ):
+            super().__init__(*args, **kwargs)
+            return
+        parent, *rest = args
+        after = None
+        if rest and isinstance(rest[0], QtWidgets.QTreeWidgetItem):
+            after = rest.pop(0)
+        super().__init__(*rest, **kwargs)
+        if isinstance(parent, QtWidgets.QTreeWidget):
+            parent = parent.invisibleRootItem()
+        if after is None:
+            parent.addChild(self)
+        else:
+            parent.insertChild(parent.indexOfChild(after) + 1, self)
+
     def __repr__(self):
         return get_repr(self)
+
+    def __bool__(self) -> bool:
+        # __len__ counts the children; an item without children is still an item.
+        return True
 
     def serialize_fields(self):
         data = [self.data(i, constants.USER_ROLE) for i in range(self.columnCount())]
