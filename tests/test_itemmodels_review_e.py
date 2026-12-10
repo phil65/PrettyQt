@@ -353,3 +353,56 @@ def test_moduleinfo_has_children_is_cached(qapp, monkeypatch):
     packages = sum(model.index(row, 0).data(role).ispkg for row in rows)
     assert packages
     assert len(calls) <= 1 + packages
+
+
+# --- importlib: only installed requirements count as children ---
+
+
+@pytest.fixture
+def requiring_dists(tmp_path):
+    def make(name: str, *requires: str):
+        folder = tmp_path / f"{name}-1.0.dist-info"
+        folder.mkdir()
+        lines = [f"Requires-Dist: {req}" for req in requires]
+        text = "\n".join(["Metadata-Version: 2.1", f"Name: {name}", *lines, ""])
+        (folder / "METADATA").write_text(text)
+        return metadata.PathDistribution(folder)
+
+    return [
+        make("onlyextras", "notinstalledxyz; extra == 'foo'", "alsomissingxyz"),
+        make("needspackaging", "notinstalledxyz", "packaging"),
+    ]
+
+
+def test_importlib_has_children_only_for_installed_requirements(
+    qapp, requiring_dists, monkeypatch
+):
+    from prettyqt.itemmodels import importlibdistributionmodel as mod
+
+    model = itemmodels.ImportlibTreeModel(requiring_dists)
+    extras, needs = model.index(0, 0), model.index(1, 0)
+    assert not model.hasChildren(extras)
+    assert model.hasChildren(needs)
+    # consistent with fetchMore
+    for index in (extras, needs):
+        if model.canFetchMore(index):
+            model.fetchMore(index)
+    assert model.rowCount(extras) == 0
+    assert [model.index(i, 0, needs).data() for i in range(model.rowCount(needs))] == [
+        "packaging"
+    ]
+    # resolved once per item, not on every hasChildren call
+    calls = []
+    real = mod.load_dist_info
+    monkeypatch.setattr(mod, "load_dist_info", lambda n: calls.append(n) or real(n))
+    fresh = itemmodels.ImportlibTreeModel(requiring_dists)
+    for _ in range(3):
+        fresh.hasChildren(fresh.index(0, 0))
+        fresh.hasChildren(fresh.index(1, 0))
+    fresh.fetchMore(fresh.index(1, 0))
+    assert sorted(calls) == sorted([
+        "notinstalledxyz",
+        "alsomissingxyz",
+        "notinstalledxyz",
+        "packaging",
+    ])

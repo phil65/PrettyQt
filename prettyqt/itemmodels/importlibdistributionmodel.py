@@ -77,6 +77,18 @@ class DistTreeItem(itemmodels.ColumnItemModel.TreeItem):
                 self.requires[name] = req
                 if req.marker is not None:
                     self.markers[name] = req.marker
+        self._installed_requirements: list[metadata.Distribution] | None = None
+
+    def installed_requirements(self) -> list[metadata.Distribution]:
+        """Return the distributions of the requirements which are installed.
+
+        Requirements which are not installed (optional extras, platform markers)
+        are left out. Resolved once per item.
+        """
+        if self._installed_requirements is None:
+            dists = (load_dist_info(req.name) for req in self.requires.values())
+            self._installed_requirements = [d for d in dists if d is not None]
+        return self._installed_requirements
 
     def get_meta(self, key: str) -> str:
         return (self.metadata.get(key) if self.metadata else None) or ""
@@ -202,7 +214,11 @@ class LicenseColumn(DistributionColumn):
 
 
 class ImportlibTreeModel(itemmodels.ColumnItemModel):
-    """Model showing the dependency tree of a distribution."""
+    """Model showing the dependency tree of a distribution.
+
+    Children are the installed requirements; requirements which are not installed
+    (for example optional extras) are not shown.
+    """
 
     @core.Enum
     class Roles(enum.IntEnum):
@@ -268,15 +284,14 @@ class ImportlibTreeModel(itemmodels.ColumnItemModel):
         return cls(list_package_requirements(package_name), parent=parent)
 
     def _has_children(self, item: DistTreeItem) -> bool:
-        return bool(item.obj) if isinstance(item.obj, list) else bool(item.requires)
+        if isinstance(item.obj, list):
+            return bool(item.obj)
+        return bool(item.installed_requirements())
 
     def _fetch_object_children(self, item: DistTreeItem) -> list[DistTreeItem]:
         if isinstance(item.obj, list):
             return [DistTreeItem(obj=dist) for dist in item.obj]
-        if not item.requires:
-            return []
-        dists = (load_dist_info(req.name) for req in item.requires.values())
-        return [DistTreeItem(obj=dist) for dist in dists if dist is not None]
+        return [DistTreeItem(obj=dist) for dist in item.installed_requirements()]
 
 
 if __name__ == "__main__":
