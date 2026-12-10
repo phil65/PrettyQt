@@ -76,6 +76,8 @@ def test_commandpalette_subwindow_and_click(qtbot):
     qtbot.addWidget(win)
     win.resize(900, 600)
     win.show()
+    # Under X11 a top-level resize lands asynchronously: wait for it, not a fixed time
+    assert debugging.wait_until(lambda: (win.width(), win.height()) == (900, 600))
     debugging.pump(ms=20)
 
     palette = custom_widgets.CommandPalette()
@@ -109,7 +111,7 @@ def test_commandpalette_subwindow_and_click(qtbot):
 
     # Responsive sizing on a smaller parent window
     win.resize(560, 400)
-    debugging.pump(ms=20)
+    assert debugging.wait_until(lambda: (win.width(), win.height()) == (560, 400))
     palette.show()
     debugging.pump(ms=20)
     exp_w = min(680, max(420, win.width() - 80))
