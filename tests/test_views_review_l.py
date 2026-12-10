@@ -812,6 +812,17 @@ def test_filetree_root_maps_through_proxies(qtbot, tmp_path):
     wait_for_rows(qtbot, tree, root, 3)
 
 
+def fresh_widget(parent=None) -> widgets.QWidget:
+    """A widget of a new class.
+
+    On PySide6 all instances of a class share one QMetaObject wrapper, which is
+    invalidated when an instance it was read from is deleted by its parent;
+    QObjectPropertiesModel keeps that wrapper, so every test inspects a class of
+    its own.
+    """
+    return type("Inspected", (widgets.QWidget,), {})(parent)
+
+
 @pytest.fixture
 def properties_view(qtbot):
     host = widgets.Widget()
@@ -819,9 +830,7 @@ def properties_view(qtbot):
     host.setGeometry(0, 0, 400, 300)
     view = custom_widgets.QObjectPropertiesTableView(parent=host)
     view.setGeometry(0, 0, 400, 300)
-    # a plain Qt class: on PySide6, QObjectPropertiesModel does not survive the
-    # deletion of a python subclass (its meta object goes with it)
-    target = widgets.QWidget(host)
+    target = fresh_widget(host)
     target.setGeometry(0, 0, 50, 50)
     view.set_qobject(target)
     host.show()
@@ -863,7 +872,7 @@ def test_properties_view_switch_stops_a_pending_refresh(qtbot, properties_view):
     qtbot.wait(10)
     changes.clear()
     target.setObjectName("renamed")
-    view.set_qobject(widgets.Widget())
+    view.set_qobject(fresh_widget(view.parentWidget()))
     new_model = view.get_model(skip_proxies=True)
     assert new_model is not model
     new_changes: list[int] = []
@@ -879,7 +888,7 @@ def test_properties_view_inspected_object_deleted_with_pending_refresh(
     qtbot.wait(10)
     changes.clear()
     target.setObjectName("renamed")
-    # no repaint: QObjectPropertiesModel can not read a deleted object on PySide6 yet
+    # no repaint: QObjectPropertiesModel can not read a deleted object on PySide6
     view.hide()
     delete_now(target)
     qtbot.wait(20)  # must not raise
