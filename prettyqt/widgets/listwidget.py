@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 import functools
 from typing import TYPE_CHECKING, Any
 
@@ -103,8 +103,9 @@ class ListWidget(widgets.ListViewMixin, widgets.QListWidget):
         size_hint: datatypes.SizeType | None = None,
         is_user_type: bool = False,
     ) -> widgets.ListWidgetItem:
-        typ = 1 if is_user_type else 0
-        item = widgets.ListWidgetItem(name, self, typ)
+        item_type = widgets.QListWidgetItem.ItemType
+        typ = item_type.UserType if is_user_type else item_type.Type
+        item = widgets.ListWidgetItem(name, self, typ.value)
         if icon is not None:
             icon = iconprovider.get_icon(icon)
             item.setIcon(icon)
@@ -137,6 +138,7 @@ class ListWidget(widgets.ListViewMixin, widgets.QListWidget):
     @add_item.register
     def _(self, listitem: widgets.QListWidgetItem):
         self.addItem(listitem)
+        return listitem
 
     def add(self, label: str, data=NoData, icon: datatypes.IconType = None):
         if data is NoData:
@@ -149,11 +151,26 @@ class ListWidget(widgets.ListViewMixin, widgets.QListWidget):
     def get_value(self) -> list[Any]:
         return [i.data(constants.USER_ROLE) for i in self.selectedItems()]
 
-    def set_value(self, value):
-        for i in self.get_children():
-            if i.data(constants.USER_ROLE) in value:
-                self.setCurrentItem(i)
-                break
+    def set_value(self, value: Any):
+        """Select the items whose user data is `value` or in the collection `value`.
+
+        The counterpart of `get_value()`; in single selection mode only the first
+        matching item gets selected.
+        """
+        if isinstance(value, str | bytes) or not isinstance(value, Collection):
+            value = [value]
+        items = [i for i in self.get_children() if i.data(constants.USER_ROLE) in value]
+        self.clearSelection()
+        if not items:
+            return
+        mode = widgets.QAbstractItemView.SelectionMode
+        if self.selectionMode() in {mode.SingleSelection, mode.NoSelection}:
+            self.setCurrentItem(items[0])
+            return
+        flag = core.QItemSelectionModel.SelectionFlag.NoUpdate
+        self.setCurrentItem(items[0], flag)
+        for item in items:
+            item.setSelected(True)
 
     def scroll_to_item(
         self,
@@ -172,12 +189,17 @@ class ListWidget(widgets.ListViewMixin, widgets.QListWidget):
         recursive: bool = False,
         case_sensitive: bool = False,
     ) -> listdelegators.ListDelegator[widgets.QListWidgetItem]:
+        """Find items by text.
+
+        `column` and `recursive` are ignored (a list has one column and no children);
+        they stay for the signature shared with TreeWidget.find_items.
+        """
         flag = constants.MATCH_FLAGS.get_enum_value(mode)
         if recursive:
             flag |= constants.MatchFlag.MatchRecursive
         if case_sensitive:
             flag |= constants.MatchFlag.MatchCaseSensitive
-        items = self.findItems(text, flag, column)  # type: ignore
+        items = self.findItems(text, flag)
         return listdelegators.ListDelegator(items)
 
 

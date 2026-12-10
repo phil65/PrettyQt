@@ -144,3 +144,51 @@ def test_treewidgetitem_indexing(qapp):
     assert tree_texts(parent) == ["a", "b"]
     with pytest.raises(KeyError):
         del parent[5]
+
+
+# ListWidget helpers
+
+
+def test_listwidget_find_items(qtbot):
+    # QListWidget.findItems has no column argument: find_items raised TypeError.
+    widget = make_list(qtbot, "apple", "banana", "Apple pie")
+    assert texts(widget.find_items("apple")) == ["apple"]
+    assert texts(widget.find_items("apple", mode="contains")) == ["apple", "Apple pie"]
+    found = widget.find_items("apple", mode="contains", case_sensitive=True)
+    assert texts(found) == ["apple"]
+
+
+def test_listwidget_add_item_user_type(qtbot):
+    widget = make_list(qtbot)
+    item = widget.add_item("x", is_user_type=True)
+    assert item.type() == widgets.QListWidgetItem.ItemType.UserType.value
+
+
+def test_listwidget_add_item_returns_given_item(qtbot):
+    widget = make_list(qtbot)
+    item = widgets.ListWidgetItem("given")
+    assert widget.add_item(item) is item
+    assert widget[0] is item
+
+
+def test_listwidget_set_value_multi_selection(qtbot):
+    widget = make_list(qtbot, "a", "b", "c")
+    widget.set_selection_mode("multi")
+    widget.set_value(["a", "c"])
+    assert sorted(widget.get_value()) == ["a", "c"]
+    widget.set_value(widget.get_value())
+    assert sorted(widget.get_value()) == ["a", "c"]
+    widget.set_value(["b"])
+    assert widget.get_value() == ["b"]
+    widget.set_value([])
+    assert widget.get_value() == []
+
+
+def test_listwidget_set_value_single(qtbot):
+    # A single value was matched by substring ("a" in "ab").
+    widget = make_list(qtbot, "a", "ab")
+    widget.set_value("ab")
+    assert widget.get_value() == ["ab"]
+    widget.set_value(["a"])
+    assert widget.get_value() == ["a"]
+    assert widget.currentItem() is widget[0]
