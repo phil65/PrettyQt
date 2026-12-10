@@ -427,41 +427,33 @@ class AbstractItemViewMixin(widgets.AbstractScrollAreaMixin, _AbstractItemViewBa
                 kls = classhelpers.get_class_for_id(widgets.StyledItemDelegate, delegate)
                 dlg = kls(parent=self, **kwargs)
             case None:
-                dlg = widgets.StyledItemDelegate()
+                dlg = widgets.StyledItemDelegate(parent=self)
             case _:
                 raise ValueError(delegate)
+        # one delegate instance serves all given columns / rows
+        model = self.model() if persistent else None
         match column, row:
-            case int(), int():
-                msg = "Only set column or row, not both."
-                raise ValueError(msg)
-            case Sequence(), None:
-                for i in column:
-                    self.set_delegate(delegate, column=i, row=row, persistent=persistent)
-            case int(), None:
-                self.setItemDelegateForColumn(column, dlg)
-                if persistent:
-                    model = self.model()
-                    for i in range(model.rowCount()):
-                        index = model.index(i, column)
-                        self.openPersistentEditor(index)
-            case None, Sequence():
-                for i in row:
-                    self.set_delegate(
-                        delegate, column=column, row=i, persistent=persistent
-                    )
-            case None, int():
-                self.setItemDelegateForRow(row, dlg)
-                if persistent:
-                    model = self.model()
-                    for i in range(model.columnCount()):
-                        self.openPersistentEditor(model.index(row, i))
             case None, None:
                 self.setItemDelegate(dlg)
-                if persistent:
-                    model = self.model()
+                if model is not None:
                     for i in range(model.rowCount()):
                         for j in range(model.columnCount()):
                             self.openPersistentEditor(model.index(i, j))
+            case int() | Sequence(), None:
+                for col in [column] if isinstance(column, int) else column:
+                    self.setItemDelegateForColumn(col, dlg)
+                    if model is not None:
+                        for i in range(model.rowCount()):
+                            self.openPersistentEditor(model.index(i, col))
+            case None, int() | Sequence():
+                for r in [row] if isinstance(row, int) else row:
+                    self.setItemDelegateForRow(r, dlg)
+                    if model is not None:
+                        for i in range(model.columnCount()):
+                            self.openPersistentEditor(model.index(r, i))
+            case _:
+                msg = "Only set column or row, not both."
+                raise ValueError(msg)
         return dlg
 
     def toggle_select_all(self):

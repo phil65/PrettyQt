@@ -186,3 +186,35 @@ def test_get_size_hint_for_column_empty_model(qtbot):
     qtbot.addWidget(view)
     view.set_model(make_table_model(0, 2))
     assert view.get_size_hint_for_column(0) == 0
+
+
+# delegates
+
+
+class ReviewKDelegate(widgets.StyledItemDelegate):
+    ID = "review_k_test"
+
+    def __init__(self, *args, flavour: str = "plain", **kwargs):
+        super().__init__(*args, **kwargs)
+        self.flavour = flavour
+
+
+def test_set_delegate_for_columns_passes_kwargs(qtbot):
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    view.set_model(make_table_model())
+    dlg = view.set_delegate("review_k_test", column=[0, 2], flavour="spicy")
+    for column in (0, 2):
+        set_dlg = view.itemDelegateForColumn(column)
+        assert isinstance(set_dlg, ReviewKDelegate)
+        assert set_dlg.flavour == "spicy"
+    assert dlg is view.itemDelegateForColumn(0)
+    assert view.itemDelegateForColumn(1) is not view.itemDelegateForColumn(0)
+
+
+def test_set_delegate_none_has_parent(qtbot):
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    dlg = view.set_delegate(None)
+    assert dlg.parent() is view
+    assert view.itemDelegate() is dlg
