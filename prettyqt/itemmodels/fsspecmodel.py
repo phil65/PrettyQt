@@ -617,7 +617,14 @@ class FSSpecTreeModel(
     # Refreshing / modifying
 
     def refresh(self, index: core.ModelIndex | str | None = None):
-        """Reload the children of given folder index (default: root folder)."""
+        """Reload the children of given folder index (default: root folder).
+
+        Like QFileSystemModel, only the differences are applied: rows of vanished
+        entries are removed, new entries are inserted at their sorted position and
+        changed entries are updated in place. Unchanged rows keep their items, so
+        loaded subfolders, the selection and persistent indexes survive.
+        Loaded subfolders are not refreshed themselves.
+        """
         if isinstance(index, str):
             index = self.index(index)
         index = index or core.ModelIndex()
@@ -627,11 +634,102 @@ class FSSpecTreeModel(
         item = self.data_by_index(index)
         with contextlib.suppress(Exception):
             self.fs.invalidate_cache(item.obj["name"])
-        if item.children:
-            with self.remove_rows(0, len(item.children) - 1, index):
-                item.children.clear()
-        item.children_fetched = False
-        self.fetchMore(index)
+        if not item.children_fetched:
+            self.fetchMore(index)
+            return
+        new_items = {i.obj["name"]: i for i in self._fetch_object_children(item)}
+        self._remove_vanished_children(index, item, new_items)
+        self._update_changed_children(index, item, new_items)
+        self._insert_new_children(index, item, new_items)
+        self.directoryLoaded.emit(item.obj["name"])
+
+    def _remove_vanished_children(
+        self,
+        index: core.ModelIndex,
+        item: FSSpecTreeModel.TreeItem,
+        new_items: dict[str, FSSpecTreeModel.TreeItem],
+    ):
+        """Remove the rows of entries which are gone (or changed between file / dir)."""
+
+        def is_gone(child: FSSpecTreeModel.TreeItem) -> bool:
+            new = new_items.get(child.obj["name"])
+            return new is None or self.is_dir_info(new.obj) != self.is_dir_info(child.obj)
+
+        gone = [row for row, child in enumerate(item.children) if is_gone(child)]
+        # one remove per contiguous range, from the end so the rows stay valid.
+        while gone:
+            last = first = gone.pop()
+            while gone and gone[-1] == first - 1:
+                first = gone.pop()
+            with self.remove_rows(first, last, index):
+                item.remove_children(first, last - first + 1)
+
+    def _update_changed_children(
+        self,
+        index: core.ModelIndex,
+        item: FSSpecTreeModel.TreeItem,
+        new_items: dict[str, FSSpecTreeModel.TreeItem],
+    ):
+        """Replace the info of changed entries, keeping their items (and children)."""
+        changed = False
+        last_column = self.columnCount() - 1
+        for row, child in enumerate(item.children):
+            info = new_items[child.obj["name"]].obj
+            if info == child.obj:
+                continue
+            child.obj = info
+            changed = True
+            self.dataChanged.emit(
+                self.createIndex(row, 0, child), self.createIndex(row, last_column, child)
+            )
+        if changed and (resorted := self._sorted(item.children)) != item.children:
+            self._move_children(item, resorted)
+
+    def _move_children(
+        self,
+        item: FSSpecTreeModel.TreeItem,
+        new_order: list[FSSpecTreeModel.TreeItem],
+    ):
+        """Reorder the children of item, keeping persistent indexes (layoutChanged)."""
+        # no arguments: PySide6 does not accept parents / hint for the emit call.
+        self.layoutAboutToBeChanged.emit()
+        old_indexes = [
+            idx
+            for idx in self.persistentIndexList()
+            if idx.internalPointer().parent_item is item
+        ]
+        children = [(idx.internalPointer(), idx.column()) for idx in old_indexes]
+        item.set_children(new_order)
+        new_indexes = [self.createIndex(c.row(), col, c) for c, col in children]
+        self.changePersistentIndexList(old_indexes, new_indexes)
+        self.layoutChanged.emit()
+
+    def _insert_new_children(
+        self,
+        index: core.ModelIndex,
+        item: FSSpecTreeModel.TreeItem,
+        new_items: dict[str, FSSpecTreeModel.TreeItem],
+    ):
+        """Insert rows for new entries at their sorted position."""
+        names = {child.obj["name"] for child in item.children}
+        added = [i for name, i in new_items.items() if name not in names]
+        if not added:
+            return
+        # the sort is stable and the children are sorted, so they keep their order
+        # in the merged list. Insert each run of new items in one go.
+        merged = self._sorted([*item.children, *added])
+        is_new = {id(i) for i in added}
+        row = 0
+        while row < len(merged):
+            if id(merged[row]) not in is_new:
+                row += 1
+                continue
+            end = row
+            while end + 1 < len(merged) and id(merged[end + 1]) in is_new:
+                end += 1
+            with self.insert_rows(row, end, index):
+                item.insert_children(row, merged[row : end + 1])
+            row = end + 1
 
     def _refresh_path(self, path: str):
         """Refresh folder with given path if it is loaded."""

@@ -330,3 +330,280 @@ def test_storageinfo_refresh(qapp, qtbot):
     empty = itemmodels.StorageInfoModel([])
     with qtbot.assertNotEmitted(empty.dataChanged):
         empty.refresh()
+
+
+# diff-based refresh (like QFileSystemModel): unchanged rows keep their items
+
+
+class RowSpy:
+    """Record the row signals of a model as (signal, parent path, first, last)."""
+
+    def __init__(self, model):
+        self.calls: list[tuple] = []
+        self.model = model
+        model.rowsInserted.connect(lambda p, f, last: self._add("inserted", p, f, last))
+        model.rowsRemoved.connect(lambda p, f, last: self._add("removed", p, f, last))
+        model.dataChanged.connect(self._data_changed)
+        model.layoutChanged.connect(lambda *_: self.calls.append(("layout",)))
+        model.modelReset.connect(lambda: self.calls.append(("reset",)))
+
+    def _path(self, parent) -> str:
+        return self.model.filePath(parent) if parent.isValid() else "<root>"
+
+    def _add(self, name, parent, first, last):
+        self.calls.append((name, self._path(parent), first, last))
+
+    def _data_changed(self, top_left, bottom_right, *_):
+        assert top_left.row() == bottom_right.row()
+        assert top_left.column() == 0
+        assert bottom_right.column() == self.model.columnCount() - 1
+        path = self.model.filePath(top_left)
+        self.calls.append(("changed", path))
+
+
+def test_fsspec_refresh_unchanged_emits_nothing(mem_model, request):
+    model = mem_model
+    _names(model, "/d/sub")
+    spy = RowSpy(model)
+    model.refresh("/d")
+    model.refresh()
+    assert spy.calls == []
+    check_model(request, model)
+
+
+def test_fsspec_refresh_keeps_expanded_subfolder(mem_model, request):
+    model = mem_model
+    _names(model, "/d/sub")
+    sub = core.PersistentModelIndex(model.index("/d/sub"))
+    child = core.PersistentModelIndex(model.index("/d/sub/c.txt"))
+    item = model.index("/d/sub").internalPointer()
+    model.fs.pipe("/d/0.txt", b"x")
+    model.fs.rm("/d/a.py")
+    model.refresh("/d")
+    check_model(request, model)
+    assert sub.isValid()
+    assert child.isValid()
+    assert child.data() == "c.txt"
+    assert child.parent() == model.index("/d/sub")
+    index = model.index("/d/sub")
+    assert index.internalPointer() is item
+    assert not model.canFetchMore(index)
+    assert model.rowCount(index) == 1
+
+
+def test_fsspec_refresh_keeps_persistent_index_of_unchanged_file(mem_model, request):
+    model = mem_model
+    b = core.PersistentModelIndex(model.index("/d/b.txt"))
+    b_size = core.PersistentModelIndex(model.index("/d/b.txt").siblingAtColumn(1))
+    assert [b.row()] == [2]
+    model.fs.pipe("/d/0.txt", b"x")
+    model.refresh("/d")
+    check_model(request, model)
+    assert b.isValid()
+    assert b.data() == "b.txt"
+    assert (b.row(), b_size.row(), b_size.column()) == (3, 3, 1)
+
+
+def test_fsspec_refresh_inserts_new_entries_sorted(mem_model, request):
+    model = mem_model
+    _names(model, "/d")
+    spy = RowSpy(model)
+    fs = model.fs
+    fs.mkdir("/d/asub")
+    fs.pipe("/d/aa.txt", b"x")
+    fs.pipe("/d/ab.txt", b"x")
+    fs.pipe("/d/c.txt", b"x")
+    model.refresh("/d")
+    calls = list(spy.calls)
+    # a new folder is not loaded yet
+    assert model.canFetchMore(model.index("/d/asub"))
+    check_model(request, model)
+    assert _names(model, "/d") == [
+        "asub",
+        "sub",
+        "a.py",
+        "aa.txt",
+        "ab.txt",
+        "b.txt",
+        "c.txt",
+    ]
+    # one insert per contiguous run of new rows
+    assert calls == [
+        ("inserted", "/d", 0, 0),
+        ("inserted", "/d", 3, 4),
+        ("inserted", "/d", 6, 6),
+    ]
+
+
+def test_fsspec_refresh_removes_deleted_entries(mem_model, request):
+    model = mem_model
+    fs = model.fs
+    for name in ["c.py", "e.txt", "f.txt"]:
+        fs.pipe(f"/d/{name}", b"x")
+    model.refresh("/d")
+    assert _names(model, "/d") == ["sub", "a.py", "b.txt", "c.py", "e.txt", "f.txt"]
+    removed = [
+        core.PersistentModelIndex(model.index(f"/d/{n}"))
+        for n in ("a.py", "b.txt", "f.txt")
+    ]
+    kept = core.PersistentModelIndex(model.index("/d/c.py"))
+    spy = RowSpy(model)
+    for name in ["a.py", "b.txt", "f.txt"]:
+        fs.rm(f"/d/{name}")
+    model.refresh("/d")
+    calls = list(spy.calls)
+    check_model(request, model)
+    assert _names(model, "/d") == ["sub", "c.py", "e.txt"]
+    # one remove per contiguous range, from the end
+    assert calls == [("removed", "/d", 5, 5), ("removed", "/d", 1, 2)]
+    assert not any(index.isValid() for index in removed)
+    assert kept.row() == 1
+
+
+def test_fsspec_refresh_removes_deleted_loaded_folder(mem_model, request):
+    model = mem_model
+    _names(model, "/d/sub")
+    child = core.PersistentModelIndex(model.index("/d/sub/c.txt"))
+    model.fs.rm("/d/sub", recursive=True)
+    model.refresh("/d")
+    check_model(request, model)
+    assert not child.isValid()
+    assert _names(model, "/d") == ["a.py", "b.txt"]
+
+
+def test_fsspec_refresh_updates_changed_entry_in_place(mem_model, request):
+    model = mem_model
+    index = model.index("/d/b.txt")
+    item = index.internalPointer()
+    persistent = core.PersistentModelIndex(index)
+    assert [model.size(index)] == [2]
+    spy = RowSpy(model)
+    model.fs.pipe("/d/b.txt", b"xxxxx")
+    model.refresh("/d")
+    calls = list(spy.calls)
+    check_model(request, model)
+    assert calls == [("changed", "/d/b.txt")]
+    index = model.index("/d/b.txt")
+    assert index.internalPointer() is item
+    assert persistent == index
+    size = index.siblingAtColumn(1).data(constants.SORT_ROLE)
+    assert (model.size(index), size) == (5, 5)
+
+
+def test_fsspec_refresh_resorts_changed_entries(mem_model, request):
+    """Sorted by size, a grown file moves to its new position (layoutChanged)."""
+    model = mem_model
+    model.fs.pipe("/d/a.py", b"x")
+    model.refresh("/d")
+    model.sort(1, constants.ASCENDING)
+    assert _names(model, "/d") == ["sub", "a.py", "b.txt"]
+    a = core.PersistentModelIndex(model.index("/d/a.py"))
+    spy = RowSpy(model)
+    model.fs.pipe("/d/a.py", b"xxxxx")
+    model.refresh("/d")
+    calls = list(spy.calls)
+    check_model(request, model)
+    assert _names(model, "/d") == ["sub", "b.txt", "a.py"]
+    assert calls == [("changed", "/d/a.py"), ("layout",)]
+    assert (a.row(), a.data()) == (2, "a.py")
+
+
+def test_fsspec_refresh_file_replaced_by_folder(mem_model, request):
+    model = mem_model
+    fs = model.fs
+    old = core.PersistentModelIndex(model.index("/d/b.txt"))
+    fs.rm("/d/b.txt")
+    fs.mkdir("/d/b.txt")
+    fs.pipe("/d/b.txt/x", b"x")
+    model.refresh("/d")
+    check_model(request, model)
+    assert not old.isValid()
+    assert _names(model, "/d") == ["b.txt", "sub", "a.py"]
+    assert model.isDir(model.index("/d/b.txt"))
+    assert _names(model, "/d/b.txt") == ["x"]
+
+
+def test_fsspec_refresh_respects_name_filters(mem_model, request):
+    model = mem_model
+    model.setNameFilters(["*.txt"])
+    assert not model.flags(model.index("/d/a.py")) & constants.IS_ENABLED
+    model.fs.pipe("/d/e.py", b"x")
+    model.fs.pipe("/d/e.txt", b"x")
+    model.refresh("/d")
+    check_model(request, model)
+    assert _names(model, "/d") == ["sub", "a.py", "b.txt", "e.py", "e.txt"]
+    assert not model.flags(model.index("/d/e.py")) & constants.IS_ENABLED
+    assert model.flags(model.index("/d/e.txt")) & constants.IS_ENABLED
+    model.setNameFilterDisables(False)
+    model.fs.pipe("/d/f.py", b"x")
+    model.fs.pipe("/d/f.txt", b"x")
+    model.refresh("/d")
+    check_model(request, model)
+    assert _names(model, "/d") == ["sub", "b.txt", "e.txt", "f.txt"]
+
+
+def test_fsspec_refresh_show_root(mem_model, request):
+    model = fsspecmodel.FSSpecTreeModel("memory", root="/d", show_root=True)
+    root = model.index(0, 0)
+    _names(model, "/d/sub")
+    child = core.PersistentModelIndex(model.index("/d/sub/c.txt"))
+    spy = RowSpy(model)
+    model.fs.pipe("/d/0.txt", b"x")
+    model.refresh()
+    calls = list(spy.calls)
+    check_model(request, model)
+    assert calls == [("inserted", "/d", 1, 1)]
+    assert model.index(1, 0, root).data() == "0.txt"
+    assert child.isValid()
+
+
+def test_fsspec_refresh_unloaded_folder_loads_it(mem_model):
+    model = mem_model
+    sub = model.index("/d/sub")
+    model.refresh(sub)
+    assert not model.canFetchMore(sub)
+    assert model.rowCount(sub) == 1
+
+
+def test_fsspec_refresh_emits_directory_loaded(mem_model, qtbot):
+    model = mem_model
+    with qtbot.waitSignal(model.directoryLoaded) as blocker:
+        model.refresh("/d")
+    assert blocker.args == ["/d"]
+
+
+def test_fsspec_drop_keeps_expanded_target_folder(mem_model, request):
+    model = mem_model
+    _names(model, "/d/sub")
+    child = core.PersistentModelIndex(model.index("/d/sub/c.txt"))
+    b = core.PersistentModelIndex(model.index("/d/b.txt"))
+    mime = model.mimeData([model.index("/z.txt")])
+    assert model.dropMimeData(mime, MOVE, -1, 0, model.index("/d"))
+    check_model(request, model)
+    assert child.isValid()
+    assert b.isValid()
+    assert _names(model, "/d") == ["sub", "a.py", "b.txt", "z.txt"]
+    assert _names(model) == ["d"]
+
+
+def test_fsspec_refresh_local(local_model, tmp_path, request):
+    model = local_model
+    _names(model, f"{tmp_path.as_posix()}/d/sub")
+    d = f"{tmp_path.as_posix()}/d"
+    child = core.PersistentModelIndex(model.index(f"{d}/sub/c.txt"))
+    b = model.index(f"{d}/b.txt")
+    b_item = b.internalPointer()
+    (tmp_path / "d" / "b.txt").write_text("xxxxxxx")
+    (tmp_path / "d" / "a.txt").write_text("x")
+    model.refresh(d)
+    check_model(request, model)
+    assert child.isValid()
+    assert _names(model, d) == ["sub", "a.txt", "b.txt"]
+    b = model.index(f"{d}/b.txt")
+    assert b.internalPointer() is b_item
+    assert [model.size(b)] == [7]
+    (tmp_path / "d" / "a.txt").unlink()
+    model.refresh(d)
+    check_model(request, model)
+    assert _names(model, d) == ["sub", "b.txt"]
+    assert child.isValid()
