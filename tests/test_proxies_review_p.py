@@ -5,6 +5,8 @@ FuzzyFilterProxyModel, PredicateFilterProxyModel, ValueFilterProxyModel and
 RangeFilterProxyModel.
 """
 
+from typing import Any
+
 from prettyqt import constants, core, gui, itemmodels, widgets
 
 
@@ -154,3 +156,93 @@ def test_slice_filter_stops_forwarding_from_old_source():
     assert not changes
     second.setData(second.index(0, 0), "x")
     assert len(changes) == 1
+
+
+# SubsetFilterProxyModel
+
+
+def test_subset_filter_defaults_to_no_filter():
+    proxy = itemmodels.SubsetFilterProxyModel()
+    proxy.setSourceModel(make_table())
+    assert proxy.rowCount() == 6  # noqa: PLR2004
+    assert proxy.columnCount() == 2  # noqa: PLR2004
+
+
+def test_subset_filter_resolves_negative_positions():
+    source = make_table()
+    proxy = itemmodels.SubsetFilterProxyModel(slice(-2, None), -1)
+    proxy.setSourceModel(source)
+    assert column(proxy) == ["4", "5"]
+    assert proxy.columnCount() == 1
+    proxy.set_row_filter(slice(None, None, -2))
+    assert column(proxy) == ["0", "1", "2", "3", "4", "5"][1::2]
+
+
+def test_subset_filter_setters_refilter(qtmodeltester):
+    source = make_table()
+    proxy = itemmodels.SubsetFilterProxyModel(slice(0, 2), None)
+    proxy.setSourceModel(source)
+    qtmodeltester.check(proxy, force_py=True)
+    proxy.row_filter = 3
+    assert column(proxy) == ["name3"]
+    proxy.set_row_filter([1, 4])
+    assert column(proxy) == ["name1", "name4"]
+    proxy.set_row_filter(lambda row: row > 3)  # noqa: PLR2004
+    assert column(proxy) == ["name4", "name5"]
+    proxy.column_filter = 1
+    assert proxy.columnCount() == 1
+    assert column(proxy) == ["4", "5"]
+    proxy.set_column_filter(None)
+    proxy.set_row_filter(range(0, 6, 3))
+    assert proxy.columnCount() == 2  # noqa: PLR2004
+    assert column(proxy) == ["name0", "name3"]
+    assert proxy.row_filter == range(0, 6, 3)
+    assert proxy.get_column_filter() is None
+
+
+def test_subset_filter_rejects_invalid_filters_when_set():
+    proxy = itemmodels.SubsetFilterProxyModel()
+    proxy.setSourceModel(make_table())
+    invalids: list[Any] = ["1", 1.5, object()]
+    for invalid in invalids:
+        try:
+            proxy.set_row_filter(invalid)
+        except TypeError:
+            pass
+        else:
+            raise AssertionError(invalid)
+    assert proxy.row_filter is None
+    assert proxy.rowCount() == 6  # noqa: PLR2004
+
+
+def test_subset_filter_follows_source_positions(qtmodeltester):
+    source = make_table()
+    proxy = itemmodels.SubsetFilterProxyModel(slice(0, 2), slice(-1, None))
+    proxy.setSourceModel(source)
+    qtmodeltester.check(proxy, force_py=True)
+    source.insertRow(0, [gui.StandardItem("new"), gui.StandardItem("n")])
+    assert column(proxy) == ["n", "0"]
+    source.removeRows(0, 2)
+    assert column(proxy) == ["1", "2"]
+    source.appendColumn([gui.StandardItem(f"x{i}") for i in range(source.rowCount())])
+    assert proxy.columnCount() == 1
+    assert column(proxy) == ["x0", "x1"]
+    source.sort(1, constants.DESCENDING)
+    assert column(proxy, 0) == [source.index(0, 2).data(), source.index(1, 2).data()]
+    # a new source gets followed as well, the old one not anymore
+    old = source
+    source = make_table(3)
+    proxy.setSourceModel(source)
+    assert column(proxy) == ["0", "1"]
+    old.insertRow(0, [gui.StandardItem("x")])
+    source.insertRow(0, [gui.StandardItem("y"), gui.StandardItem("y")])
+    assert column(proxy) == ["y", "0"]
+
+
+def test_subset_filter_follows_moved_source_rows(qtmodeltester):
+    source = core.QStringListModel([str(i) for i in range(5)])
+    proxy = itemmodels.SubsetFilterProxyModel(slice(0, 2), None)
+    proxy.setSourceModel(source)
+    qtmodeltester.check(proxy, force_py=True)
+    assert source.moveRow(core.ModelIndex(), 3, core.ModelIndex(), 0)
+    assert column(proxy) == ["3", "0"]
