@@ -217,3 +217,19 @@ def test_columntablemodel_keeps_subclass_mime_type(qapp):
     assert model.mimeTypes() == ["x-sub"]
     assert model.flags(model.index(0, 0)) & constants.DRAG_ENABLED
     assert Model([], columns=[NameColumn], mime_type="x-other").MIME_TYPE == "x-other"
+
+
+# ModelMixin.setData: only None is refused
+
+
+@pytest.mark.parametrize("value", ["", 0, False])
+def test_modelmixin_set_data_accepts_falsy_values(qapp, value):
+    model = Flat([Item("a")])
+    assert model.setData(model.index(0, 0), value)
+    assert model.items[0].name == value
+
+
+def test_modelmixin_set_data_refuses_none(qapp):
+    model = Flat([Item("a")])
+    assert not model.setData(model.index(0, 0), None)
+    assert model.items[0].name == "a"

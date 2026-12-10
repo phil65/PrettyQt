@@ -92,7 +92,8 @@ class ModelMixin(_ModelBase):
         role: constants.ItemDataRole = constants.EDIT_ROLE,
     ) -> bool:
         if role == constants.EDIT_ROLE:
-            if not value:
+            # 0, "" and False are valid values, only None is refused.
+            if value is None:
                 return False
             item = self.data_by_index(index)
             if fn := self.SET_DATA.get(index.column()):
