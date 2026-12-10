@@ -127,6 +127,30 @@ release (git-cliff notes).
 - Stub gaps (e.g. `getRgb()` typed `object`, `staticMetaObject`, `sip.voidptr`, None
   arguments that unset) get a targeted `# ty: ignore[<rule>]` with a short reason.
 
+## Checking your work: screenshots, widget trees, models
+
+Look at a widget instead of guessing: everything runs headless (`QT_QPA_PLATFORM=offscreen`).
+
+- `prettyqt.debugging` (`prettyqt/debugging/inspector.py`): `capture(widget, path)` saves a
+  PNG; `inspect_tree(root)` returns the widget tree (`Class#objectName [x,y WxH] text=...`)
+  plus layout warnings (`clipped-label`, `cramped-button`, `zero-size`, `out-of-bounds`);
+  `UIInspector(root, out_dir=...)` drives multi-state scenarios (`resize`, `pump`,
+  `wait_until`, `capture_targets`, `write_manifest`); `ensure_offscreen()`, `pump()`,
+  `wait_until()`, `find_widget()` for scripts. In a test: assert `inspect_tree(w)[1] == []`.
+- Agent skill `qt-screenshots` (if installed): `qt_shot.py pkg.module:factory --size 800x600
+  --tree --target window,<objectName> --out DIR` captures PNGs, the tree and the warnings in
+  one call. Read the PNG and the tree together: the tree says why, the image shows what.
+- Give widgets an `object_name=` so they can be targeted and found in the tree.
+- Item models: every model and proxy has an entry in `tests/test_itemmodels_contract.py`
+  (`MODELS`, `INFINITE_MODELS`, `PROXIES`), which runs Qt's `QAbstractItemModelTester` via
+  pytest-qt's `qtmodeltester`; add new ones there. It checks structure with static,
+  read-only data only: test editing (`setData`/`flags`), inserts/removes and their signals
+  separately (`qtbot.waitSignal`, `prettyqt.test.SignalSpy`).
+  `prettyqt.test.AbstractItemModelTester(model)` runs the same checks live in a demo.
+- Model contents as text: `model.iter_tree()` (all indexes of column 0, depth-first),
+  `model.get_table_data()` (display values of the top-level rows, with headers),
+  `model.to_dataframe()` (pandas).
+
 ## Pitfalls
 
 - Downstream projects depend on `prettyqt[pyside6]`: be conservative with public API changes.
