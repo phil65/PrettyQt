@@ -560,3 +560,21 @@ def test_filterheader_number_filter_skips_values_it_cannot_compare(qtbot):
     num.op_button.setText(">")
     num.lineedit.set_value("7")  # must not raise in filterAcceptsRow
     assert rows(view.model()) == [8, 9, 10]
+
+
+def test_filterheader_maps_columns_through_proxies_above_it(qtbot):
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    model = gui.StandardItemModel.from_dict(
+        dict(a=["a1", "a2"], b=["b1", "b2"], c=["c1", "c2"])
+    )
+    view.set_model(model)
+    header = custom_widgets.FilterHeader(parent=view)
+    view.h_header = header
+    view.proxifier[:, 1:3].filter()  # shows b and c only, above the filter proxy
+    assert len(header._editors) == 2  # noqa: PLR2004
+    header._editors[0].set_value("b2")
+    assert rows(view.model()) == ["b2"]
+    header._editors[0].set_value("")
+    header._editors[1].set_value("c1")
+    assert rows(view.model(), 1) == ["c1"]

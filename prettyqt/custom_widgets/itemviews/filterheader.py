@@ -174,6 +174,7 @@ class FilterHeader(widgets.HeaderView):
             return
         model = cast("core.AbstractItemModel", raw_model)
         for i in range(model.columnCount()):
+            column = self._filter_column(model, i)
             typ = model.get_column_type(i)
             if typ is bool:
                 # bools shown as text compare in the display role, else check states
@@ -183,7 +184,7 @@ class FilterHeader(widgets.HeaderView):
                     else constants.CHECKSTATE_ROLE
                 )
 
-                def set_filter(val, i=i, role=role):
+                def set_filter(val, i=column, role=role):
                     value = None if val is None else _check_state_matcher(val)
                     self._proxy.set_filter_value(i, value, role)  # ty: ignore[invalid-argument-type]
 
@@ -193,7 +194,7 @@ class FilterHeader(widgets.HeaderView):
                 widget.value_changed.connect(set_filter)
             elif typ in [int, float]:
 
-                def set_filter(val, i=i):
+                def set_filter(val, i=column):
                     self._proxy.set_filter_value(i, _tolerant(val))  # ty: ignore[invalid-argument-type]
 
                 name = f"filter_numwidget_{i}"
@@ -205,7 +206,7 @@ class FilterHeader(widgets.HeaderView):
                 widget.lineedit.setPlaceholderText(f"Filter {title}...")
             elif typ is str:
 
-                def set_filter(val, i=i):
+                def set_filter(val, i=column):
                     self._proxy.set_filter_value(i, val)
 
                 name = f"filter_lineedit_{i}"
@@ -217,6 +218,20 @@ class FilterHeader(widgets.HeaderView):
                 widget = widgets.Widget(parent=self)
             widget.setVisible(False)  # shown by _adjust_positions
             self._editors.append(widget)
+
+    def _filter_column(self, model: core.QAbstractItemModel, column: int) -> int:
+        """Map a column of the view's model to the filter proxy's column.
+
+        Proxies above the filter proxy (a column slice, ...) can move columns; the
+        first row tells where a column comes from. Without rows: the same number.
+        """
+        index = model.index(0, column)
+        while model is not self._proxy and index.isValid():
+            if not isinstance(model, core.QAbstractProxyModel):
+                return column
+            index = model.mapToSource(index)
+            model = model.sourceModel()
+        return index.column() if index.isValid() else column
 
     def _editor_height(self) -> int:
         if not self._editors_visible or not self._editors:
