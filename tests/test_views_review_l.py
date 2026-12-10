@@ -885,3 +885,81 @@ def test_properties_view_inspected_object_deleted_with_pending_refresh(
     qtbot.wait(20)  # must not raise
     assert changes == []
     view.unhook()
+
+
+def log_records(count: int, start: int = 0) -> list:
+    import logging
+
+    return [
+        logging.makeLogRecord({"msg": "message %s", "args": (i,), "levelname": "INFO"})
+        for i in range(start, start + count)
+    ]
+
+
+def messages(model) -> list:
+    return rows(model, 4)
+
+
+def test_logrecordmodel_drops_the_oldest_rows(qtmodeltester):
+    from prettyqt import itemmodels
+
+    model = itemmodels.LogRecordModel(max_rows=3)
+    assert model.get_max_rows() == 3  # noqa: PLR2004
+    qtmodeltester.check(model)  # keeps watching the following changes
+    removed: list[tuple[int, int]] = []
+    model.rowsAboutToBeRemoved.connect(
+        lambda _p, first, last: removed.append((first, last))
+    )
+    for record in log_records(5):
+        model.add(record)
+    assert messages(model) == ["message 2", "message 3", "message 4"]
+    assert removed == [(0, 0), (0, 0)]
+    removed.clear()
+    model.add_items(log_records(2, start=5))
+    assert messages(model) == ["message 4", "message 5", "message 6"]
+    assert removed == [(0, 1)]
+    removed.clear()
+    # more new records than the limit: only the newest ones stay
+    model.add_items(log_records(5, start=10))
+    assert messages(model) == ["message 12", "message 13", "message 14"]
+    model.set_max_rows(2)
+    assert messages(model) == ["message 13", "message 14"]
+    model.set_list(log_records(4))
+    assert messages(model) == ["message 2", "message 3"]
+    model.set_max_rows(None)
+    model.add_items(log_records(3, start=20))
+    assert len(model) == 5  # noqa: PLR2004
+
+
+def test_logrecordmodel_limit_defaults(qapp):
+    from prettyqt import itemmodels
+
+    assert itemmodels.LogRecordModel().get_max_rows() == 10_000  # noqa: PLR2004
+    model = itemmodels.LogRecordModel(log_records(5), max_rows=2)
+    assert messages(model) == ["message 3", "message 4"]
+    with pytest.raises(ValueError):  # noqa: PT011
+        model.set_max_rows(0)
+
+
+def test_logrecordtableview_max_rows(qtbot):
+    import logging
+
+    view = custom_widgets.LogRecordTableView(max_rows=2)
+    qtbot.addWidget(view)
+    assert view.get_max_rows() == 2  # noqa: PLR2004
+    log = logging.getLogger("prettyqt.test_views_review_l.max_rows")
+    log.setLevel(logging.DEBUG)
+    try:
+        view.set_logger(log)
+        for i in range(4):
+            log.info("entry %s", i)
+        assert rows(view.model(), 4) == ["entry 2", "entry 3"]
+        view.set_max_rows(1)
+        assert rows(view.model(), 4) == ["entry 3"]
+    finally:
+        log.removeHandler(view.handler)
+    other = custom_widgets.LogRecordTableView()
+    qtbot.addWidget(other)
+    assert other.get_max_rows() == 10_000  # noqa: PLR2004
+    with pytest.raises(ValueError):  # noqa: PT011
+        custom_widgets.LogRecordTableView(max_rows=0)

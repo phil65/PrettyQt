@@ -20,13 +20,24 @@ def color_log(x):
 
 
 class LogRecordTableView(widgets.TableView):
-    """Table view showing a log table."""
+    """Table view showing a log table.
 
-    def __init__(self, *args, **kwargs):
+    Keeps at most `max_rows` records (default 10_000, None: unlimited), dropping the
+    oldest ones (see `itemmodels.LogRecordModel`).
+    """
+
+    def __init__(
+        self,
+        *args,
+        max_rows: int | None = itemmodels.LogRecordModel.DEFAULT_MAX_ROWS,
+        **kwargs,
+    ):
         super().__init__(*args, **kwargs)
         self.set_selection_behavior("rows")
         self.handler = signallogger.SignalLogger()
         self._model: itemmodels.LogRecordModel | None = None
+        self._max_rows: int | None = None
+        self.set_max_rows(max_rows)
         loggers: list[logging.Logger] = []
         self._loggers = loggers
         handler = self.handler
@@ -51,12 +62,25 @@ class LogRecordTableView(widgets.TableView):
             # the model, its color proxy and the filter header are set up already
             self._model.set_list([])
             return
-        model = itemmodels.LogRecordModel(parent=self)
+        model = itemmodels.LogRecordModel(max_rows=self._max_rows, parent=self)
         self._model = model
         self.handler.signals.log_record.connect(model.add)
         self.set_model(model)
         self.proxifier[0].modify(color_log, role=constants.BACKGROUND_ROLE)
         self.h_header = custom_widgets.FilterHeader(self)
+
+    def get_max_rows(self) -> int | None:
+        """Return the row limit (None: unlimited)."""
+        return self._max_rows
+
+    def set_max_rows(self, max_rows: int | None):
+        """Set the row limit (None: unlimited), dropping the oldest rows above it."""
+        if self._model is not None:
+            self._model.set_max_rows(max_rows)  # validates
+        elif max_rows is not None and max_rows < 1:
+            msg = f"max_rows must be at least 1 or None, got {max_rows}"
+            raise ValueError(msg)
+        self._max_rows = max_rows
 
 
 if __name__ == "__main__":
