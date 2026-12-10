@@ -54,7 +54,8 @@ class SliceColorValuesProxyModel(itemmodels.SliceIdentityProxyModel):
     model = MyModel()
     table = widgets.TableView()
     table.set_model(model)
-    table[:, :3].proxify.color_values(mode="all")
+    proxy = table.proxifier[:, :3].color_values()
+    proxy.set_color_mode("all")
     table.show()
     # or
     indexer = (slice(None), slice(None, 3))

@@ -72,7 +72,7 @@ class SliceCheckableProxyModel(itemmodels.SliceIdentityProxyModel):
     model = MyModel()
     table = widgets.TableView()
     table.set_model(model)
-    table.proxifier[::2, 2:].modify(xyz)
+    table.proxifier[::2, 2:].set_checkable(callback=print)
     table.show()
     # or
     indexer = (slice(None, None, 2), slice(2, None))

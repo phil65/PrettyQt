@@ -36,7 +36,7 @@ class SliceColorCategoriesProxyModel(itemmodels.SliceIdentityProxyModel):
     model = MyModel()
     table = widgets.TableView()
     table.set_model(model)
-    table[:, :3].proxify.color_categories()
+    table.proxifier[:, :3].color_categories()
     table.show()
     # or
     indexer = (slice(None), slice(None, 3))

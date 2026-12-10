@@ -18,10 +18,10 @@ class SliceChangeIconSizeProxyModel(itemmodels.SliceIdentityProxyModel):
     model = MyModel()
     table = widgets.TreeView()
     table.set_model(model)
-    table[0].proxify.change_icon_size(size=20)
+    table.proxifier[:, 0].change_icon_size(size=20)
     table.show()
     # or
-    proxy = itemmodels.SliceFilterProxyModel(indexer=0, size=20)
+    proxy = itemmodels.SliceChangeIconSizeProxyModel(indexer=0, size=20)
     proxy.set_source_model(model)
     table.set_model(proxy)
     table.show()
