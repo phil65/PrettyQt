@@ -1,9 +1,13 @@
-from collections.abc import Callable
 import dataclasses
 import logging
 import string
+from typing import TYPE_CHECKING, Any
 
 from prettyqt import constants, core
+
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 logger = logging.getLogger(__name__)
@@ -16,6 +20,19 @@ class ColumnMapping:
     flags: constants.ItemFlag | None = None
 
 
+class _ColumnFormatter(string.Formatter):
+    """str.format() whose positional fields are the texts of the source columns."""
+
+    def __init__(self, get_text: Callable[[int], str]):
+        super().__init__()
+        self._get_text = get_text
+
+    def get_value(self, key, args, kwargs):
+        if isinstance(key, int):
+            return self._get_text(key)
+        raise KeyError(key)
+
+
 class ColumnJoinerProxyModel(core.IdentityProxyModel):
     """Proxy model which joins the contents of several columns.
 
@@ -25,18 +42,21 @@ class ColumnJoinerProxyModel(core.IdentityProxyModel):
     The formatter must look like `{0} - {1}: {4}`.
     The format codes are then populated with the content of given columns,
     in this case it would be `{Text of column 0} - {Text of Column 1}: {Text of Column 4}`
+    (`str.format()` syntax, so format specs like `{0:>5}` work). Fields which are not
+    a source column are empty. A formatter can also be a callable which gets the
+    proxy index and returns the cell text.
 
     ### Example
 
     ```py
-    table.proxifier.join_columns(formatter="{0} - {2}", header="New column")
+    table.proxifier.add_column(formatter="{0} - {2}", header="New column")
     table.show()
     # or
     model = MyModel()
     proxy = ColumnJoinerProxyModel()
     proxy.set_source_model(model)
-    proxy.add_column(formatter="{0} - {2}", header="New column")
-    proxy.add_column(formatter="{4}: {5}", header="Another column")
+    proxy.add_mapping(formatter="{0} - {2}", header="New column")
+    proxy.add_mapping(formatter="{4}: {5}", header="Another column")
     table.set_model(proxy)
     table.show()
     ```
@@ -77,6 +97,25 @@ class ColumnJoinerProxyModel(core.IdentityProxyModel):
         self.mapping: list[ColumnMapping] = []
         super().__init__(*args, **kwargs)
 
+    def setSourceModel(self, model: core.QAbstractItemModel | None):
+        if (old := self.sourceModel()) is not None:
+            old.dataChanged.disconnect(self._on_source_data_changed)
+        super().setSourceModel(model)  # ty: ignore[invalid-argument-type]  # None unsets
+        if model is not None:
+            model.dataChanged.connect(self._on_source_data_changed)
+
+    def _on_source_data_changed(
+        self, top_left: core.ModelIndex, bottom_right: core.ModelIndex, roles=()
+    ):
+        """The joined columns may show any source column, so they change too."""
+        if not self.mapping or not top_left.isValid():
+            return
+        parent = self.mapFromSource(top_left.parent())
+        first = self.index(top_left.row(), self._source_column_count(), parent)
+        last = self.index(bottom_right.row(), self.columnCount() - 1, parent)
+        if first.isValid() and last.isValid():
+            self.dataChanged.emit(first, last, roles)
+
     def _source_column_count(self) -> int:
         source = self.sourceModel()
         return 0 if source is None else source.columnCount()
@@ -106,10 +145,24 @@ class ColumnJoinerProxyModel(core.IdentityProxyModel):
     # Indexes of the additional columns carry the internalId of the source index of
     # the same row (like QIdentityProxyModel indexes do), so parent() still works.
 
+    def rowCount(self, parent: core.ModelIndex | None = None) -> int:
+        parent = parent or core.ModelIndex()
+        if parent.isValid() and self.is_additional_column(parent.column()):
+            return 0
+        return super().rowCount(parent)
+
+    def hasChildren(self, parent: core.ModelIndex | None = None) -> bool:
+        parent = parent or core.ModelIndex()
+        if parent.isValid() and self.is_additional_column(parent.column()):
+            return False
+        return super().hasChildren(parent)
+
     def index(
         self, row: int, column: int = 0, parent: core.ModelIndex | None = None
     ) -> core.ModelIndex:
         parent = parent or core.ModelIndex()
+        if parent.isValid() and self.is_additional_column(parent.column()):
+            return core.ModelIndex()  # joined cells have no children
         if not self.is_additional_column(column):
             return super().index(row, column, parent)
         if not self.hasIndex(row, column, parent):
@@ -134,6 +187,8 @@ class ColumnJoinerProxyModel(core.IdentityProxyModel):
         return self.index(row, column, self._parent_index(idx))
 
     def _get_text(self, index: core.ModelIndex, column: int) -> str:
+        if not 0 <= column < self._source_column_count():
+            return ""  # missing column, or a joined one (would recurse)
         data = self.index(index.row(), column, self._parent_index(index)).data()
         return "" if data is None else str(data)
 
@@ -148,22 +203,22 @@ class ColumnJoinerProxyModel(core.IdentityProxyModel):
             return super().data(index, role)
         if role != constants.DISPLAY_ROLE:
             return None
-        formatter = self._get_mapping(index.column()).formatter
-        match formatter:
-            case str():
-                field_names = {
-                    field_name
-                    for _, field_name, _, _ in string.Formatter().parse(formatter)
-                    if field_name
-                }
-                for name in field_names:
-                    formatter = formatter.replace(
-                        f"{{{name}}}", self._get_text(index, int(name))
-                    )
-                return formatter
-            case Callable():
-                return formatter(index)
-        return None
+        return self._format(index, self._get_mapping(index.column()).formatter)
+
+    def _format(self, index: core.ModelIndex, formatter: str | Callable):
+        """Text of a joined cell. Never raises (fatal in data() on PyQt6)."""
+        if isinstance(formatter, str):
+            col_formatter = _ColumnFormatter(lambda col: self._get_text(index, col))
+            try:
+                return col_formatter.format(formatter)
+            except ValueError, KeyError, IndexError, AttributeError, TypeError:
+                logger.debug("Invalid formatter %r", formatter, exc_info=True)
+                return ""
+        try:
+            return formatter(index)
+        except Exception:
+            logger.exception("Formatter %r failed", formatter)
+            return None
 
     def setData(
         self,
@@ -193,13 +248,17 @@ class ColumnJoinerProxyModel(core.IdentityProxyModel):
         return super().mapToSource(proxy_index)
 
     def add_mapping(
-        self, header: str, formatter: str, flags: constants.ItemFlag | None = None
+        self,
+        header: str,
+        formatter: str | Callable[[core.ModelIndex], Any],
+        flags: constants.ItemFlag | None = None,
     ):
         """Add a new column to the table.
 
         Arguments:
             header: Label used for the section header.
-            formatter: String formatter (example "{0}: {1}")
+            formatter: String formatter (example "{0}: {1}"), or a callable which
+                       gets the proxy index and returns the cell text
             flags: ItemFlags for new column
         """
         col = self.columnCount()
