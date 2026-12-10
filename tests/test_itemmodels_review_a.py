@@ -6,6 +6,8 @@ SelectionMixin: editing, structure changes and persistent indexes.
 
 from typing import ClassVar
 
+import pytest
+
 from prettyqt import constants, core, itemmodels
 
 
@@ -108,3 +110,26 @@ def test_modelmixin_set_data_nested_emits_for_edited_index(qapp):
     assert top_left.row() == bottom_right.row() == 1
     assert top_left.parent() == parent
     assert bottom_right.parent() == parent
+
+
+def test_listmixin_add_items_position_out_of_range(qapp, qtmodeltester):
+    model = Flat([Item("a"), Item("b")])
+    qtmodeltester.check(model, force_py=False)
+    inserted = []
+    model.rowsAboutToBeInserted.connect(lambda _p, first, last: inserted.append(first))
+    model.add_items([Item("c")], position=10)
+    assert inserted == [2]
+    assert [i.name for i in model.items] == ["a", "b", "c"]
+    model.add_items([Item("d")], position=-10)
+    assert inserted == [2, 0]
+    assert [i.name for i in model.items] == ["d", "a", "b", "c"]
+
+
+def test_listmixin_setitem_out_of_range(qapp):
+    model = Flat([Item("a")])
+    with pytest.raises(IndexError):
+        model[5] = Item("x")
+    with pytest.raises(IndexError):
+        model[-5] = Item("x")
+    model[-1] = Item("z")
+    assert model.items[0].name == "z"

@@ -155,8 +155,8 @@ class ListMixin(_ListBase):
 
     def add_items(self, items: Iterable[Any], position: int | None = None):
         """Insert a list of items at given position (default: append)."""
-        if position is None:
-            position = len(self.items)
+        count = len(self.items)
+        position = count if position is None else min(max(position, 0), count)
         items = list(items)
         if not items:
             return items
@@ -212,6 +212,8 @@ class ListMixin(_ListBase):
             case int():
                 if row < 0:
                     row += len(self.items)
+                if not 0 <= row < len(self.items):
+                    raise IndexError(row)
                 self.setData(self.index(row, 0), value, role=constants.USER_ROLE)
             case _:
                 raise TypeError(row)
