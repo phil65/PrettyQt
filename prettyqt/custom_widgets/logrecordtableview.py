@@ -26,14 +26,34 @@ class LogRecordTableView(widgets.TableView):
         super().__init__(*args, **kwargs)
         self.set_selection_behavior("rows")
         self.handler = signallogger.SignalLogger()
-        core.CoreApplication.call_on_exit(lambda: logger.removeHandler(self.handler))
+        self._model: itemmodels.LogRecordModel | None = None
+        loggers: list[logging.Logger] = []
+        self._loggers = loggers
+        handler = self.handler
+
+        def detach():
+            for attached in loggers:
+                attached.removeHandler(handler)
+            loggers.clear()
+
+        # no reference to self here: the closures outlive the view
+        core.CoreApplication.call_on_exit(detach)
+        self.destroyed.connect(detach)
         self.setWordWrap(True)
 
-    def set_logger(self, logger, level=logging.DEBUG):
-        model = itemmodels.LogRecordModel(parent=self)
+    def set_logger(self, logger: logging.Logger, level=logging.DEBUG):
+        """Show the records of given logger (in a cleared table)."""
         logger.addHandler(self.handler)
-        self.handler.signals.log_record.connect(model.add)
+        if logger not in self._loggers:
+            self._loggers.append(logger)
         self.handler.setLevel(level)
+        if self._model is not None:
+            # the model, its color proxy and the filter header are set up already
+            self._model.set_list([])
+            return
+        model = itemmodels.LogRecordModel(parent=self)
+        self._model = model
+        self.handler.signals.log_record.connect(model.add)
         self.set_model(model)
         self.proxifier[0].modify(color_log, role=constants.BACKGROUND_ROLE)
         self.h_header = custom_widgets.FilterHeader(self)

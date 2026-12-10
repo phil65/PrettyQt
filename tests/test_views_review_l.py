@@ -170,3 +170,61 @@ def test_filterheader_clear_filters(qtbot):
     assert line.text() == ""
     assert num.lineedit.text() == ""
     assert view.model().rowCount() == 2  # noqa: PLR2004
+
+
+# --- QObjectHierarchyTreeView / LogRecordTableView: one filter chain ---
+
+
+def test_hierarchy_view_set_qobject_does_not_stack_proxies(qtbot):
+    view = custom_widgets.QObjectHierarchyTreeView()
+    qtbot.addWidget(view)
+    first = widgets.Widget(object_name="first")
+    second = widgets.Widget(object_name="second")
+    widgets.Label("child", parent=second)
+    view.set_qobject(first)
+    header = view.header()
+    view.set_qobject(second)
+    view.set_qobject(second)
+    assert view.header() is header
+    assert len(view.get_models(proxies_only=True)) == 1
+    model = view.model()
+    assert model.index(0, 0).data() == "Widget"
+    assert model.rowCount(model.index(0, 0)) == 1
+
+
+def test_logrecordtableview_set_logger_twice(qtbot):
+    import logging
+
+    view = custom_widgets.LogRecordTableView()
+    qtbot.addWidget(view)
+    log = logging.getLogger("prettyqt.test_views_review_l")
+    log.setLevel(logging.DEBUG)
+    try:
+        view.set_logger(log)
+        log.info("first")
+        view.set_logger(log)
+        log.info("second")
+        models = view.get_models()
+        assert len(models) == 3  # noqa: PLR2004  # filter, color proxy, log model
+        assert view.model().rowCount() == 1
+        assert view.model().index(0, 4).data() == "second"
+        assert log.handlers.count(view.handler) == 1
+        # the background color proxy is still in place
+        color = view.model().index(0, 0).data(constants.BACKGROUND_ROLE)
+        assert color is not None
+    finally:
+        log.removeHandler(view.handler)
+
+
+def test_logrecordtableview_detaches_from_its_loggers_when_deleted(qtbot):
+    import logging
+
+    host = widgets.Widget()
+    qtbot.addWidget(host)
+    view = custom_widgets.LogRecordTableView(parent=host)
+    log = logging.getLogger("prettyqt.test_views_review_l.deleted")
+    handler = view.handler
+    view.set_logger(log)
+    assert handler in log.handlers
+    delete_now(view)
+    assert handler not in log.handlers

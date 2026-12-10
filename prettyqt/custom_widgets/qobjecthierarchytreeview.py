@@ -27,11 +27,13 @@ class QObjectHierarchyTreeView(widgets.TreeView):
     def set_qobject(self, qobject: core.QObject):
         old = self.get_model(skip_proxies=True)
         model = itemmodels.WidgetHierarchyModel(qobject, parent=self)
+        # an installed FilterHeader puts its filter proxy on top of the new model
         self.set_model(model)
         # the hierarchy models watch the objects they show: drop the previous one
         if isinstance(old, itemmodels.WidgetHierarchyModel) and old.parent() is self:
             old.deleteLater()
-        self.h_header = custom_widgets.FilterHeader(self)
+        if not isinstance(self.header(), custom_widgets.FilterHeader):
+            self.h_header = custom_widgets.FilterHeader(self)
         self.expandAll()
 
 
