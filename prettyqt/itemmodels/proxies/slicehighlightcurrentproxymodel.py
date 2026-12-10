@@ -111,16 +111,21 @@ class SliceHighlightCurrentProxyModel(itemmodels.SliceIdentityProxyModel):
     model = MyModel()
     table = widgets.TableView()
     table.set_model(model)
-    table[:, :3].proxify.highlight_current(mode="all")
+    table.proxifier[:, :3].highlight_current(mode="all")
     table.show()
     # or
     indexer = (slice(None), slice(None, 3))
-    proxy = itemmodels.SliceFilterProxyModel(indexer=indexer)
+    proxy = itemmodels.SliceHighlightCurrentProxyModel(indexer=indexer, mode="all")
     proxy.set_source_model(model)
     table.set_model(proxy)
     table.selectionModel().currentChanged.connect(proxy.highlight_index)
     table.show()
     ```
+
+    `highlight_index` accepts indexes of this proxy, of its source model and of
+    proxies stacked on top of it (like a view's current index). An invalid index
+    clears the highlighting. The value to compare with is taken when the current
+    index changes.
     """
 
     ID = "highlight_current"
@@ -140,9 +145,18 @@ class SliceHighlightCurrentProxyModel(itemmodels.SliceIdentityProxyModel):
         self._highlight_color = colors.get_color(highlight_color).as_qt()
         super().__init__(**kwargs)
 
+    def _slice_roles(self) -> list[int]:
+        return [constants.BACKGROUND_ROLE]
+
+    def _refresh(self):
+        # highlighted cells can be anywhere in the slice; a dataChanged range makes
+        # views repaint their viewport, so child levels of trees are not walked.
+        self._emit_slice_data_changed(recursive=False)
+
     def set_highlight_color(self, color: datatypes.ColorType):
         """Set color used for highlighting cells."""
         self._highlight_color = colors.get_color(color).as_qt()
+        self._refresh()
 
     def get_highlight_color(self) -> QtGui.QColor:
         """Get color used for higlighting cells."""
@@ -151,63 +165,91 @@ class SliceHighlightCurrentProxyModel(itemmodels.SliceIdentityProxyModel):
     def set_highlight_mode(self, mode: HighlightModeStr):
         """Set highlight mode."""
         self._highlight_mode = mode
+        self._refresh()
 
     def get_highlight_mode(self) -> HighlightModeStr:
         """Get highlight mode."""
         return self._highlight_mode
 
-    def set_highlight_role(self, mode: constants.ItemDataRole):
-        """Set highlight mode."""
-        self._data_role = mode
+    def set_highlight_role(self, role: constants.ItemDataRole):
+        """Set the role whose value is compared."""
+        self._data_role = role
+        self._refresh()
 
     def get_highlight_role(self) -> constants.ItemDataRole:
-        """Get highlight mode."""
+        """Get the role whose value is compared."""
         return self._data_role
 
     def set_highlight_column(self, column: int):
-        with self.change_layout():
-            self._current_column = column
+        self._current_column = column
+        self._refresh()
 
     def get_highlight_column(self) -> int | None:
         return self._current_column
 
     def set_highlight_row(self, row: int):
-        with self.change_layout():
-            self._current_row = row
+        self._current_row = row
+        self._refresh()
 
     def get_highlight_row(self) -> int | None:
         return self._current_row
 
     def set_current_value(self, value):
-        with self.change_layout():
-            self._current_value = value
+        self._current_value = value
+        self._refresh()
+
+    def _to_own_index(self, index: core.ModelIndex) -> core.ModelIndex:
+        """Map an index of a proxy on top of us or of our source to our index."""
+        model = index.model()
+        # an index of a proxy (chain) on top of this one
+        while index.isValid() and model is not self:
+            if not isinstance(model, core.QAbstractProxyModel):
+                break
+            index = model.mapToSource(index)
+            model = index.model()
+        if not index.isValid() or model is self:
+            return index
+        if model is self.sourceModel():
+            return self.mapFromSource(index)
+        return core.ModelIndex()
 
     def highlight_index(self, index: core.ModelIndex):
-        with self.change_layout():
-            self._current_value = index.data(self._data_role)  # super().data(index, role)
+        """Highlight cells with the same value as given index (invalid: clear)."""
+        index = self._to_own_index(index)
+        if index.isValid():
+            self._current_value = super().data(index, self._data_role)
             self._current_row = index.row()
             self._current_column = index.column()
+        else:
+            self._current_value = ...  # Sentinel value
+            self._current_row = None
+            self._current_column = None
+        self._refresh()
+
+    def _is_highlighted(self, index: core.ModelIndex) -> bool:
+        match self._highlight_mode:
+            case "column" if index.column() != self._current_column:
+                return False
+            case "row" if index.row() != self._current_row:
+                return False
+            case "column" | "row" | "all":
+                pass
+            case _:
+                return False
+        if self._current_value is ... or not self.indexer_contains(index):
+            return False
+        try:
+            return bool(super().data(index, self._data_role) == self._current_value)
+        except Exception:  # noqa: BLE001
+            # comparing exotic values (arrays) can raise, fatal in data() on PyQt6.
+            return False
 
     def data(
         self,
         index: core.ModelIndex,
         role: constants.ItemDataRole = constants.DISPLAY_ROLE,
     ):
-        if (
-            role == constants.BACKGROUND_ROLE
-            and super().data(index, self._data_role) == self._current_value
-            and self.indexer_contains(index)
-            and (
-                (
-                    self._highlight_mode == "column"
-                    and index.column() == self._current_column
-                )
-                or (
-                    (self._highlight_mode == "row" and (index.row() == self._current_row))
-                    or self._highlight_mode == "all"
-                )
-            )
-        ):
+        if role == constants.BACKGROUND_ROLE and self._is_highlighted(index):
             return self._highlight_color
         return super().data(index, role)
 

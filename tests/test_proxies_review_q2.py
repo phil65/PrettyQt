@@ -309,3 +309,87 @@ def test_map_role_via_proxifier_follows_source_changes(qtbot):
     calls = record_data_changed(proxy)
     source.item(0, 0).setData("u", constants.USER_ROLE)
     assert (None, 0, 0, 0, 0, role_ints(constants.DISPLAY_ROLE)) in calls
+
+
+# SliceHighlightCurrentProxyModel
+
+
+def make_highlight_source() -> gui.StandardItemModel:
+    return gui.StandardItemModel.from_dict(
+        dict(a=["x", "y", "x"], b=["x", None, "y"], c=["y", "x", None])
+    )
+
+
+def highlighted(proxy) -> list[tuple[int, int]]:
+    return [
+        (row, col)
+        for row in range(proxy.rowCount())
+        for col in range(proxy.columnCount())
+        if proxy.index(row, col).data(constants.BACKGROUND_ROLE) is not None
+    ]
+
+
+def test_highlight_invalid_index_clears_highlighting():
+    source = make_highlight_source()
+    proxy = itemmodels.SliceHighlightCurrentProxyModel(mode="all")
+    proxy.setSourceModel(source)
+    proxy.highlight_index(proxy.index(0, 0))
+    assert highlighted(proxy) == [(0, 0), (0, 1), (1, 2), (2, 0)]
+    proxy.highlight_index(core.ModelIndex())
+    # used to highlight all cells without data (value None)
+    assert highlighted(proxy) == []
+
+
+def test_highlight_maps_indexes_of_proxies_on_top_and_of_the_source():
+    source = make_highlight_source()
+    proxy = itemmodels.SliceHighlightCurrentProxyModel(mode="column")
+    proxy.setSourceModel(source)
+    top = core.SortFilterProxyModel()
+    top.setSourceModel(proxy)
+    top.sort(0, constants.DESCENDING)  # rows: y, x, x
+    proxy.highlight_index(top.index(0, 1))  # source row 1, column b: None
+    assert proxy.get_highlight_row() == 1
+    assert proxy.get_highlight_column() == 1
+    assert highlighted(proxy) == [(1, 1)]
+    proxy.highlight_index(source.index(2, 0))
+    assert highlighted(proxy) == [(0, 0), (2, 0)]
+
+
+def test_highlight_changes_emit_background_data_changed_not_layout_changes():
+    source = make_highlight_source()
+    proxy = itemmodels.SliceHighlightCurrentProxyModel(indexer=(slice(None), 1))
+    proxy.setSourceModel(source)
+    calls = record_data_changed(proxy)
+    layouts = []
+    proxy.layoutChanged.connect(lambda *args: layouts.append(True))
+    expected = (None, 0, 1, 2, 1, role_ints(constants.BACKGROUND_ROLE))
+    proxy.highlight_index(proxy.index(0, 1))
+    assert highlighted(proxy) == [(0, 1)]
+    proxy.set_highlight_color("blue")
+    assert proxy.index(0, 1).data(constants.BACKGROUND_ROLE).name() == "#0000ff"
+    proxy.set_highlight_mode("all")
+    proxy.set_highlight_role(constants.EDIT_ROLE)
+    proxy.set_highlight_column(0)
+    proxy.set_highlight_row(0)
+    proxy.set_current_value("y")
+    assert highlighted(proxy) == [(2, 1)]
+    assert calls == [expected] * 7
+    assert layouts == []
+    calls.clear()
+    proxy.set_column_slice(2)
+    assert calls == [(None, 0, 1, 2, 2, role_ints(constants.BACKGROUND_ROLE))]
+    assert highlighted(proxy) == [(0, 2)]
+
+
+def test_highlight_current_via_proxifier_follows_the_view(qtbot):
+    from prettyqt import widgets
+
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    source = make_highlight_source()
+    view.set_model(source)
+    proxy = view.proxifier[:, ::2].highlight_current(mode="column")
+    view.setCurrentIndex(view.model().index(0, 0))
+    assert highlighted(proxy) == [(0, 0), (2, 0)]
+    view.setCurrentIndex(view.model().index(1, 1))  # column b is not in the slice
+    assert highlighted(proxy) == []
