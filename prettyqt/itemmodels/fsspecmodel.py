@@ -522,10 +522,34 @@ class FSSpecTreeModel(
     def _has_children(self, item: FSSpecTreeModel.TreeItem) -> bool:
         return self.is_dir_info(item.obj)
 
+    def canFetchMore(self, parent: core.ModelIndex | None = None) -> bool:
+        parent = parent or core.ModelIndex()
+        if not super().canFetchMore(parent):
+            return False
+        # fs.ls() on a file lists the file itself
+        return self._has_children(self.data_by_index(parent))
+
+    def fetchMore(self, parent: core.ModelIndex | None = None):
+        parent = parent or core.ModelIndex()
+        if not self.canFetchMore(parent):
+            return
+        item = self.data_by_index(parent)
+        items = self._fetch_object_children(item)
+        # mark as fetched before the signals, so that slots don't fetch again.
+        item.children_fetched = True
+        if items:
+            first = len(item.children)
+            with self.insert_rows(first, first + len(items) - 1, parent):
+                item.insert_children(first, items)
+        # like QFileSystemModel: emitted once the rows are in.
+        self.directoryLoaded.emit(item.obj["name"])
+
     def _fetch_object_children(
         self, item: FSSpecTreeModel.TreeItem
     ) -> list[FSSpecTreeModel.TreeItem]:
         path = item.obj["name"]
+        if not self.is_dir_info(item.obj):
+            return []
         try:
             children = self.fs.ls(path, detail=True)
         except OSError, NotImplementedError:
@@ -547,7 +571,6 @@ class FSSpecTreeModel(
                 case None:
                     info["_disabled"] = True
             items.append(self.TreeItem(obj=info))
-        self.directoryLoaded.emit(path)
         return self._sorted(items)
 
     def flags(self, index: core.ModelIndex) -> constants.ItemFlag:
@@ -558,7 +581,9 @@ class FSSpecTreeModel(
         if item.obj.get("_disabled"):
             return flags & ~constants.IS_ENABLED
         flags |= constants.DRAG_ENABLED
-        if not self._read_only and self.is_dir_info(item.obj):
+        if not self.is_dir_info(item.obj):
+            return flags | constants.NO_CHILDREN
+        if not self._read_only:
             flags |= constants.DROP_ENABLED
         return flags
 
@@ -727,7 +752,7 @@ class FSSpecTreeModel(
 
     def setRootPath(self, path: str | os.PathLike[str] | None) -> core.ModelIndex:
         self.root = os.fspath(path) if path else self.fs.root_marker
-        self.set_root_item(self._get_info(self.root))
+        self._reset_root(self._get_info(self.root))
         self.rootPathChanged.emit(self.root)
         return self.index(0, 0) if self._show_root else core.ModelIndex()
 
@@ -832,7 +857,13 @@ class FSSpecTreeModel(
     def _apply_filters(self):
         # only rebuild once initialized.
         if hasattr(self, "_attr_cols"):
-            self.set_root_item(self.inspected_item.obj)
+            self._reset_root(self.inspected_item.obj)
+
+    def _reset_root(self, info: dict[str, Any]):
+        self.set_root_item(info)
+        # without show_root, the reset already fetched the root folder.
+        if self.inspected_item.children_fetched:
+            self.directoryLoaded.emit(info["name"])
 
     readOnly = core.Property(  # noqa: N815
         bool,
