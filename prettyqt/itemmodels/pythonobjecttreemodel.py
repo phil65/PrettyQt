@@ -1,9 +1,12 @@
+import builtins
 from collections.abc import Mapping
 import contextlib
 from difflib import SequenceMatcher
 import inspect
+from itertools import islice
 import logging
 import pprint
+import reprlib
 from typing import TYPE_CHECKING, ClassVar
 
 from prettyqt import constants, core, gui, itemmodels
@@ -46,6 +49,152 @@ def _safe_text(func: Callable[[object], str], obj: object) -> str:
         return func(obj)
     except Exception as e:  # noqa: BLE001
         return f"<{type(e).__name__}: {e}>"
+
+
+#: Maximum length of the Str / Repr / Pretty print texts.
+MAX_TEXT_LENGTH = 1000
+_FILL = "..."
+
+
+def _cut(text: str, max_length: int) -> str:
+    """Cut text to max_length characters, marking the cut with an ellipsis."""
+    if len(text) <= max_length:
+        return text
+    return text[: max(max_length - len(_FILL), 0)] + _FILL
+
+
+class _BoundedRepr(reprlib.Repr):
+    """A reprlib.Repr for display texts of arbitrary objects.
+
+    Stops producing element reprs once about max_length characters are built, so the
+    repr of a huge container stays cheap. Containers show their own order (no
+    sorting of dicts and sets), a raising __repr__ shows the exception.
+    """
+
+    def __init__(self, max_length: int = MAX_TEXT_LENGTH, indent: int | None = None):
+        super().__init__(
+            maxlevel=6,
+            maxtuple=100,
+            maxlist=100,
+            maxarray=100,
+            maxdict=50,
+            maxset=100,
+            maxfrozenset=100,
+            maxdeque=100,
+            maxstring=max_length,
+            maxlong=max_length,
+            maxother=max_length,
+            fillvalue=_FILL,
+            indent=indent,
+        )
+        self.max_length = max_length
+        self._budget = max_length
+
+    def repr(self, x) -> str:
+        self._budget = self.max_length
+        return _cut(super().repr(x), self.max_length)
+
+    def repr1(self, x, level: int) -> str:
+        if self._budget <= 0:
+            return self.fillvalue
+        text = super().repr1(x, level)
+        self._budget -= len(text) + 2
+        return text
+
+    def _join_pieces(self, pieces: list[str], level: int) -> str:
+        if self.indent is None:
+            return ", ".join(pieces)
+        if not pieces:
+            return ""
+        indent = " " * self.indent if isinstance(self.indent, int) else self.indent
+        sep = ",\n" + (self.maxlevel - level + 1) * indent
+        return sep.join(("", *pieces, ""))[1 : -len(indent) or None]
+
+    def _bounded_iterable(
+        self, x, level: int, left: str, right: str, maxiter: int, trail: str = ""
+    ) -> str:
+        """Like reprlib's iterable repr, but stops when the length budget is used."""
+        n = len(x)
+        if level <= 0 and n:
+            return left + self.fillvalue + right
+        pieces = []
+        for elem in islice(x, maxiter):
+            if self._budget <= 0:
+                break
+            pieces.append(self.repr1(elem, level - 1))
+        if len(pieces) < n:
+            pieces.append(self.fillvalue)
+        if n == 1 and trail and self.indent is None:
+            right = trail + right
+        return left + self._join_pieces(pieces, level) + right
+
+    def repr_tuple(self, x, level: int) -> str:
+        return self._bounded_iterable(x, level, "(", ")", self.maxtuple, ",")
+
+    def repr_list(self, x, level: int) -> str:
+        return self._bounded_iterable(x, level, "[", "]", self.maxlist)
+
+    def repr_deque(self, x, level: int) -> str:
+        return self._bounded_iterable(x, level, "deque([", "])", self.maxdeque)
+
+    def repr_set(self, x, level: int) -> str:
+        # in iteration order: sorting would touch every element
+        if not x:
+            return "set()"
+        return self._bounded_iterable(x, level, "{", "}", self.maxset)
+
+    def repr_frozenset(self, x, level: int) -> str:
+        if not x:
+            return "frozenset()"
+        return self._bounded_iterable(x, level, "frozenset({", "})", self.maxfrozenset)
+
+    def repr_dict(self, x, level: int) -> str:
+        # in insertion order, like repr(): sorting would touch every key
+        if not x:
+            return "{}"
+        if level <= 0:
+            return "{" + self.fillvalue + "}"
+        pieces = []
+        for key, value in islice(x.items(), self.maxdict):
+            if self._budget <= 0:
+                break
+            pieces.append(f"{self.repr1(key, level - 1)}: {self.repr1(value, level - 1)}")
+        if len(pieces) < len(x):
+            pieces.append(self.fillvalue)
+        return "{" + self._join_pieces(pieces, level) + "}"
+
+    def repr_instance(self, x, level: int) -> str:
+        text = _safe_text(builtins.repr, x)
+        if len(text) > self.maxother:
+            i = max(0, (self.maxother - len(_FILL)) // 2)
+            j = max(0, self.maxother - len(_FILL) - i)
+            text = text[:i] + self.fillvalue + text[len(text) - j :]
+        return text
+
+
+def _bounded_repr(obj: object, max_length: int = MAX_TEXT_LENGTH) -> str:
+    """repr() cut to max_length; containers are not formatted beyond that."""
+    return _safe_text(_BoundedRepr(max_length).repr, obj)
+
+
+def _bounded_str(obj: object, max_length: int = MAX_TEXT_LENGTH) -> str:
+    """str() cut to max_length; containers are not formatted beyond that."""
+    if type(obj) is str:
+        return _cut(obj, max_length)
+    if type(obj).__str__ is object.__str__:  # str() is repr()
+        return _bounded_repr(obj, max_length)
+    return _cut(_safe_text(str, obj), max_length)
+
+
+def _bounded_pformat(obj: object, max_length: int = MAX_TEXT_LENGTH, indent: int = 4):
+    """pprint.pformat for objects with a short repr, an indented bounded repr else."""
+    text = _bounded_repr(obj, max_length)
+    if _FILL in text:  # truncated (or contains "..."): pformat could be huge
+        return _safe_text(_BoundedRepr(max_length, indent=indent).repr, obj)
+    try:
+        return _cut(pprint.PrettyPrinter(indent=indent).pformat(obj), max_length)
+    except Exception:  # noqa: BLE001
+        return text  # shows which element's repr raises
 
 
 def _get_members(obj: object) -> list[tuple[str, object]]:
@@ -124,22 +273,24 @@ class StrColumn(itemmodels.ColumnItem):
     name = "Str"
     doc = "The string representation of the object using the str() function."
     # line_wrap = "boundary_or_anywhere"
+    max_length = MAX_TEXT_LENGTH
 
     def get_data(self, item, role: constants.ItemDataRole = constants.DISPLAY_ROLE):
         match role:
             case constants.DISPLAY_ROLE:
-                return _safe_text(str, item.obj)
+                return _bounded_str(item.obj, self.max_length)
 
 
 class ReprColumn(itemmodels.ColumnItem):
     name = "Repr"
     doc = "The string representation of the object using the repr() function."
     # line_wrap = "boundary_or_anywhere"
+    max_length = MAX_TEXT_LENGTH
 
     def get_data(self, item, role: constants.ItemDataRole = constants.DISPLAY_ROLE):
         match role:
             case constants.DISPLAY_ROLE:
-                return _safe_text(repr, item.obj)
+                return _bounded_repr(item.obj, self.max_length)
 
 
 class TypeColumn(itemmodels.ColumnItem):
@@ -241,12 +392,12 @@ class PrettyPrintColumn(itemmodels.ColumnItem):
     name = "Pretty print"
     doc = "Pretty printed representation of the object using the pprint module."
     indent = 4
+    max_length = MAX_TEXT_LENGTH
 
     def get_data(self, item, role: constants.ItemDataRole = constants.DISPLAY_ROLE):
         match role:
             case constants.DISPLAY_ROLE:
-                prettyprinter = pprint.PrettyPrinter(indent=self.indent)
-                return _safe_text(prettyprinter.pformat, item.obj)
+                return _bounded_pformat(item.obj, self.max_length, self.indent)
 
 
 class DocStringColumn(itemmodels.ColumnItem):

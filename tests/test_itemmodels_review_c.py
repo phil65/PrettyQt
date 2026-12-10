@@ -567,3 +567,74 @@ def test_lxml_set_root_item_replaces_the_tree(qapp):
     [z] = model.get_indexes_from_xpath("y/z")
     assert z.data() == "z"
     assert z.parent().parent() == model.index(0, 0)
+
+
+# PythonObjectTreeModel: bounded Str / Repr / Pretty print
+
+
+class _CountingRepr:
+    calls = 0
+
+    def __repr__(self):
+        type(self).calls += 1
+        return "C"
+
+
+def _pyobj_text(value, column):
+    model = itemmodels.PythonObjectTreeModel({"v": value})
+    if column == "Pretty print":
+        col = itemmodels.pythonobjecttreemodel.PrettyPrintColumn(model)
+        return col.get_data(
+            model.data_by_index(model.index(0, 0)), constants.DISPLAY_ROLE
+        )
+    return model.index(0, _column(model, column)).data()
+
+
+@pytest.mark.parametrize("column", ["Str", "Repr", "Pretty print"])
+def test_pyobj_text_columns_are_bounded(qapp, column):
+    from prettyqt.itemmodels.pythonobjecttreemodel import MAX_TEXT_LENGTH
+
+    big_list = list(range(1_000_000))
+    text = _pyobj_text(big_list, column)
+    assert len(text) <= MAX_TEXT_LENGTH
+    assert "".join(text.split()).startswith("[0,1,2,")
+    assert "..." in text
+    nested = [[list(range(1000)) for _ in range(100)] for _ in range(100)]
+    assert len(_pyobj_text(nested, column)) <= MAX_TEXT_LENGTH
+    big_str = "x" * 1_000_000
+    text = _pyobj_text(big_str, column)
+    assert len(text) <= MAX_TEXT_LENGTH
+    assert text.lstrip("'").startswith("xxx")
+    # the elements' reprs are not all built
+    _CountingRepr.calls = 0
+    _pyobj_text([_CountingRepr() for _ in range(100_000)], column)
+    assert _CountingRepr.calls < 1000  # noqa: PLR2004
+
+
+@pytest.mark.parametrize("column", ["Str", "Repr", "Pretty print"])
+def test_pyobj_text_columns_keep_small_values(qapp, column):
+    import pprint
+
+    values = [
+        {"b": 1, "a": [1, 2, (3,)], "c": {4}},  # insertion order, not sorted
+        "text",
+        12345,
+        frozenset({1}),
+        _func,
+    ]
+    for value in values:
+        match column:
+            case "Str":
+                expected = str(value)
+            case "Repr":
+                expected = repr(value)
+            case _:
+                expected = pprint.pformat(value, indent=4)
+        assert _pyobj_text(value, column) == expected
+
+
+@pytest.mark.parametrize("column", ["Str", "Repr", "Pretty print"])
+def test_pyobj_raising_repr_inside_a_container(qapp, column):
+    text = _pyobj_text([1, _RaisingRepr(), 2], column)
+    assert "ValueError" in text
+    assert text.startswith("[1, ")
