@@ -2,7 +2,7 @@ from collections.abc import Mapping, MutableMapping, MutableSequence
 from dataclasses import dataclass
 from typing import Any, ClassVar
 
-from prettyqt import constants, itemmodels
+from prettyqt import constants, core, itemmodels
 
 
 class NameColumn(itemmodels.ColumnItem):
@@ -29,22 +29,21 @@ class ValueColumn(itemmodels.ColumnItem):
 
     def get_flags(self, tree_item):
         flags = super().get_flags(tree_item)
-        if _is_container(tree_item.obj.value):
+        if not _is_editable(tree_item):
             return flags & ~constants.IS_EDITABLE
         return flags
 
     def set_data(self, item, value, role):
         match role:
-            case constants.EDIT_ROLE:
+            case constants.EDIT_ROLE if _is_editable(item):
                 # write through to the original data structure
-                parent = item.parent_item
-                container = parent.obj.value if parent and parent.obj else None
-                if isinstance(container, MutableMapping | MutableSequence):
+                container = _parent_container(item)
+                if container is not None:
                     container[item.obj.key] = value
-                elif container is not None:  # immutable container (tuple, ...)
-                    return False
                 item.obj.value = value
                 item.obj.typ = type(value)
+                # a container gets its children fetched again.
+                item.children_fetched = False
                 return True
         return False
 
@@ -61,6 +60,20 @@ class TypeColumn(itemmodels.ColumnItem):
 
 def _is_container(value: Any) -> bool:
     return isinstance(value, Mapping | list | tuple | set | frozenset)
+
+
+def _parent_container(item) -> Any:
+    """Return the container holding the item's value (None for the top item)."""
+    parent = item.parent_item
+    return parent.obj.value if parent is not None and parent.obj is not None else None
+
+
+def _is_editable(item) -> bool:
+    """Leaves in mutable containers (or a top-level leaf) can be edited."""
+    if _is_container(item.obj.value):
+        return False
+    container = _parent_container(item)
+    return container is None or isinstance(container, MutableMapping | MutableSequence)
 
 
 @dataclass
@@ -90,6 +103,29 @@ class JsonModel(itemmodels.ColumnItemModel):
     @classmethod
     def supports(cls, instance) -> bool:
         return isinstance(instance, Mapping)
+
+    def set_root_item(self, obj: Any):
+        """Set new data to display. Resets the model."""
+        if not isinstance(obj, JsonItem):
+            obj = JsonItem(key="", value=obj, typ=type(obj))
+        super().set_root_item(obj)
+
+    def setData(
+        self,
+        index: core.ModelIndex,
+        value: Any,
+        role: constants.ItemDataRole = constants.EDIT_ROLE,
+    ) -> bool:
+        if not super().setData(index, value, role):
+            return False
+        # the type column changes too, and the parents show the container's repr.
+        last = self.columnCount() - 1
+        self.dataChanged.emit(index.siblingAtColumn(0), index.siblingAtColumn(last))
+        parent = index.parent()
+        while parent.isValid():
+            self.dataChanged.emit(parent.siblingAtColumn(1), parent.siblingAtColumn(last))
+            parent = parent.parent()
+        return True
 
     def _has_children(self, item: JsonModel.TreeItem) -> bool:
         return _is_container(item.obj.value) and bool(item.obj.value)

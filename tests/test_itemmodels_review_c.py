@@ -80,3 +80,83 @@ def test_pyobj_raising_property_keeps_other_members(qapp):
     assert "ok" in names
     assert "boom" in names
     assert "__class__" in names
+
+
+# JsonModel
+
+
+def _json_model(data):
+    model = itemmodels.JsonModel(data)
+    root = model.index(0, 0)
+    model.fetchMore(root)
+    return model, root
+
+
+def test_json_items_of_immutable_containers_are_not_editable(qapp):
+    model, root = _json_model({"t": (1, 2), "s": frozenset({3}), "l": [4]})
+    for row in range(3):
+        container = model.index(row, 0, root)
+        model.fetchMore(container)
+        child = model.index(0, 1, container)
+        editable = bool(model.flags(child) & constants.IS_EDITABLE)
+        assert editable == (container.data() == "l"), container.data()
+        assert model.setData(child, 9) == editable
+
+
+def test_json_setdata_refuses_non_editable_values(qapp):
+    data = {"a": [1, 2]}
+    model, root = _json_model(data)
+    a_value = model.index(0, 1, root)
+    assert not model.flags(a_value) & constants.IS_EDITABLE
+    assert not model.setData(a_value, 5)
+    assert not model.setData(model.index(0, 1), 5)  # the root dict
+    assert not model.setData(model.index(0, 0, root), "renamed")  # the key column
+    assert data == {"a": [1, 2]}
+
+
+def test_json_setdata_updates_row_and_ancestors(qapp, qtbot):
+    data = {"a": [1, 2]}
+    model, root = _json_model(data)
+    a = model.index(0, 0, root)
+    model.fetchMore(a)
+    value = model.index(1, 1, a)
+    changed = []
+    model.dataChanged.connect(lambda tl, br, *_: changed.append((tl, br)))
+    assert model.setData(value, "x")
+    assert data == {"a": [1, "x"]}
+    assert model.index(1, 2, a).data() == repr(str)
+    # the row (value and type column) and the parents' value cells (their repr) change
+    covered = {
+        (tl.parent(), row, col)
+        for tl, br in changed
+        for row in range(tl.row(), br.row() + 1)
+        for col in range(tl.column(), br.column() + 1)
+    }
+    assert (a, 1, 1) in covered
+    assert (a, 1, 2) in covered
+    assert (root, 0, 1) in covered
+    assert (model.index(0, 0).parent(), 0, 1) in covered
+    assert model.index(0, 1, root).data() == repr([1, "x"])
+
+
+def test_json_value_replaced_by_container_gets_children(qapp):
+    data = {"a": 1}
+    model, root = _json_model(data)
+    a = model.index(0, 0, root)
+    model.fetchMore(a)  # a view or dump_model may "fetch" a leaf
+    assert not model.hasChildren(a)
+    assert model.setData(model.index(0, 1, root), [5, 6])
+    assert model.hasChildren(a)
+    if model.canFetchMore(a):
+        model.fetchMore(a)
+    assert model.rowCount(a) == 2  # noqa: PLR2004
+    assert model.index(1, 1, a).data() == "6"
+
+
+def test_json_set_root_item_takes_plain_data(qapp):
+    model = itemmodels.JsonModel({"a": 1})
+    model.set_root_item({"b": [1, 2]})
+    root = model.index(0, 0)
+    model.fetchMore(root)
+    assert model.index(0, 0, root).data() == "b"
+    assert model.index(0, 1, root).data() == "[1, 2]"
