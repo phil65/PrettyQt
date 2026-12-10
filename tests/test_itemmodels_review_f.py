@@ -6,7 +6,7 @@ WidgetsDetailsModel and ModelIndexModel.
 
 import pytest
 
-from prettyqt import constants, core, itemmodels, widgets
+from prettyqt import constants, core, gui, itemmodels, widgets
 from prettyqt.qt import QtCore
 
 
@@ -200,3 +200,60 @@ def test_widgetsdetails_empty(qapp, qtmodeltester):
     assert model.rowCount() == 0
     assert model.columnCount() == 0
     qtmodeltester.check(model, force_py=True)
+
+
+# ModelIndexModel
+
+
+def make_source():
+    source = gui.StandardItemModel()
+    for text in "abc":
+        source.appendRow(gui.StandardItem(text))
+    return source
+
+
+def test_modelindex_persistent_setdata(qapp):
+    source = make_source()
+    model = itemmodels.ModelIndexModel([QtCore.QPersistentModelIndex(source.index(1, 0))])
+    edit_col = column_of(model, "Edit role")
+    assert model.flags(model.index(0, edit_col)) & constants.IS_EDITABLE
+    assert model.setData(model.index(0, edit_col), "X")
+    assert source.index(1, 0).data() == "X"
+    # the persistent index follows its row
+    source.removeRow(0)
+    assert model.index(0, edit_col).data(constants.EDIT_ROLE) == "X"
+    assert model.index(0, 1).data() == "0"
+
+
+def test_modelindex_supports_persistent(qapp):
+    source = make_source()
+    assert itemmodels.ModelIndexModel.supports([
+        QtCore.QPersistentModelIndex(source.index(0, 0))
+    ])
+
+
+@pytest.mark.parametrize("how", ["remove_row", "delete_model"])
+def test_modelindex_source_gone(qapp, how):
+    source = make_source()
+    model = itemmodels.ModelIndexModel([QtCore.QPersistentModelIndex(source.index(1, 0))])
+    if how == "remove_row":
+        source.removeRow(1)
+    else:
+        delete_now(source)
+    read_all(model)
+    edit_col = column_of(model, "Edit role")
+    assert model.index(0, 1).data() == "-1"
+    assert not model.flags(model.index(0, edit_col)) & constants.IS_EDITABLE
+    assert not model.setData(model.index(0, edit_col), "X")
+    model.set_use_model_roles(True)
+    read_all(model)
+
+
+def test_modelindex_header_out_of_range(qapp):
+    source = make_source()
+    model = itemmodels.ModelIndexModel([source.index(0, 0)])
+    assert model.headerData(-1, constants.HORIZONTAL) is None
+    assert model.headerData(model.columnCount(), constants.HORIZONTAL) is None
+    assert model.headerData(0, constants.VERTICAL) == "0"
+    assert model.headerData(1, constants.VERTICAL) is None
+    assert model.headerData(-1, constants.VERTICAL) is None
