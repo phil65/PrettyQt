@@ -149,3 +149,22 @@ def test_data_changed_only_on_success(qapp, qtbot, kind, flavour):
         assert model.setData(idx("i"), 3)
     with qtbot.assert_not_emitted(model.dataChanged):
         assert not model.setData(idx("i"), "abc")
+
+
+@pytest.mark.parametrize("kind", ["rows", "fields"])
+def test_attrs_frozen_field_is_read_only(qapp, kind):
+    @attrs.define
+    class Item:
+        a: int = attrs.field(default=1, on_setattr=attrs.setters.frozen)
+        b: int = 2
+
+    item = Item()
+    if kind == "rows":
+        model = AttrsModel([item])
+        a, b = model.index(0, 0), model.index(0, 1)
+    else:
+        model = AttrsFieldsModel(item)
+        a, b = model.index(0, 0), model.index(1, 0)
+    assert not model.flags(a) & constants.IS_EDITABLE
+    assert not model.setData(a, 5)
+    assert model.flags(b) & constants.IS_EDITABLE

@@ -34,6 +34,11 @@ class AttrsModel(itemmodels.BaseDataclassModel):
     def _is_frozen(self) -> bool:
         return _make._has_frozen_base_class(self.Class)
 
+    def _is_writable(self, instance, field_name: str, value) -> bool:
+        # fields with on_setattr=attrs.setters.frozen can't be set either.
+        frozen_field = self._fields[field_name].on_setattr is attrs.setters.frozen
+        return not (self._is_frozen() or frozen_field)
+
 
 if __name__ == "__main__":
     from prettyqt import widgets

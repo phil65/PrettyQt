@@ -93,11 +93,9 @@ class AttrsFieldsModel(itemmodels.BaseFieldsModel):
         return None
 
     def _is_writable(self, field_name: str) -> bool:
-        # return all(
-        #     base_cls.__setattr__ is not attr._make._frozen_setattrs
-        #     for base_cls in type(self._instance).__bases__
-        # )
-        return not _make._has_frozen_base_class(type(self._instance))
+        # fields with on_setattr=attrs.setters.frozen can't be set either.
+        frozen_field = self._fields[field_name].on_setattr is attrs.setters.frozen
+        return not (_make._has_frozen_base_class(type(self._instance)) or frozen_field)
 
     def flags(self, index: core.ModelIndex) -> constants.ItemFlag:
         # the metadata checkboxes are read-only, show them disabled.
