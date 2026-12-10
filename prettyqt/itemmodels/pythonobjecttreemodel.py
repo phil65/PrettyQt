@@ -40,6 +40,40 @@ TYPE_CHECK: dict[Callable, str] = {
 }
 
 
+def _safe_text(func: Callable[[object], str], obj: object) -> str:
+    """Call a str()-like function, show an exception instead of raising it."""
+    try:
+        return func(obj)
+    except Exception as e:  # noqa: BLE001
+        return f"<{type(e).__name__}: {e}>"
+
+
+def _get_members(obj: object) -> list[tuple[str, object]]:
+    """Like inspect.getmembers, but an attribute raising an error keeps the others.
+
+    The attribute is listed with the exception as its value.
+    """
+    try:
+        return inspect.getmembers(obj)
+    except Exception:  # noqa: BLE001
+        logger.debug("could not get members of %r, falling back to dir()", obj)
+    try:
+        names = dir(obj)
+    except Exception:  # noqa: BLE001
+        logger.debug("could not get members of %r", obj)
+        return []
+    members = []
+    for name in names:
+        try:
+            value = getattr(obj, name)
+        except AttributeError:
+            continue
+        except Exception as e:  # noqa: BLE001
+            value = e
+        members.append((name, value))
+    return members
+
+
 class NameColumn(itemmodels.ColumnItem):
     name = "Name"
     doc = "The name of the object."
@@ -94,7 +128,7 @@ class StrColumn(itemmodels.ColumnItem):
     def get_data(self, item, role: constants.ItemDataRole = constants.DISPLAY_ROLE):
         match role:
             case constants.DISPLAY_ROLE:
-                return str(item.obj)
+                return _safe_text(str, item.obj)
 
 
 class ReprColumn(itemmodels.ColumnItem):
@@ -105,7 +139,7 @@ class ReprColumn(itemmodels.ColumnItem):
     def get_data(self, item, role: constants.ItemDataRole = constants.DISPLAY_ROLE):
         match role:
             case constants.DISPLAY_ROLE:
-                return repr(item.obj)
+                return _safe_text(repr, item.obj)
 
 
 class TypeColumn(itemmodels.ColumnItem):
@@ -139,7 +173,7 @@ class LengthColumn(itemmodels.ColumnItem):
         match role:
             case constants.DISPLAY_ROLE:
                 with contextlib.suppress(Exception):
-                    return str(len(item))
+                    return str(len(item.obj))
 
 
 class IdColumn(itemmodels.ColumnItem):
@@ -169,7 +203,7 @@ class IsCallableColumn(itemmodels.ColumnItem):
     def get_data(self, item, role: constants.ItemDataRole = constants.DISPLAY_ROLE):
         match role:
             case constants.CHECKSTATE_ROLE:
-                return self.to_checkstate(callable(item))
+                return self.to_checkstate(callable(item.obj))
 
 
 class IsRoutineColumn(itemmodels.ColumnItem):
@@ -179,7 +213,7 @@ class IsRoutineColumn(itemmodels.ColumnItem):
     def get_data(self, item, role: constants.ItemDataRole = constants.DISPLAY_ROLE):
         match role:
             case constants.CHECKSTATE_ROLE:
-                return self.to_checkstate(inspect.isroutine(item))
+                return self.to_checkstate(inspect.isroutine(item.obj))
 
 
 class IsBuiltinColumn(itemmodels.ColumnItem):
@@ -189,7 +223,7 @@ class IsBuiltinColumn(itemmodels.ColumnItem):
     def get_data(self, item, role: constants.ItemDataRole = constants.DISPLAY_ROLE):
         match role:
             case constants.CHECKSTATE_ROLE:
-                return self.to_checkstate(inspect.isbuiltin(item))
+                return self.to_checkstate(inspect.isbuiltin(item.obj))
 
 
 class PredicateColumn(itemmodels.ColumnItem):
@@ -212,7 +246,7 @@ class PrettyPrintColumn(itemmodels.ColumnItem):
         match role:
             case constants.DISPLAY_ROLE:
                 prettyprinter = pprint.PrettyPrinter(indent=self.indent)
-                return prettyprinter.pformat(item.obj)
+                return _safe_text(prettyprinter.pformat, item.obj)
 
 
 class DocStringColumn(itemmodels.ColumnItem):
@@ -223,7 +257,7 @@ class DocStringColumn(itemmodels.ColumnItem):
         match role:
             case constants.DISPLAY_ROLE:
                 with contextlib.suppress(Exception):
-                    return inspect.getdoc(item)
+                    return inspect.getdoc(item.obj)
 
 
 class CommentsColumn(itemmodels.ColumnItem):
@@ -233,7 +267,8 @@ class CommentsColumn(itemmodels.ColumnItem):
     def get_data(self, item, role: constants.ItemDataRole = constants.DISPLAY_ROLE):
         match role:
             case constants.DISPLAY_ROLE:
-                return inspect.getcomments(item)
+                with contextlib.suppress(Exception):
+                    return inspect.getcomments(item.obj)
 
 
 class ModuleColumn(itemmodels.ColumnItem):
@@ -244,7 +279,8 @@ class ModuleColumn(itemmodels.ColumnItem):
         match role:
             case constants.DISPLAY_ROLE:
                 with contextlib.suppress(Exception):
-                    return inspect.getmodule(item)
+                    module = inspect.getmodule(item.obj)
+                    return module.__name__ if module else None
 
 
 class FileColumn(itemmodels.ColumnItem):
@@ -255,7 +291,7 @@ class FileColumn(itemmodels.ColumnItem):
         match role:
             case constants.DISPLAY_ROLE:
                 with contextlib.suppress(Exception):
-                    return inspect.getfile(item)
+                    return inspect.getfile(item.obj)
 
 
 class SourceFileColumn(itemmodels.ColumnItem):
@@ -266,7 +302,7 @@ class SourceFileColumn(itemmodels.ColumnItem):
         match role:
             case constants.DISPLAY_ROLE:
                 with contextlib.suppress(Exception):
-                    return inspect.getsourcefile(item)
+                    return inspect.getsourcefile(item.obj)
 
 
 class SourceCodeColumn(itemmodels.ColumnItem):
@@ -277,7 +313,7 @@ class SourceCodeColumn(itemmodels.ColumnItem):
         match role:
             case constants.DISPLAY_ROLE:
                 with contextlib.suppress(Exception):
-                    return inspect.getsource(item)
+                    return inspect.getsource(item.obj)
 
 
 class PythonObjectTreeItem(itemmodels.ColumnItemModel.TreeItem):
@@ -364,11 +400,7 @@ class PythonObjectTreeModel(itemmodels.ColumnItemModel):
         is_attr_list = [False] * len(obj_children)
 
         # Object attributes
-        try:
-            members = sorted(inspect.getmembers(obj), key=lambda x: x[0])
-        except Exception:  # noqa: BLE001
-            logger.debug("could not get members of %r", obj)
-            members = []
+        members = sorted(_get_members(obj), key=lambda x: x[0])
         for attr_name, attr_value in members:
             obj_children.append((attr_name, attr_value))
             path_strings.append(f"{obj_path}.{attr_name}" if obj_path else attr_name)
