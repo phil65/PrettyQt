@@ -221,3 +221,41 @@ def test_importlib_list_system_modules_skips_broken(qapp, broken_dists, monkeypa
     monkeypatch.setattr(mod.metadata, "distributions", lambda: iter(broken_dists))
     dists = mod.list_system_modules()
     assert [d.metadata["Name"] for d in dists] == ["noversion"]
+
+
+# --- contract checks for the odd inputs above ---
+
+
+def odd_models(tmp_path):
+    no_metadata = tmp_path / "nometa-1.0.dist-info"
+    no_metadata.mkdir()
+    return {
+        "subclass_union": lambda: itemmodels.SubClassTreeModel(list[int] | None),
+        "parent_mro_meta": lambda: itemmodels.ParentClassTreeModel(
+            abc.ABCMeta, show_mro=True
+        ),
+        "ast_no_root": lambda: itemmodels.AstModel("x = 1", show_root=False),
+        "ast_eval": lambda: itemmodels.AstModel(ast.parse("x + 1", mode="eval")),
+        "moduleinfo": lambda: itemmodels.ModuleInfoModel(itemmodels),
+        "importlib_broken": lambda: itemmodels.ImportlibTreeModel([
+            metadata.PathDistribution(no_metadata)
+        ]),
+    }
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "subclass_union",
+        "parent_mro_meta",
+        "ast_no_root",
+        "ast_eval",
+        "moduleinfo",
+        "importlib_broken",
+    ],
+)
+def test_odd_inputs_contract(name, tmp_path, qtmodeltester):
+    model = odd_models(tmp_path)[name]()
+    touch(model, maxdepth=2)
+    qtmodeltester.check(model, force_py=True)
+    qtmodeltester.check(model, force_py=False)
