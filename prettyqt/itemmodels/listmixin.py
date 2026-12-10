@@ -53,7 +53,12 @@ class ListMixin(_ListBase):
         value: Any,
         role: constants.ItemDataRole = constants.EDIT_ROLE,
     ) -> bool:
-        if role == constants.USER_ROLE and index.isValid():
+        # only top-level rows are list items (subclasses like NestedModel have children)
+        if (
+            role == constants.USER_ROLE
+            and index.isValid()
+            and not index.parent().isValid()
+        ):
             self.items[index.row()] = value
             self.update_row(index.row())
             return True
@@ -111,10 +116,15 @@ class ListMixin(_ListBase):
         self.layoutAboutToBeChanged.emit()
         new_row_for_old = {old: new for new, old in enumerate(old_rows)}
         old_persistent = self.persistentIndexList()
-        new_persistent = [
-            self.index(new_row_for_old[idx.row()], idx.column()) for idx in old_persistent
-        ]
+        # only top-level rows move. Child indexes (tree subclasses) keep their row
+        # and item, their parent is resolved through the item.
+        is_top_level = [not idx.parent().isValid() for idx in old_persistent]
         self.items = new_items
+        # create the new indexes after the reorder so they point to the right items.
+        new_persistent = [
+            self.index(new_row_for_old[idx.row()], idx.column()) if top else idx
+            for idx, top in zip(old_persistent, is_top_level, strict=True)
+        ]
         self.changePersistentIndexList(old_persistent, new_persistent)
         self.layoutChanged.emit()
 

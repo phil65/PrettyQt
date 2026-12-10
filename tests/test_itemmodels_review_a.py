@@ -1,0 +1,82 @@
+"""Model/view contract tests for the item model base classes.
+
+TreeModel, ColumnItemModel / ColumnTableModel, ListMixin, ModelMixin, NestedModel and
+SelectionMixin: editing, structure changes and persistent indexes.
+"""
+
+from typing import ClassVar
+
+from prettyqt import constants, core, itemmodels
+
+
+class Item(itemmodels.NestedItem):
+    def __init__(self, name: str, **kwargs):
+        super().__init__(**kwargs)
+        self.name = name
+
+
+def rename(item: Item, value: str):
+    item.name = value
+
+
+class Nested(itemmodels.NestedModel):
+    LABELS: ClassVar = {0: lambda x: x.name}
+    SET_DATA: ClassVar = {0: rename}
+
+
+class Flat(itemmodels.ListMixin, itemmodels.ModelMixin, core.AbstractTableModel):
+    HEADER: ClassVar = ["Name"]
+    LABELS: ClassVar = {0: lambda x: x.name}
+    SET_DATA: ClassVar = {0: rename}
+
+
+def nested_items() -> list[Item]:
+    return [
+        Item("b", children=[Item("b1"), Item("b2")]),
+        Item("a", children=[Item("a1")]),
+    ]
+
+
+def test_nestedmodel_constructor_items(qapp):
+    items = nested_items()
+    model = Nested(items=items)
+    assert model.rowCount() == len(items)
+    assert model.index(1, 0).data() == "a"
+
+
+def test_nestedmodel_parent_of_appended_items(qapp):
+    """Top-level items added via the list API have no parent set."""
+    model = Nested()
+    for item in nested_items():
+        model.append(item)
+    a = model.index(1, 0)
+    a1 = model.index(0, 0, a)
+    assert a1.data() == "a1"
+    assert model.parent(a1) == a
+
+
+def test_nestedmodel_sort_and_set_list(qapp, qtmodeltester):
+    model = Nested(items=nested_items())
+    qtmodeltester.check(model, force_py=False)
+    a1 = core.PersistentModelIndex(model.index(0, 0, model.index(1, 0)))
+    b = core.PersistentModelIndex(model.index(0, 0))
+    model.sort(0)
+    assert [model.index(i, 0).data() for i in range(2)] == ["a", "b"]
+    assert b.row() == 1
+    assert b.data() == "b"
+    # child indexes keep pointing to the same item
+    assert a1.data() == "a1"
+    assert a1.parent() == model.index(0, 0)
+    model.set_list([Item("c")])
+    assert model.rowCount() == 1
+    assert model.index(0, 0).data() == "c"
+    model.append(Item("d", children=[Item("d1")]))
+    assert model.index(0, 0, model.index(1, 0)).data() == "d1"
+    qtmodeltester.check(model, force_py=True)
+
+
+def test_listmixin_user_role_set_data_ignores_child_indexes(qapp):
+    model = Nested(items=nested_items())
+    b1 = model.index(0, 0, model.index(0, 0))
+    model.setData(b1, Item("x"), constants.USER_ROLE)
+    assert model.items[0].name == "b"

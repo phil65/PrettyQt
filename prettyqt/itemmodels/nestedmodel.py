@@ -13,9 +13,18 @@ class NestedModel(itemmodels.ListMixin, itemmodels.ModelMixin, core.AbstractItem
     )
 
     def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
+        # created first: ListMixin.__init__ assigns the items to root.children.
         self.root = Root()
-        self.items = self.root.children
+        super().__init__(*args, **kwargs)
+
+    @property
+    def items(self) -> list:
+        """The top-level items (the children of the invisible root)."""
+        return self.root.children
+
+    @items.setter
+    def items(self, value: list):
+        self.root.children = value
 
     def flags(self, index: core.ModelIndex) -> constants.ItemFlag:
         if not index.isValid():
@@ -56,13 +65,19 @@ class NestedModel(itemmodels.ListMixin, itemmodels.ModelMixin, core.AbstractItem
         if not index.isValid():
             return core.ModelIndex()
 
-        if item := index.internalPointer():
-            return (
-                core.ModelIndex()
-                if item.parent in [self.root, None]
-                else self.createIndex(item.parent.row(), 0, item.parent)
-            )
-        return core.ModelIndex()
+        item = index.internalPointer()
+        if item is None or self._is_top_level(item):
+            return core.ModelIndex()
+        parent_item = item.parent
+        return self.createIndex(self._row_for_item(parent_item), 0, parent_item)
+
+    def _is_top_level(self, item) -> bool:
+        # items added via the list interface have no parent set.
+        return item.parent is None or item.parent is self.root
+
+    def _row_for_item(self, item) -> int:
+        siblings = self.items if self._is_top_level(item) else item.parent.children
+        return next(i for i, sibling in enumerate(siblings) if sibling is item)
 
     def data_by_index(self, index):
         return index.internalPointer()
