@@ -392,3 +392,42 @@ def test_tableview_resize_visible_columns(qtbot, direction):
     view.resize_visible_columns_to_contents()
     assert view.columnWidth(0) > 100  # noqa: PLR2004
     assert view.columnWidth(9) == 100  # noqa: PLR2004
+
+
+def test_expand_all_with_depth_on_a_plain_qt_model(qtbot):
+    model = gui.QStandardItemModel()
+    top = gui.QStandardItem("top")
+    child = gui.QStandardItem("child")
+    child.appendRow(gui.QStandardItem("grandchild"))
+    top.appendRow(child)
+    model.appendRow(top)
+    view = widgets.TreeView()
+    qtbot.addWidget(view)
+    view.set_model(model)
+    view.expand_all(depth=1)
+    assert view.isExpanded(model.index(0, 0))
+    assert not view.isExpanded(model.index(0, 0, model.index(0, 0)))
+
+
+def test_slice_color_values_signals_only_visible_cells(qtbot):
+    # the visible span ends exclusive: its dataChanged must name existing cells
+    from prettyqt import itemmodels
+
+    source = gui.StandardItemModel(3, 3)
+    for r in range(3):
+        for c in range(3):
+            source.setData(source.index(r, c), r * 3 + c, constants.EDIT_ROLE)
+    host = widgets.Widget()
+    qtbot.addWidget(host)
+    view = widgets.TableView(parent=host)
+    view.setGeometry(0, 0, 600, 400)  # all cells fit: the content ends inside
+    proxy = itemmodels.SliceColorValuesProxyModel(parent=view)
+    proxy.setSourceModel(source)
+    view.set_model(proxy)
+    host.show()
+    changed = []
+    proxy.dataChanged.connect(lambda tl, br, *_: changed.append((tl, br)))
+    color = proxy.index(1, 1).data(constants.BACKGROUND_ROLE)
+    assert isinstance(color, gui.QColor)
+    assert changed
+    assert all(tl.isValid() and br.isValid() for tl, br in changed)

@@ -67,7 +67,9 @@ class TreeViewMixin(widgets.AbstractItemViewMixin, _TreeViewBase):
         else:
             model = self.model()
             if not isinstance(model, core.AbstractItemModelMixin):
-                raise TypeError(model)
+                # plain Qt models have no iter_tree: depth 1 = top-level items expanded
+                self.expandToDepth(depth - 1)
+                return
             for idx in model.iter_tree(parent_index=self.rootIndex(), depth=depth):
                 self.setExpanded(idx, True)
 

@@ -155,10 +155,11 @@ class SliceColorValuesProxyModel(itemmodels.SliceIdentityProxyModel):
                     data = [i for i in data if isinstance(i, int | float)]
                     max_ = max(data) if data else 1.0
                     self._max = max_
-                    top_left = self.index(v_span[0], h_span[0])
-                    bottom_right = self.index(v_span[1], h_span[1])
-                    # or do we need to update_all()?
-                    self.dataChanged.emit(top_left, bottom_right)
+                    # the spans end exclusive, like range()
+                    if v_span[1] > v_span[0] and h_span[1] > h_span[0]:
+                        top_left = self.index(v_span[0], h_span[0])
+                        bottom_right = self.index(v_span[1] - 1, h_span[1] - 1)
+                        self.dataChanged.emit(top_left, bottom_right)
                 else:
                     max_ = self._max
                 data = abs(index.data(self._role))

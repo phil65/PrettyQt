@@ -44,6 +44,8 @@ def test_guiapplication(qapp):
     with pytest.raises(InvalidParamError):
         qapp.set_layout_direction("test")
     assert qapp.get_layout_direction() == "right_to_left"
+    # app-wide state: don't leak it into later tests
+    qapp.set_layout_direction("left_to_right")
     qapp.get_font()
     qapp.get_icon()
     qapp.get_primary_screen()
