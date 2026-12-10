@@ -410,3 +410,107 @@ def test_color_categories_setters_signal_the_slice():
     meta = proxy.metaObject()
     for name in ("color_none", "cast_to_str"):
         assert meta.property(meta.indexOfProperty(name)).hasNotifySignal(), name
+
+
+# SliceColorValuesProxyModel
+
+LOW = gui.QColor("green")
+HIGH = gui.QColor("red")
+
+
+def make_numbers(values: list, other: Any = 1000) -> gui.StandardItemModel:
+    """Column 0: `other` (outside the usual slice), column 1: the values."""
+    model = gui.StandardItemModel()
+    for value in values:
+        first, second = gui.StandardItem(), gui.StandardItem()
+        first.setData(other, constants.EDIT_ROLE)
+        second.setData(value, constants.EDIT_ROLE)
+        model.appendRow([first, second])
+    return model
+
+
+def test_color_values_all_mode_colors_by_the_slice_max():
+    source = make_numbers([30, 0, 15])
+    proxy = itemmodels.SliceColorValuesProxyModel(indexer=1, mode="all")
+    proxy.setSourceModel(source)
+    assert proxy.get_color_mode() == proxy.ColorMode.All
+    # the big numbers in column 0 lie outside the slice: they don't set the max
+    assert backgrounds(proxy, 1) == [HIGH, LOW, proxy.get_color_for_value(0.5)]
+    assert backgrounds(proxy, 0) == [None] * 3
+    # the max follows changes of the source
+    source.setData(source.index(1, 1), 60, constants.EDIT_ROLE)
+    assert backgrounds(proxy, 1)[1] == HIGH
+    assert backgrounds(proxy, 1)[0] == proxy.get_color_for_value(0.5)
+
+
+def test_color_values_negative_values_count_by_their_magnitude():
+    source = make_numbers([-30, -15, 0])
+    proxy = itemmodels.SliceColorValuesProxyModel(indexer=1, mode="all")
+    proxy.setSourceModel(source)
+    assert backgrounds(proxy, 1) == [HIGH, proxy.get_color_for_value(0.5), LOW]
+
+
+def test_color_values_never_raise_for_odd_values():
+    values = [float("nan"), float("inf"), None, "text", 0, 0.0, [1]]
+    for mode in ("all", "seen", "visible", "range"):
+        source = make_numbers(values)
+        proxy = itemmodels.SliceColorValuesProxyModel(indexer=1, mode=mode)
+        proxy.setSourceModel(source)
+        colors = backgrounds(proxy, 1)
+        assert colors[:4] == [None] * 4, mode
+        assert colors[6] is None, mode
+    # all zeros: no division by zero
+    source = make_numbers([0, 0])
+    proxy = itemmodels.SliceColorValuesProxyModel(indexer=1, mode="all")
+    proxy.setSourceModel(source)
+    assert backgrounds(proxy, 1) == [LOW, LOW]
+
+
+def test_color_values_visible_mode_without_a_view_colors_like_all():
+    source = make_numbers([30, 0, 15])
+    for parent in (None, core.QObject()):
+        proxy = itemmodels.SliceColorValuesProxyModel(indexer=1, parent=parent)
+        proxy.setSourceModel(source)
+        assert proxy.get_color_mode() == proxy.ColorMode.Visible
+        assert backgrounds(proxy, 1) == [HIGH, LOW, proxy.get_color_for_value(0.5)]
+        proxy.setParent(None)
+
+
+def test_color_values_visible_mode_uses_the_slice_cells_of_the_view(qtbot):
+    from prettyqt import widgets
+
+    source = make_numbers([30, 0, 15])
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    view.setGeometry(0, 0, 600, 400)
+    proxy = itemmodels.SliceColorValuesProxyModel(indexer=1, parent=view)
+    proxy.setSourceModel(source)
+    view.set_model(proxy)
+    view.show()
+    rec = Recorder(proxy)
+    assert backgrounds(proxy, 1) == [HIGH, LOW, proxy.get_color_for_value(0.5)]
+    role = role_value(constants.BACKGROUND_ROLE)
+    assert rec.changed
+    assert all(roles == [role] for *_, roles in rec.changed)
+
+
+def test_color_values_setters_signal_the_slice():
+    source = make_numbers([30, 0])
+    proxy = itemmodels.SliceColorValuesProxyModel(indexer=1, mode="all")
+    proxy.setSourceModel(source)
+    rec = Recorder(proxy)
+    notified = []
+    proxy.low_color_changed.connect(notified.append)
+    proxy.high_color_changed.connect(notified.append)
+    proxy.color_mode_changed.connect(notified.append)
+    proxy.set_low_color("blue")
+    proxy.set_low_color("blue")  # unchanged: no signals
+    proxy.set_high_color("yellow")
+    proxy.set_color_mode("seen")
+    assert notified == [gui.QColor("blue"), gui.QColor("yellow"), proxy.ColorMode.Seen]
+    role = role_value(constants.BACKGROUND_ROLE)
+    assert rec.changed == [((0, 1), (1, 1), [role])] * 3
+    assert backgrounds(proxy, 1)[1] == gui.QColor("blue")
+    meta = proxy.metaObject()
+    for name in ("low_color", "high_color", "color_mode"):
+        assert meta.property(meta.indexOfProperty(name)).hasNotifySignal(), name
