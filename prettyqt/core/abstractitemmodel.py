@@ -450,10 +450,12 @@ class AbstractItemModelMixin(core.ObjectMixin, _AbstractItemModelBase):
                 return ""
             case str():
                 return value
+            # before int: Qt enums and flags are often IntEnum / IntFlag
+            case enum.Enum():
+                # combined flags are named "A|B"; unnamed values show their value
+                return value.name if value.name is not None else str(value.value)
             case bool() | int() | float():
                 return str(value)
-            case enum.Enum():
-                return value.name
         return repr(value)
 
     @staticmethod

@@ -1,3 +1,4 @@
+import contextlib
 import logging
 
 from prettyqt import core, eventfilters, itemmodels, widgets
@@ -25,7 +26,7 @@ class QObjectPropertiesTableView(widgets.TableView):
         prev_model = self.get_model(skip_proxies=True)
         if (
             isinstance(prev_model, itemmodels.QObjectPropertiesModel)
-            and prev_model._qobject
+            and prev_model._qobject is not None  # an unchecked button is falsy
         ):
             self.unhook()
         model = itemmodels.QObjectPropertiesModel(qobject, parent=self)
@@ -48,10 +49,14 @@ class QObjectPropertiesTableView(widgets.TableView):
         model = self.get_model(skip_proxies=True)
         if not isinstance(model, itemmodels.QObjectPropertiesModel):
             return
+        # the inspected object may already be deleted (its connections with it)
         for handle in self._handles:
-            core.QObject.disconnect(handle)
+            with contextlib.suppress(RuntimeError, TypeError):
+                core.QObject.disconnect(handle)
+        self._handles = []
         if self.event_catcher is not None:
-            model._qobject.removeEventFilter(self.event_catcher)
+            with contextlib.suppress(RuntimeError):
+                model._qobject.removeEventFilter(self.event_catcher)
         logger.debug("Disconnected %r from %r", model._qobject, self)
 
 

@@ -6,7 +6,7 @@ WidgetsDetailsModel and ModelIndexModel.
 
 import pytest
 
-from prettyqt import constants, core, gui, itemmodels, widgets
+from prettyqt import constants, core, gui, itemmodels, qt, widgets
 from prettyqt.qt import QtCore
 
 
@@ -24,11 +24,19 @@ ROLES = [
 
 
 def delete_now(obj: core.QObject):
-    """Delete the C++ object right away (the Python wrapper stays)."""
-    obj.deleteLater()
-    QtCore.QCoreApplication.sendPostedEvents(
-        None, QtCore.QEvent.Type.DeferredDelete.value
-    )
+    """Delete the C++ object right away; the Python wrapper stays, marked deleted.
+
+    The binding's own delete: `deleteLater()` plus flushing all posted deletes
+    also deleted other tests' objects and could double-free (PySide6 segfault).
+    """
+    if qt.API == "pyside6":
+        import shiboken6
+
+        shiboken6.delete(obj)
+    else:
+        from PyQt6 import sip
+
+        sip.delete(obj)
 
 
 def read_all(model, parent=None, depth: int = 5):
@@ -257,3 +265,37 @@ def test_modelindex_header_out_of_range(qapp):
     assert model.headerData(0, constants.VERTICAL) == "0"
     assert model.headerData(1, constants.VERTICAL) is None
     assert model.headerData(-1, constants.VERTICAL) is None
+
+
+def test_display_text_names_qt_enums_and_flags():
+    from prettyqt.core.abstractitemmodel import AbstractItemModelMixin
+
+    to_text = AbstractItemModelMixin.to_display_text
+    # Qt enums / flags are IntEnum / IntFlag: named, not shown as numbers
+    assert to_text(constants.FocusPolicy.StrongFocus) == "StrongFocus"
+    align = constants.AlignmentFlag.AlignLeft | constants.AlignmentFlag.AlignVCenter
+    assert set(to_text(align).split("|")) == {"AlignLeft", "AlignVCenter"}
+    assert to_text(5) == "5"
+    assert to_text(True) == "True"
+
+
+def test_properties_view_switches_away_from_falsy_and_deleted_objects(qtbot):
+    from prettyqt import custom_widgets
+
+    view = custom_widgets.QObjectPropertiesTableView()
+    qtbot.addWidget(view)
+    unchecked = widgets.CheckBox()  # falsy: an unchecked button
+    view.set_qobject(unchecked)
+    old_model = view.get_model(skip_proxies=True)
+    changes = []
+    old_model.layoutChanged.connect(lambda *_: changes.append(1))
+    view.set_qobject(widgets.Widget())
+    # the old object's notify signals no longer reach the old model
+    unchecked.setChecked(True)
+    assert changes == []
+
+    gone = widgets.PushButton()
+    view.set_qobject(gone)
+    gone.deleteLater()
+    qtbot.wait(10)
+    view.set_qobject(widgets.Widget())  # must not raise for the deleted object
