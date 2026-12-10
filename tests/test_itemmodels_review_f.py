@@ -169,3 +169,34 @@ def test_qobjectproperties_header_out_of_range(qapp):
     assert model.headerData(0, constants.VERTICAL) == "0"
     assert model.headerData(-1, constants.VERTICAL) is None
     assert model.headerData(model.rowCount(), constants.VERTICAL) is None
+
+
+# WidgetsDetailsModel
+
+
+def test_widgetsdetails_deleted_item(qapp):
+    items = [widgets.PushButton("a"), widgets.PushButton("b")]
+    model = itemmodels.WidgetsDetailsModel(items)
+    text = column_of(model, "text")
+    assert model.index(0, text).data() == "a"
+    delete_now(items[0])
+    read_all(model)
+    assert model.index(0, text).data() == ""
+    assert model.index(1, text).data() == "b"
+    assert model.headerData(0, constants.VERTICAL) == "<deleted PushButton>"
+    assert not model.setData(model.index(0, text), "new")
+
+
+def test_widgetsdetails_header_out_of_range(qapp):
+    model = itemmodels.WidgetsDetailsModel([widgets.PushButton("a")])
+    assert model.headerData(-1, constants.HORIZONTAL) is None
+    assert model.headerData(model.columnCount(), constants.HORIZONTAL) is None
+    assert model.headerData(-1, constants.VERTICAL) is None
+    assert model.headerData(1, constants.VERTICAL) is None
+
+
+def test_widgetsdetails_empty(qapp, qtmodeltester):
+    model = itemmodels.WidgetsDetailsModel([])
+    assert model.rowCount() == 0
+    assert model.columnCount() == 0
+    qtmodeltester.check(model, force_py=True)

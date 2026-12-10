@@ -9,11 +9,21 @@ logger = logging.getLogger(__name__)
 
 
 class WidgetsDetailsModel(core.AbstractTableModel):
+    """Table model with a row per QObject and a column per (stored) property.
+
+    The columns are the properties of the objects' common base class. Values are
+    read whenever a cell is painted, the model does not watch the objects. Rows of
+    deleted objects stay, with empty values.
+    """
+
     SUPPORTS = Sequence[core.QObject]
 
     def __init__(self, items: Sequence[core.QObject], **kwargs):
         super().__init__(**kwargs)
         self.items = items
+        self.props: list[core.MetaProperty] = []
+        if not self.items:
+            return
         common_ancestor = classhelpers.find_common_ancestor([type(i) for i in self.items])
         logger.debug("%s: found common ancestor %s", type(self).__name__, common_ancestor)
         metaobject = common_ancestor.staticMetaObject  # ty: ignore[missing-attribute]
@@ -39,10 +49,16 @@ class WidgetsDetailsModel(core.AbstractTableModel):
         role: constants.ItemDataRole = constants.DISPLAY_ROLE,
     ) -> str | None:
         match orientation, role:
-            case constants.VERTICAL, constants.DISPLAY_ROLE if section < len(self.items):
-                return repr(self.items[section])
-            case constants.HORIZONTAL, constants.DISPLAY_ROLE if section < len(
-                self.props
+            case constants.VERTICAL, constants.DISPLAY_ROLE if (
+                0 <= section < len(self.items)
+            ):
+                item = self.items[section]
+                try:
+                    return repr(item)
+                except RuntimeError:  # the object was deleted
+                    return f"<deleted {type(item).__name__}>"
+            case constants.HORIZONTAL, constants.DISPLAY_ROLE if (
+                0 <= section < len(self.props)
             ):
                 return self.props[section].get_name()
         return None
@@ -56,7 +72,10 @@ class WidgetsDetailsModel(core.AbstractTableModel):
             return None
         prop = self.props[index.column()]
         widget = self.items[index.row()]
-        value = prop.read(widget)
+        try:
+            value = prop.read(widget)
+        except RuntimeError:  # the object was deleted
+            value = None
         match role:
             case constants.CHECKSTATE_ROLE if isinstance(value, bool):
                 return self.to_checkstate(value)
@@ -83,7 +102,10 @@ class WidgetsDetailsModel(core.AbstractTableModel):
                 value = self.from_checkstate(value)
             case _:
                 return False
-        if not prop.write(widget, value):
+        try:
+            if not prop.write(widget, value):
+                return False
+        except RuntimeError:  # the object was deleted
             return False
         self.dataChanged.emit(index, index)
         return True
