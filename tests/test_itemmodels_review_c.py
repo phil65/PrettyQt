@@ -499,3 +499,71 @@ def test_tupletree_set_root_item_takes_a_mapping(qapp, qtbot):
     # a key shows that subtree
     model.set_root_item(("p",))
     assert _tree_names(model) == [("p", [("pq", [])])]
+
+
+# set_root_item of the xml models parses like the constructor
+
+NEW_XML = "<new><x/><y><z/></y></new>"
+
+
+def _xml_inputs(kind):
+    import xml.etree.ElementTree as ET
+
+    match kind:
+        case "xml":
+            return [
+                NEW_XML,
+                NEW_XML.encode(),
+                io.StringIO(NEW_XML),
+                ET.ElementTree(ET.fromstring(NEW_XML)),
+                ET.fromstring(NEW_XML),
+            ]
+        case "lxml":
+            etree = _lxml().etree
+            return [
+                NEW_XML,
+                NEW_XML.encode(),
+                etree.ElementTree(etree.XML(NEW_XML)),
+                etree.XML(NEW_XML),
+            ]
+        case _:
+            etree = _lxml().etree
+            return [
+                NEW_XML,
+                NEW_XML.encode(),
+                io.BytesIO(NEW_XML.encode()),
+                etree.XML(NEW_XML),
+            ]
+
+
+def _xml_model(kind, data):
+    match kind:
+        case "xml":
+            return itemmodels.XmlModel(data)
+        case "lxml":
+            return _lxml().LxmlModel(data)
+        case _:
+            return _lxml().LazyLxmlModel(data)
+
+
+@pytest.mark.parametrize("kind", ["xml", "lxml", "lazylxml"])
+def test_xml_set_root_item_parses_like_the_constructor(qapp, qtbot, kind):
+    for data in _xml_inputs(kind):
+        model = _xml_model(kind, XML_DECL)
+        _children(model, model.index(0, 0))
+        with qtbot.waitSignals([model.modelAboutToBeReset, model.modelReset]):
+            model.set_root_item(data)
+        root = model.index(0, 0)
+        assert root.data() == "new", type(data)
+        assert _children(model, root) == ["x", "y"]
+        assert _children(model, model.index(1, 0, root)) == ["z"]
+    with pytest.raises(TypeError):
+        model.set_root_item(42)
+
+
+def test_lxml_set_root_item_replaces_the_tree(qapp):
+    model = _lxml().LxmlModel(XML_DECL)
+    model.set_root_item(NEW_XML)
+    [z] = model.get_indexes_from_xpath("y/z")
+    assert z.data() == "z"
+    assert z.parent().parent() == model.index(0, 0)

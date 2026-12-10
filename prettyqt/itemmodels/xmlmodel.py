@@ -10,6 +10,15 @@ from prettyqt.utils import datatypes
 
 logger = logging.getLogger(__name__)
 
+type XmlInput = (
+    str
+    | bytes
+    | io.StringIO
+    | datatypes.IsTreeIterator
+    | ET.ElementTree[Any]
+    | ET.Element
+)
+
 
 def _get_node_name(node: Any) -> str:
     """Return the tag of an element, or a DOM-like name for comments, PIs, entities.
@@ -112,32 +121,33 @@ class XmlModel(BaseXmlModel):
 
     def __init__(
         self,
-        obj: str
-        | bytes
-        | io.StringIO
-        | datatypes.IsTreeIterator
-        | ET.ElementTree[Any]
-        | ET.Element,
+        obj: XmlInput,
         show_root: bool = True,
         **kwargs,
     ):
+        super().__init__(obj=self._parse(obj), show_root=show_root, **kwargs)
+
+    def set_root_item(self, obj: XmlInput):
+        """Show new xml (same input types as the constructor). Resets the model."""
+        super().set_root_item(self._parse(obj))
+
+    @staticmethod
+    def _parse(obj: XmlInput) -> ET.Element:
         match obj:
             case io.StringIO():
-                root = ET.parse(obj).getroot()
+                return ET.parse(obj).getroot()
             case str() | bytes():
-                root = ET.fromstring(obj)
+                return ET.fromstring(obj)
             case ET.Element():
-                root = obj
+                return obj
             case ET.ElementTree():
-                root = obj.getroot()
+                return obj.getroot()
             case datatypes.IsTreeIterator():
                 # consume the whole iterator, otherwise the tree is incomplete.
                 for _ in obj:  # ty: ignore[not-iterable]  # an iterparse() iterator
                     pass
-                root = obj.root
-            case _:
-                raise TypeError(obj)
-        super().__init__(obj=root, show_root=show_root, **kwargs)
+                return obj.root
+        raise TypeError(obj)
 
     @classmethod
     def supports(cls, instance) -> bool:

@@ -36,21 +36,31 @@ class LxmlModel(itemmodels.BaseXmlModel):
 
     def __init__(
         self,
-        obj: str | bytes | etree.ElementTree,
+        obj: str | bytes | etree.ElementTree | etree.Element,
         **kwargs,
     ):
+        self.tree = self._parse(obj)
+        super().__init__(obj=self.tree.getroot(), **kwargs)
+
+    def set_root_item(self, obj: str | bytes | etree.ElementTree | etree.Element):
+        """Show new xml (same input types as the constructor). Resets the model."""
+        tree = self._parse(obj)
+        with self.reset_model():
+            self.tree = tree
+            self._init_root_item(tree.getroot())
+
+    @staticmethod
+    def _parse(obj) -> etree.ElementTree:
         match obj:
             case bytes():
-                xml_str = etree.XML(obj)
-                tree = etree.ElementTree(xml_str)
+                return etree.ElementTree(etree.XML(obj))
             case str():
-                tree = etree.ElementTree(_parse_str(obj))
+                return etree.ElementTree(_parse_str(obj))
             case etree.ElementTree():
-                tree = obj
-            case _:
-                raise TypeError(obj)
-        self.tree = tree
-        super().__init__(obj=self.tree.getroot(), **kwargs)
+                return obj
+            case etree.Element():
+                return etree.ElementTree(obj)
+        raise TypeError(obj)
 
     @classmethod
     def supports(cls, instance) -> bool:
@@ -111,29 +121,38 @@ class LazyLxmlModel(itemmodels.BaseXmlModel):
 
     def __init__(
         self,
-        obj: str | bytes | io.BytesIO | etree.ElementTree,
+        obj: str | bytes | io.BytesIO | etree.iterparse | etree.Element,
         tag: str | None = None,
         **kwargs,
     ):
+        self._tag = tag
+        super().__init__(obj=self._parse(obj), **kwargs)
+
+    def set_root_item(
+        self, obj: str | bytes | io.BytesIO | etree.iterparse | etree.Element
+    ):
+        """Show new xml (same input types as the constructor). Resets the model."""
+        super().set_root_item(self._parse(obj))
+
+    def _parse(self, obj):
+        tag = self._tag
         match obj:
             case io.BytesIO():
                 context = etree.iterparse(obj, events=("start",), tag=tag)
-                root = _iterparse_root(context)
+                return _iterparse_root(context)
             case bytes():
                 context = etree.iterparse(io.BytesIO(obj), events=("start",), tag=tag)
-                root = _iterparse_root(context)
+                return _iterparse_root(context)
             case str():
                 context = etree.iterparse(
                     io.BytesIO(obj.encode()), events=("start",), tag=tag, encoding="utf-8"
                 )
-                root = _iterparse_root(context)
+                return _iterparse_root(context)
             case etree.iterparse():
-                root = _iterparse_root(obj)
+                return _iterparse_root(obj)
             case etree.Element():
-                root = obj
-            case _:
-                raise TypeError(obj)
-        super().__init__(obj=root, **kwargs)
+                return obj
+        raise TypeError(obj)
 
     @classmethod
     def supports(cls, instance) -> bool:
