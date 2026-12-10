@@ -675,3 +675,111 @@ def test_commandpalette_action_clicked_emits_the_source_row(qtbot):
         )
     assert blocker.args == [2]
     assert palette.get_actions()[blocker.args[0]].text() == "gamma"
+
+
+def make_second_area(host, titles: list[str]):
+    from prettyqt.custom_widgets import scrollareatocwidget
+
+    area = widgets.ScrollArea(parent=host, widget_resizable=True)
+    area.setGeometry(300, 0, 300, 300)
+    inner = widgets.Widget()
+    area.setWidget(inner)
+    box = inner.set_layout("vertical")
+    sections = []
+    for title in titles:
+        section = scrollareatocwidget.SectionWidget(window_title=title)
+        box.add(section)
+        sections.append(section)
+    area.show()
+    return area, sections
+
+
+def test_toc_set_widget_follows_the_new_area(qtbot):
+    host, old_area, toc, _sections, _add = make_toc(qtbot, early=6)
+    qtbot.waitUntil(lambda: len(toc_titles(toc)) == 6, timeout=1000)  # noqa: PLR2004
+    old_model = toc.get_model(skip_proxies=True)
+    old_proxy = toc.proxy
+    new_area, new_sections = make_second_area(host, [f"new{i}" for i in range(6)])
+    qtbot.waitUntil(lambda: new_area.v_scrollbar.maximum() > 0, timeout=1000)
+    with (
+        qtbot.waitSignal(old_model.destroyed, timeout=1000),
+        qtbot.waitSignal(old_proxy.destroyed, timeout=1000),
+    ):
+        toc.set_widget(new_area)
+    assert toc_titles(toc) == [f"new{i}" for i in range(6)]
+    # one sort/filter proxy on top of the new model
+    assert len(toc.get_models(proxies_only=True)) == 1
+    current = toc.currentIndex()
+    # the old area is not followed any more
+    old_area.v_scrollbar.setValue(old_area.v_scrollbar.maximum())
+    qtbot.wait(10)
+    assert toc.currentIndex() == current
+    # the new one is
+    new_area.v_scrollbar.setValue(new_area.v_scrollbar.maximum())
+    qtbot.waitUntil(
+        lambda: toc.currentIndex().data(constants.USER_ROLE) is new_sections[-1],
+        timeout=1000,
+    )
+
+
+def test_toc_last_section_becomes_current_at_the_end(qtbot):
+    _host, area, toc, sections, _add = make_toc(qtbot, early=6)
+    bar = area.v_scrollbar
+    qtbot.waitUntil(lambda: bar.maximum() > 0, timeout=1000)
+    bar.setValue(bar.maximum())
+    qtbot.waitUntil(
+        lambda: toc.currentIndex().data(constants.USER_ROLE) is sections[-1],
+        timeout=1000,
+    )
+    # one step back: the section nearest the top again
+    bar.setValue(bar.maximum() - 1)
+    current = toc.currentIndex().data(constants.USER_ROLE)
+    assert current is not sections[-1]
+    assert current in sections
+
+
+def section_nearest_top(area, sections):
+    viewport = area.viewport()
+    visible = area.get_visible_widgets(typ=type(sections[0]))
+    return min(
+        (s for s in sections if s in visible),
+        key=lambda s: abs(s.mapTo(viewport, core.QPoint(0, 0)).y()),
+    )
+
+
+def test_toc_updates_when_the_visible_sections_stay_the_same(qtbot):
+    _host, area, toc, sections, _add = make_toc(qtbot, early=6)
+    bar = area.v_scrollbar
+    qtbot.waitUntil(lambda: bar.maximum() > 0, timeout=1000)
+    # two scroll positions with the same visible sections but another one on top
+    seen: dict[tuple, tuple[int, Any]] = {}
+    pair = None
+    for value in range(bar.maximum()):
+        bar.setValue(value)
+        visible = tuple(id(w) for w in area.get_visible_widgets(typ=type(sections[0])))
+        nearest = section_nearest_top(area, sections)
+        if visible in seen and seen[visible][1] is not nearest:
+            pair = (seen[visible][0], value, seen[visible][1], nearest)
+            break
+        seen.setdefault(visible, (value, nearest))
+    assert pair is not None
+    first_value, second_value, first, second = pair
+    bar.setValue(first_value)
+    assert toc.currentIndex().data(constants.USER_ROLE) is first
+    bar.setValue(second_value)
+    assert toc.currentIndex().data(constants.USER_ROLE) is second
+
+
+def test_toc_follows_scrolling_after_a_click(qtbot):
+    _host, area, toc, sections, _add = make_toc(qtbot, early=6)
+    bar = area.v_scrollbar
+    qtbot.waitUntil(lambda: bar.maximum() > 0, timeout=1000)
+    bar.setValue(0)
+    qtbot.waitUntil(
+        lambda: toc.currentIndex().data(constants.USER_ROLE) is sections[0],
+        timeout=1000,
+    )
+    toc.setCurrentIndex(toc.model().index(3, 0, toc.rootIndex()))  # scrolls the area
+    assert bar.value() > 0
+    bar.setValue(0)
+    assert toc.currentIndex().data(constants.USER_ROLE) is sections[0]

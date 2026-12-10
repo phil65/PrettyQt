@@ -168,7 +168,8 @@ class ScrollAreaTocWidget(widgets.TreeView):
         The widget supports 3 different scroll modes:
 
         1) Single: Only one row in the Tree will be highlighted. (the one which equals
-        the topmost one from the scrollArea)
+        the topmost one from the scrollArea; at the end of the scroll range the last
+        visible one, so the last sections can become current as well)
         2) Multi: All rows which equal to visible widgets in the ScrollArea will be shown.
         3) HeadersOnly: like Single, but only highlights top-level widgets from the
                         ScrollArea.
@@ -184,9 +185,13 @@ class ScrollAreaTocWidget(widgets.TreeView):
         self._WidgetClass = widget_class
         self._scroll_mode = ScrollMode.Single
         self._always_expanded = False
-        self._last_visible = None
+        # the highlighted state applied last (mode, widgets): None forces an update
+        self._last_visible: tuple[ScrollMode, list[widgets.QWidget]] | None = None
         self.scrollarea = scrollarea
         self._watched: list[widgets.QWidget] = []
+        self._scrollbar: widgets.QScrollBar | None = None
+        self._toc_model: ScrollAreaTocModel | None = None
+        self.proxy: core.SortFilterProxyModel | None = None
         super().__init__(scrollarea, **kwargs)
         # sections added or removed: rebuild once the changes are done
         self._rebuild_timer = core.Timer(self, single_shot=True, interval=0)
@@ -202,10 +207,6 @@ class ScrollAreaTocWidget(widgets.TreeView):
         #     ::item:selected { border-color:transparent;
         #     border-style:outset; border-width:2px; color:black; }"""
         # )
-        if self._orientation == constants.VERTICAL:
-            scrollarea.v_scrollbar.valueChanged.connect(self._on_scroll)
-        else:
-            scrollarea.h_scrollbar.valueChanged.connect(self._on_scroll)
         self.set_widget(scrollarea)
 
     def _get_map(self):
@@ -225,17 +226,24 @@ class ScrollAreaTocWidget(widgets.TreeView):
     #     return cls(scrollarea)
 
     def set_widget(self, widget: widgets.ScrollArea):
-        """Set the ScrollArea widget to follow."""
+        """Set the ScrollArea widget to follow.
+
+        The TOC stops following the previous ScrollArea; the model and the proxy
+        created for it are deleted.
+        """
         if (inner := widget.widget()) is None:
             msg = "No widget set on ScrollArea."
             raise RuntimeError(msg)
+        old_model, old_proxy = self._toc_model, self.proxy
+        self._follow_scrollbar(widget)
         self.scrollarea = widget
         model = ScrollAreaTocModel(
             inner,
             show_root=True,
-            parent=self.scrollarea,
+            parent=self,
             widget_class=self._WidgetClass,
         )
+        self._toc_model = model
         self.set_model(model)
         self.proxy = self.proxifier.set_sort_filter_proxy(
             recursive_filtering_enabled=True
@@ -247,6 +255,31 @@ class ScrollAreaTocWidget(widgets.TreeView):
         # if self._always_expanded:
         self.expandAll()
         self._watch_sections()
+        self._last_visible = None
+        for obj in (old_proxy, old_model):
+            # the view may have released (deleted) it already
+            with contextlib.suppress(RuntimeError):
+                if obj is not None:
+                    obj.deleteLater()
+        if self.isVisible():
+            self._on_scroll()
+
+    def _follow_scrollbar(self, area: widgets.ScrollArea):
+        """Follow the scrollbar of given area (and no other one)."""
+        if self._scrollbar is not None:
+            with contextlib.suppress(RuntimeError, TypeError):
+                self._scrollbar.valueChanged.disconnect(self._on_scroll)
+        is_vertical = self._orientation == constants.VERTICAL
+        self._scrollbar = area.v_scrollbar if is_vertical else area.h_scrollbar
+        self._scrollbar.valueChanged.connect(self._on_scroll)
+
+    def _is_scrolled_to_end(self) -> bool:
+        bar = self._scrollbar
+        return (
+            bar is not None
+            and bar.maximum() > bar.minimum()
+            and bar.value() >= bar.maximum()
+        )
 
     def _watch_sections(self):
         """Install the event filter on the inner widget and on every listed section."""
@@ -290,6 +323,8 @@ class ScrollAreaTocWidget(widgets.TreeView):
         widget = self.model().data(new, role=constants.USER_ROLE)
         if widget is None:  # no current entry
             return
+        # chosen by the user: the next scroll has to update the TOC again
+        self._last_visible = None
         is_vertical = self._orientation == constants.VERTICAL
         area = self.scrollarea
         scrollbar = area.v_scrollbar if is_vertical else area.h_scrollbar
@@ -310,57 +345,70 @@ class ScrollAreaTocWidget(widgets.TreeView):
         if model is None:
             return
         visible_widgets = self.scrollarea.get_visible_widgets(typ=self._WidgetClass)
-        if not visible_widgets or visible_widgets == self._last_visible:
+        if not visible_widgets:
             return
-        self._last_visible = visible_widgets
+        mode = self.get_scroll_mode()
+        match mode:
+            case "multi":
+                indexes = model.search_tree(visible_widgets, role=constants.USER_ROLE)
+                # highlight when no children or when first child is visible.
+                targets = [
+                    index
+                    for index in indexes
+                    if not (children := model.get_child_indexes(index))
+                    or children[0] in indexes
+                ]
+            case "headers_only":
+                indexes = model.search_tree(
+                    visible_widgets, role=constants.USER_ROLE, max_results=1
+                )
+                targets = list(indexes)
+            case "single":
+                indexes = model.search_tree(visible_widgets, role=constants.USER_ROLE)
+                targets = [self._get_single_target(indexes)] if indexes else []
+            case _:
+                raise ValueError(self._scroll_mode)
+        # skip when the same entries are highlighted already (no flicker while
+        # scrolling inside a section); the targets, not the visible widgets, decide
+        # (multi mode also expands every visible entry)
+        shown = indexes if mode == "multi" else targets
+        state = (self._scroll_mode, [i.data(constants.USER_ROLE) for i in shown])
+        if state == self._last_visible:
+            return
+        self._last_visible = state
         sig = self.selectionModel().currentRowChanged
         with self.signal_blocked(sig, self._on_current_change):
             self.select_index(None)
             if not self._always_expanded:
                 self.collapseAll()
-            match self.get_scroll_mode():
-                case "multi":
-                    indexes = model.search_tree(visible_widgets, role=constants.USER_ROLE)
-                    for index in indexes:
-                        children = model.get_child_indexes(index)
-                        # only select if all children selected.
-                        # if all(c in indexes for c in children):
+            if mode == "multi":
+                for index in targets:
+                    self.select_index(index, clear=False)
+                if indexes:
+                    self.set_expanded(indexes)
+                    self.scroll_to(indexes[0])
+                    self.scroll_to(indexes[-1])
+            elif targets:
+                model.fetchMore(targets[0])
+                self.set_current_index(targets[0])
+                self.scroll_to(targets[0])
 
-                        # highlight when no children or when first child is visible.
-                        if not children or children[0] in indexes:
-                            self.select_index(index, clear=False)
-                    if indexes:
-                        self.set_expanded(indexes)
-                        self.scroll_to(indexes[0])
-                        self.scroll_to(indexes[-1])
-                case "headers_only":
-                    if indexes := model.search_tree(
-                        visible_widgets,
-                        role=constants.USER_ROLE,
-                        max_results=1,
-                    ):
-                        self.set_current_index(indexes[0])
-                        self.scroll_to(indexes[0])
-                case "single":
-                    if indexes := model.search_tree(
-                        visible_widgets, role=constants.USER_ROLE
-                    ):
-                        viewport = self.scrollarea.viewport()
-                        # sort indexes by closest distance to top
-                        indexes.sort(
-                            key=lambda x: abs(
-                                x
-                                .data(constants.USER_ROLE)
-                                .map_to(viewport, x.data(constants.USER_ROLE).rect())
-                                .top()
-                            ),
-                        )
-                        self.model().fetchMore(indexes[0])
-                        self.set_current_index(indexes[0])
-                        self.scroll_to(indexes[0])
-                case _:
-                    raise ValueError(self._scroll_mode)
-        # model.set_highlighted_indexes(indexes)
+    def _get_single_target(self, indexes: list[core.ModelIndex]) -> core.ModelIndex:
+        """The entry for single mode: the section nearest to the top.
+
+        At the end of the scroll range the last visible section: the last sections
+        could never reach the top.
+        """
+        viewport = self.scrollarea.viewport()
+
+        def top(index: core.ModelIndex) -> int:
+            widget = index.data(constants.USER_ROLE)
+            return widget.mapTo(viewport, core.QPoint(0, 0)).y()
+
+        if self._is_scrolled_to_end():
+            # the lowest section; on a tie the later (nested) one
+            return max(enumerate(indexes), key=lambda pair: (top(pair[1]), pair[0]))[1]
+        return min(indexes, key=lambda index: abs(top(index)))
 
     def wheelEvent(self, e):
         self.scrollarea.wheelEvent(e)
@@ -385,12 +433,14 @@ class ScrollAreaTocWidget(widgets.TreeView):
 
     def set_scroll_mode(self, mode: ScrollMode | ScrollModeStr):
         self._scroll_mode = SCROLL_MODE.get_enum_value(mode)
+        self._last_visible = None
 
     def is_always_expanded(self) -> bool:
         return self._always_expanded
 
     def set_always_expanded(self, always_expanded: bool):
         self._always_expanded = always_expanded
+        self._last_visible = None
 
     scrollMode = core.Property(  # noqa: N815
         enum.Enum,
