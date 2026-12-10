@@ -53,6 +53,8 @@ class TotalColumn(itemmodels.ColumnItem):
                 return core.Locale().get_formatted_data_size(
                     item.bytesTotal(), precision=self.precision, fmt=self.fmt
                 )
+            case constants.SORT_ROLE:
+                return item.bytesTotal()
 
 
 class FreeColumn(itemmodels.ColumnItem):
@@ -66,6 +68,8 @@ class FreeColumn(itemmodels.ColumnItem):
                 return core.Locale().get_formatted_data_size(
                     item.bytesFree(), precision=self.precision, fmt=self.fmt
                 )
+            case constants.SORT_ROLE:
+                return item.bytesFree()
 
 
 class AvailableColumn(itemmodels.ColumnItem):
@@ -79,6 +83,8 @@ class AvailableColumn(itemmodels.ColumnItem):
                 return core.Locale().get_formatted_data_size(
                     item.bytesAvailable(), precision=self.precision, fmt=self.fmt
                 )
+            case constants.SORT_ROLE:
+                return item.bytesAvailable()
 
 
 class ReadyColumn(itemmodels.ColumnItem):
@@ -88,6 +94,8 @@ class ReadyColumn(itemmodels.ColumnItem):
         match role:
             case constants.CHECKSTATE_ROLE:
                 return self.to_checkstate(item.isReady())
+            case constants.SORT_ROLE:
+                return item.isReady()
 
 
 class ReadOnlyColumn(itemmodels.ColumnItem):
@@ -97,6 +105,8 @@ class ReadOnlyColumn(itemmodels.ColumnItem):
         match role:
             case constants.CHECKSTATE_ROLE:
                 return self.to_checkstate(item.isReadOnly())
+            case constants.SORT_ROLE:
+                return item.isReadOnly()
 
 
 class ValidColumn(itemmodels.ColumnItem):
@@ -106,6 +116,8 @@ class ValidColumn(itemmodels.ColumnItem):
         match role:
             case constants.CHECKSTATE_ROLE:
                 return self.to_checkstate(item.isValid())
+            case constants.SORT_ROLE:
+                return item.isValid()
 
 
 class StorageInfoModel(itemmodels.ColumnTableModel):
@@ -127,6 +139,13 @@ class StorageInfoModel(itemmodels.ColumnTableModel):
 
     def __init__(self, volumes: Sequence[core.QStorageInfo], parent=None):
         super().__init__(volumes, self.COLUMNS, parent=parent)
+
+    def refresh(self):
+        """Update the storage values of all volumes."""
+        for volume in self.items:
+            volume.refresh()
+        if self.items:
+            self.update_all()
 
     @classmethod
     def supports(cls, instance) -> bool:

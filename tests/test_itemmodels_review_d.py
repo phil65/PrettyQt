@@ -2,7 +2,7 @@
 
 import pytest
 
-from prettyqt import constants, core
+from prettyqt import constants, core, itemmodels
 from prettyqt.debugging import dump_model
 from prettyqt.itemmodels import fsspecmodel
 
@@ -265,3 +265,68 @@ def test_fsspec_mkdir_on_invisible_root(qapp, mem_model):
     assert not model.fs.exists("/x")
     assert model.mkdir(model.index(0, 0), "x").isValid()
     assert model.fs.isdir("/d/x")
+
+
+# StorageInfoModel
+
+
+class FakeVolume(core.StorageInfo):
+    def __init__(self, name: str, total: int, ready: bool = True):
+        super().__init__()
+        self._name = name
+        self._total = total
+        self._ready = ready
+        self.refreshed = 0
+
+    def rootPath(self):
+        return self._name
+
+    def bytesTotal(self):
+        return self._total
+
+    def bytesFree(self):
+        return self._total // 2
+
+    def bytesAvailable(self):
+        return self._total // 4
+
+    def isReady(self):
+        return self._ready
+
+    def refresh(self):
+        self.refreshed += 1
+
+
+GIB = 1024**3
+
+
+@pytest.mark.parametrize("column", [4, 5, 6])
+def test_storageinfo_sorts_sizes_by_bytes(qapp, column):
+    """Sizes sort by their byte count, not by the formatted text ("9 GiB" > "10 TiB")."""
+    volumes = [FakeVolume("a", 9 * GIB), FakeVolume("b", 10 * 1024 * GIB)]
+    volumes.append(FakeVolume("c", 10 * GIB))
+    model = itemmodels.StorageInfoModel(volumes)
+    divisor = {4: 1, 5: 2, 6: 4}[column]
+    assert model.index(0, column).data(constants.SORT_ROLE) == 9 * GIB // divisor
+    model.sort(column, constants.ASCENDING)
+    assert [model.index(i, 0).data() for i in range(3)] == ["a", "c", "b"]
+
+
+def test_storageinfo_sorts_check_columns(qapp):
+    model = itemmodels.StorageInfoModel([FakeVolume("a", 1), FakeVolume("b", 1, False)])
+    model.sort(7, constants.ASCENDING)
+    assert [model.index(i, 0).data() for i in range(2)] == ["b", "a"]
+
+
+def test_storageinfo_refresh(qapp, qtbot):
+    volumes = [FakeVolume("a", 1), FakeVolume("b", 2)]
+    model = itemmodels.StorageInfoModel(volumes)
+    with qtbot.waitSignal(model.dataChanged) as blocker:
+        model.refresh()
+    assert [v.refreshed for v in volumes] == [1, 1]
+    top_left, bottom_right = blocker.args[:2]
+    assert (top_left.row(), top_left.column()) == (0, 0)
+    assert (bottom_right.row(), bottom_right.column()) == (1, model.columnCount() - 1)
+    empty = itemmodels.StorageInfoModel([])
+    with qtbot.assertNotEmitted(empty.dataChanged):
+        empty.refresh()
