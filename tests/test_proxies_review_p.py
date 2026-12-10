@@ -422,3 +422,26 @@ def test_slice_filter_sorts_by_the_shown_source_column():
     assert column(proxy) == ["z", "y", "x"]
     proxy.sort(5)  # outside of the slice: nothing happens
     assert column(proxy) == ["z", "y", "x"]
+
+
+def test_core_fuzzy_mode_keeps_punctuation_and_mode_changes_refilter(qapp):
+    source = gui.StandardItemModel()
+    for text in ["open file", "a.b", "other"]:
+        source.appendRow(gui.StandardItem(text))
+    proxy = core.SortFilterProxyModel(filter_mode="fuzzy")
+    proxy.setSourceModel(source)
+    proxy.set_search_term("o f")  # a space: escaped, it matched nothing
+    assert [proxy.index(r, 0).data() for r in range(proxy.rowCount())] == ["open file"]
+    proxy.set_search_term("a.b")
+    assert proxy.rowCount() == 1
+    # switching the mode filters again with the same term
+    proxy.set_search_term("oth")
+    assert proxy.rowCount() == 1
+    proxy.set_filter_mode("regex")
+    proxy.set_search_term("^o")
+    assert [proxy.index(r, 0).data() for r in range(proxy.rowCount())] == [
+        "open file",
+        "other",
+    ]
+    proxy.set_filter_mode("fixed_string")
+    assert proxy.rowCount() == 0  # "^o" taken literally

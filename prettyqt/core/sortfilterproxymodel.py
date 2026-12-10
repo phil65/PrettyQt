@@ -54,6 +54,7 @@ class SortFilterProxyModel(core.AbstractProxyModelMixin, core.QSortFilterProxyMo
 
     def __init__(self, *args, **kwargs):
         self._filter_mode: FilterModeStr = "wildcard"
+        self._filter_term: str | list[str] = ""  # as given to set_search_term
         super().__init__(*args, **kwargs)
 
     #     self._filter_column = 0
@@ -221,15 +222,19 @@ class SortFilterProxyModel(core.AbstractProxyModelMixin, core.QSortFilterProxyMo
         if not isinstance(search_term, str):
             if self._filter_mode != "fixed_string":
                 raise TypeError(search_term)
-            self.setFixedFilterList(list(search_term))
+            self._filter_term = list(search_term)
+            self.setFixedFilterList(self._filter_term)
             return
+        self._filter_term = search_term
         match self._filter_mode:
             case "fixed_string":
                 self.setFilterFixedString(search_term)
             case "substring":
                 self.setFilterString(search_term)
             case "fuzzy":
-                self.setFilterFixedString(search_term)
+                # filterAcceptsRow reads the pattern as plain text: keep it unescaped
+                # (setFilterFixedString would escape spaces and punctuation)
+                self.setFilterRegularExpression(search_term)
             case "wildcard":
                 self.setFilterWildcard(search_term)
             case "regex":
@@ -239,7 +244,15 @@ class SortFilterProxyModel(core.AbstractProxyModelMixin, core.QSortFilterProxyMo
         return self._filter_mode
 
     def set_filter_mode(self, mode: FilterModeStr):
+        changed = mode != self._filter_mode
         self._filter_mode = mode
+        if changed and self._filter_term:
+            # the current term means something else in the new mode: filter again
+            term = self._filter_term
+            if isinstance(term, str) or mode == "fixed_string":
+                self.set_search_term(term)
+            else:  # a term list only works as fixed strings
+                self.invalidateFilter()
         self.filter_mode_changed.emit(mode)
 
     filterMode = core.Property(  # noqa: N815
