@@ -84,6 +84,8 @@ class FilterHeader(widgets.HeaderView):
     def __init__(self, parent: widgets.TableView | widgets.TreeView):
         self._editors_visible = False
         self._editors = []
+        # editors made while the model had no rows (no column types to guess yet)
+        self._untyped = False
         self._proxy: MultiColumnFilterProxyModel = parent.proxifier.get_proxy(  # type: ignore
             "multi_column_filter",
             recursive_filtering_enabled=True,
@@ -102,6 +104,11 @@ class FilterHeader(widgets.HeaderView):
         self.sectionResized.connect(self._schedule_positions)
         self.sectionMoved.connect(self._schedule_positions)
         self.sectionCountChanged.connect(self._on_section_count_changed)
+        # once rows arrive, the editors of an empty model get their types
+        self._retype_timer = core.Timer(self, single_shot=True, interval=0)
+        self._retype_timer.timeout.connect(self._retype)
+        self._proxy.rowsInserted.connect(self._on_rows_changed)
+        self._proxy.modelReset.connect(self._on_rows_changed)
         parent.h_scrollbar.valueChanged.connect(self._adjust_positions)
         parent.model_changed.connect(self._on_model_changed)
         self._update_filter_boxes()
@@ -153,6 +160,14 @@ class FilterHeader(widgets.HeaderView):
         if new != len(self._editors):
             self._update_filter_boxes()
 
+    def _on_rows_changed(self, *_):
+        if self._untyped:
+            self._retype_timer.start()  # not while the proxy emits
+
+    def _retype(self):
+        if self._untyped:
+            self._update_filter_boxes()
+
     def _update_filter_boxes(self):
         # TODO: deal with column changes by connecting to Model signals.
         # That way we wouldnt have to update all editors on change.
@@ -166,6 +181,7 @@ class FilterHeader(widgets.HeaderView):
     def create_editors(self):
         # using parent model here bc we cant guarantee that we are already set to view.
         parent = self.parent()
+        self._untyped = False
         if not isinstance(parent, widgets.QAbstractItemView):
             return
         self._proxy.clear_filters()
@@ -173,6 +189,7 @@ class FilterHeader(widgets.HeaderView):
         if raw_model is None:
             return
         model = cast("core.AbstractItemModel", raw_model)
+        self._untyped = model.rowCount() == 0
         for i in range(model.columnCount()):
             column = self._filter_column(model, i)
             typ = model.get_column_type(i)

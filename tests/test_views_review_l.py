@@ -578,3 +578,42 @@ def test_filterheader_maps_columns_through_proxies_above_it(qtbot):
     header._editors[0].set_value("")
     header._editors[1].set_value("c1")
     assert rows(view.model(), 1) == ["c1"]
+
+
+def test_filterheader_creates_typed_editors_once_rows_arrive(qtbot):
+    model = gui.StandardItemModel(0, 2)
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    view.set_model(model)
+    header = custom_widgets.FilterHeader(parent=view)
+    view.h_header = header
+    assert not any(isinstance(e, widgets.QLineEdit) for e in header._editors)
+    for text in ["apple", "banana"]:
+        model.appendRow([gui.StandardItem(text), gui.StandardItem(text.upper())])
+    qtbot.waitUntil(
+        lambda: all(isinstance(e, widgets.QLineEdit) for e in header._editors),
+        timeout=1000,
+    )
+    header._editors[1].set_value("BAN")
+    assert rows(view.model()) == ["banana"]
+
+
+def test_logrecordtableview_gets_filter_editors(qtbot):
+    import logging
+
+    view = custom_widgets.LogRecordTableView()
+    qtbot.addWidget(view)
+    log = logging.getLogger("prettyqt.test_views_review_l.editors")
+    log.setLevel(logging.DEBUG)
+    try:
+        view.set_logger(log)
+        log.info("first")
+        log.warning("second")
+        header = view.h_header
+        qtbot.waitUntil(
+            lambda: isinstance(header._editors[4], widgets.QLineEdit), timeout=1000
+        )
+        header._editors[4].set_value("sec")  # the message column
+        assert rows(view.model(), 4) == ["second"]
+    finally:
+        log.removeHandler(view.handler)
