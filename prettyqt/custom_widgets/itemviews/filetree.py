@@ -52,27 +52,30 @@ class FileTree(widgets.TreeView):
     def set_expanded_state(
         self, state: list[str], root_index: core.ModelIndex | None = None
     ):
-        """Set all indexes which correspond to given paths to expanded."""
+        """Set all indexes which correspond to given paths to expanded.
+
+        A path is expanded when its parent is the root or expanded itself (like
+        `get_expanded_state()` returns them). Paths which no longer exist or lie
+        outside the root are skipped. Works before the folders are listed.
+        """
         root = root_index or self.rootIndex()
         model = self.model()
         self._expanded_ids = state
-
-        def _restore_expanded_on_level(index: core.ModelIndex):
-            model = self._model
-            path = index.data(model.Roles.FilePathRole)
-            if path not in self._expanded_ids:
-                return
-            self.setExpanded(index, True)
-            if not model.hasChildren(index):
-                return
-            path = pathlib.Path(path)
-            for it in path.iterdir():
-                child_index = model.index(str(path / it))
-                _restore_expanded_on_level(child_index)
-
+        role = self._model.Roles.FilePathRole
+        expanded: set[str] = set()
         with self.updates_off():
-            for i in range(model.rowCount(root)):
-                _restore_expanded_on_level(model.index(i, 0, root))
+            # parents sort before their children
+            for path in sorted(set(state), key=len):
+                index = self._model.index(path)  # no listing needed
+                if model is not self._model:
+                    index = self.proxifier.map_from(index, self._model)
+                if not isinstance(index, core.QModelIndex) or not index.isValid():
+                    continue
+                parent = index.parent()
+                if parent != root and parent.data(role) not in expanded:
+                    continue
+                self.setExpanded(index, True)
+                expanded.add(index.data(role))
 
     def set_root_path(self, path: datatypes.PathType):
         """Set tree rootpath to given path."""

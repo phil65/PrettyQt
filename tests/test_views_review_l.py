@@ -301,3 +301,96 @@ def test_hierarchy_view_select_object_selects_a_view_index(qtbot):
     # an object that is not in the tree changes nothing
     view.select_object(widgets.Widget())
     assert view.currentIndex() == current
+
+
+# --- FileTree ---
+
+
+def make_tree_dirs(base):
+    for rel in ["a/a1/a11", "a/a2", "b/b1", "c"]:
+        (base / rel).mkdir(parents=True)
+    (base / "a" / "file.txt").write_text("x")
+
+
+def wait_for_rows(qtbot, tree, index, count: int):
+    qtbot.waitUntil(lambda: tree.model().rowCount(index) == count, timeout=3000)
+
+
+def test_filetree_expanded_state_round_trip(qtbot, tmp_path):
+    import os
+
+    make_tree_dirs(tmp_path)
+    tree = custom_widgets.FileTree()
+    qtbot.addWidget(tree)
+    tree.set_root_path(tmp_path)
+    tree.show()
+    wait_for_rows(qtbot, tree, tree.rootIndex(), 3)
+    model = tree.model()
+    for rel in ["a", "a/a1", "b"]:
+        tree.setExpanded(model.index(str(tmp_path / rel)), True)
+    wait_for_rows(qtbot, tree, model.index(str(tmp_path / "a")), 3)
+    state = tree.get_expanded_state()
+    assert sorted(os.path.relpath(p, tmp_path) for p in state) == ["a", "a/a1", "b"]
+
+    # a fresh tree, before the folders were listed
+    other = custom_widgets.FileTree()
+    qtbot.addWidget(other)
+    other.set_root_path(tmp_path)
+    gone = str(tmp_path / "gone")
+    # a2 is listed but its parent is not: it stays collapsed like before
+    orphan = str(tmp_path / "c" / "nothing")
+    other.set_expanded_state([*state, gone, orphan])
+    model = other.model()
+    for rel in ["a", "a/a1", "b"]:
+        assert other.isExpanded(model.index(str(tmp_path / rel))), rel
+    assert not other.isExpanded(model.index(str(tmp_path / "c")))
+
+
+def test_filetree_restore_needs_expanded_parents(qtbot, tmp_path):
+    make_tree_dirs(tmp_path)
+    tree = custom_widgets.FileTree()
+    qtbot.addWidget(tree)
+    tree.set_root_path(tmp_path)
+    tree.set_expanded_state([str(tmp_path / "a" / "a1")])  # "a" is missing
+    assert not tree.isExpanded(tree.model().index(str(tmp_path / "a" / "a1")))
+    assert not tree.isExpanded(tree.model().index(str(tmp_path / "a")))
+
+
+def test_filetree_restore_survives_unreadable_folders(qtbot, tmp_path):
+    import os
+
+    import pytest
+
+    if os.name != "posix" or os.geteuid() == 0:
+        pytest.skip("needs a folder the user cannot read")
+    make_tree_dirs(tmp_path)
+    locked = tmp_path / "b" / "locked"
+    (locked / "inner").mkdir(parents=True)
+    locked.chmod(0)
+    try:
+        tree = custom_widgets.FileTree()
+        qtbot.addWidget(tree)
+        tree.set_root_path(tmp_path)
+        tree.set_expanded_state([str(tmp_path / "b"), str(locked), str(tmp_path / "c")])
+        model = tree.model()
+        assert tree.isExpanded(model.index(str(tmp_path / "b")))
+        assert tree.isExpanded(model.index(str(tmp_path / "c")))
+    finally:
+        locked.chmod(0o755)
+
+
+def test_filetree_restore_relative_to_a_new_root(qtbot, tmp_path):
+    make_tree_dirs(tmp_path)
+    tree = custom_widgets.FileTree()
+    qtbot.addWidget(tree)
+    tree.set_root_path(tmp_path / "a")
+    # folders outside the root and the root itself are ignored
+    tree.set_expanded_state([
+        str(tmp_path),
+        str(tmp_path / "b"),
+        str(tmp_path / "a" / "a1"),
+    ])
+    model = tree.model()
+    assert tree.rootIndex() == model.index(str(tmp_path / "a"))
+    assert tree.isExpanded(model.index(str(tmp_path / "a" / "a1")))
+    assert not tree.isExpanded(model.index(str(tmp_path / "b")))
