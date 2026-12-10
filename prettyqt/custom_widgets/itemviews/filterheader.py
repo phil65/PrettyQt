@@ -35,6 +35,23 @@ def _check_state_matcher(wanted: constants.CheckState) -> Callable[[Any], bool]:
     return matches
 
 
+def _tolerant(fn: Callable[[Any], bool] | None) -> Callable[[Any], bool] | None:
+    """Wrap a filter callable: values it cannot compare (None, text) don't match.
+
+    The proxy calls it in filterAcceptsRow, where an exception is fatal on PyQt6.
+    """
+    if fn is None:
+        return None
+
+    def matches(data: Any) -> bool:
+        try:
+            return bool(fn(data))
+        except TypeError, ValueError:
+            return False
+
+    return matches
+
+
 class FilterHeader(widgets.HeaderView):
     """A HeaderView subclass which includes widgets with filter possibilities.
 
@@ -177,7 +194,7 @@ class FilterHeader(widgets.HeaderView):
             elif typ in [int, float]:
 
                 def set_filter(val, i=i):
-                    self._proxy.set_filter_value(i, val)
+                    self._proxy.set_filter_value(i, _tolerant(val))  # ty: ignore[invalid-argument-type]
 
                 name = f"filter_numwidget_{i}"
                 widget = custom_widgets.NumFilterWidget(

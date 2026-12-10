@@ -541,3 +541,22 @@ def test_commandpalette_arrow_keys_pick_the_entry(qtbot):
     press(qtbot, palette, constants.Key.Key_Down)
     press(qtbot, palette, constants.Key.Key_Return)
     assert hits == [second]
+
+
+def test_filterheader_number_filter_skips_values_it_cannot_compare(qtbot):
+    model = gui.StandardItemModel()
+    # the column type is guessed from the first 10 rows
+    for value in [*range(11), "n/a", None]:
+        item = gui.StandardItem()
+        item.setData(value, constants.DISPLAY_ROLE)
+        model.appendRow([item])
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    view.set_model(model)
+    header = custom_widgets.FilterHeader(parent=view)
+    view.h_header = header
+    num = header._editors[0]
+    assert isinstance(num, custom_widgets.NumFilterWidget)
+    num.op_button.setText(">")
+    num.lineedit.set_value("7")  # must not raise in filterAcceptsRow
+    assert rows(view.model()) == [8, 9, 10]
