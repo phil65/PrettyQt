@@ -3,7 +3,7 @@
 AbstractItemViewMixin, HeaderView, TreeView, TableView, ListView and ColumnView.
 """
 
-from prettyqt import core, gui, widgets
+from prettyqt import constants, core, gui, widgets
 
 
 def make_table_model(rows: int = 3, columns: int = 3, labels=None):
@@ -117,3 +117,72 @@ def test_set_model_none(qtbot):
     assert view.selectionModel() is not None
     assert len(view) == 0
     assert list(view.selected_rows()) == []
+
+
+# selection helpers
+
+
+def test_selected_rows_with_hidden_first_column(qtbot):
+    for kls in (widgets.TableView, widgets.TreeView):
+        view = kls()
+        qtbot.addWidget(view)
+        view.set_model(make_table_model())
+        view.set_selection_behavior("rows")
+        view.select_index((1, 0), expand="rows")
+        view.setColumnHidden(0, True)
+        assert list(view.selected_rows()) == [1]
+        assert list(view.selected_data(constants.DISPLAY_ROLE)) == ["10"]
+
+
+def test_move_row_selection_keeps_all_rows(qtbot):
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    view.set_model(make_table_model(5, 2))
+    view.set_selection_behavior("rows")
+    view.select_index((1, 0), expand="rows")
+    view.select_index((2, 0), expand="rows", clear=False)
+    view.move_row_selection(1)
+    assert list(view.selected_rows()) == [2, 3]
+
+
+def test_move_row_selection_stays_under_parent(qtbot):
+    view = widgets.TreeView()
+    qtbot.addWidget(view)
+    model = make_tree_model()
+    view.set_model(model)
+    view.expandAll()
+    parent = model.index(0, 0)
+    view.set_current_index(model.index(0, 0, parent), current=True, expand="rows")
+    view.move_row_selection(1)
+    assert [i.data() for i in view.selected_indexes()] == ["b"]
+    assert view.current_index() == model.index(1, 0, parent)
+
+
+def test_select_last_row_in_tree(qtbot):
+    view = widgets.TreeView()
+    qtbot.addWidget(view)
+    model = make_tree_model()
+    view.set_model(model)
+    view.select_last_row()
+    assert view.currentIndex() == model.index(2, 0)
+    assert view.currentIndex().data() == "r"
+
+
+def test_row_helpers_without_model(qtbot):
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    view.select_first_row()
+    view.select_last_row()
+    assert view.get_size_hint_for_column(0) == 0
+    assert view.get_visible_section_span("horizontal") == (-1, -1)
+    assert widgets.AbstractItemViewMixin.get_visible_section_span(view, "vertical") == (
+        -1,
+        -1,
+    )
+
+
+def test_get_size_hint_for_column_empty_model(qtbot):
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    view.set_model(make_table_model(0, 2))
+    assert view.get_size_hint_for_column(0) == 0

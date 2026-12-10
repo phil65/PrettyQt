@@ -382,10 +382,17 @@ class AbstractItemViewMixin(widgets.AbstractScrollAreaMixin, _AbstractItemViewBa
     #             self.set_current_index(new_idx, current=True, expand="rows")
 
     def move_row_selection(self, dy: int):
-        for row in self.selected_rows():
-            new_idx = self.model().index(row + dy, 0)
-            if new_idx.isValid():
-                self.set_current_index(new_idx, current=True, expand="rows")
+        """Move the selected rows by dy rows (each one under its own parent)."""
+        targets = [idx.siblingAtRow(idx.row() + dy) for idx in self.selected_indexes()]
+        targets = [idx for idx in targets if idx.isValid()]
+        if not targets:
+            return
+        for i, idx in enumerate(targets):
+            self.select_index(idx, expand="rows", clear=i == 0)
+        current = targets[-1] if dy > 0 else targets[0]
+        self.selectionModel().setCurrentIndex(
+            current, core.ItemSelectionModel.SelectionFlag.NoUpdate
+        )
 
     def set_delegate(
         self,
@@ -492,8 +499,10 @@ class AbstractItemViewMixin(widgets.AbstractScrollAreaMixin, _AbstractItemViewBa
         return None
 
     def selected_indexes(self) -> listdelegators.ListDelegator[core.QModelIndex]:
-        """Return list of selected indexes in first row."""
-        indexes = (x for x in self.selectedIndexes() if x.column() == 0)
+        """Return list of selected indexes in first column (also when it is hidden)."""
+        if (sel_model := self.selectionModel()) is None:
+            return listdelegators.ListDelegator([])
+        indexes = (x for x in sel_model.selectedIndexes() if x.column() == 0)
         indexes = sorted(indexes, key=lambda x: x.row())
         return listdelegators.ListDelegator(indexes)
 
@@ -663,11 +672,15 @@ class AbstractItemViewMixin(widgets.AbstractScrollAreaMixin, _AbstractItemViewBa
         self.scrollToBottom()
 
     def select_last_row(self):
-        idx = self.model().createIndex(self.model().rowCount() - 1, 0)
+        if (model := self.model()) is None:
+            return
+        idx = model.index(model.rowCount(self.rootIndex()) - 1, 0, self.rootIndex())
         self.setCurrentIndex(idx)
 
     def select_first_row(self):
-        idx = self.model().index(0, 0)
+        if (model := self.model()) is None:
+            return
+        idx = model.index(0, 0, self.rootIndex())
         self.set_current_index(idx, current=True, expand="rows")
 
     def scroll_to(
@@ -693,10 +706,15 @@ class AbstractItemViewMixin(widgets.AbstractScrollAreaMixin, _AbstractItemViewBa
             col: columnt to get size hint for.
             row_limit: number of rows to check.
         """
-        to_check = min(row_limit, self.model().rowCount())
+        if (model := self.model()) is None:
+            return 0
+        to_check = min(row_limit, model.rowCount())
         return max(
-            self.sizeHintForIndex(self.model().index(row, col)).width()
-            for row in range(to_check)
+            (
+                self.sizeHintForIndex(model.index(row, col)).width()
+                for row in range(to_check)
+            ),
+            default=0,
         )
 
     def sync_with(
@@ -745,6 +763,8 @@ class AbstractItemViewMixin(widgets.AbstractScrollAreaMixin, _AbstractItemViewBa
             orientation: Whether to get section span for horizontal or vertical header.
         """
         orientation = constants.ORIENTATION.get_enum_value(orientation)
+        if self.model() is None:
+            return (-1, -1)
         top_left = core.QPoint(0, 0)
         bottom_right = self.viewport().rect().bottomRight()
         if orientation == constants.HORIZONTAL:

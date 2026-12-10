@@ -114,6 +114,8 @@ class TableViewMixin(widgets.AbstractItemViewMixin, _TableViewBase):
 
         if there are no items visible, return -1, -1
         """
+        if self.model() is None:
+            return (-1, -1)
         rect = self.viewport().rect()
         if orientation in ["horizontal", constants.HORIZONTAL]:
             start = self.columnAt(rect.left())
