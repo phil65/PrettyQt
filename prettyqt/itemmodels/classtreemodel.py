@@ -39,6 +39,22 @@ def get_module(klass: type):
     return module.__name__ if module is not None else ""
 
 
+def _inspect(func, klass):
+    """Call one of the cached helpers above, None if inspect fails.
+
+    Classes with an unhashable metaclass skip the cache, builtins, classes from
+    `__main__` and non-class union members make `inspect` raise.
+    """
+    try:
+        hash(klass)
+    except TypeError:
+        func = func.__wrapped__
+    try:
+        return func(klass)
+    except OSError, TypeError:
+        return None
+
+
 SOURCE_FONT = gui.Font.mono(as_qt=True)
 
 
@@ -63,7 +79,9 @@ class BaseClassTreeModel(itemmodels.TreeModel):
         role: constants.ItemDataRole = constants.DISPLAY_ROLE,
     ) -> str | None:
         match orientation, role, section:
-            case constants.HORIZONTAL, constants.DISPLAY_ROLE, _:
+            case constants.HORIZONTAL, constants.DISPLAY_ROLE, _ if (
+                0 <= section < len(self.HEADER)
+            ):
                 return self.HEADER[section]
         return None
 
@@ -73,15 +91,18 @@ class BaseClassTreeModel(itemmodels.TreeModel):
         klass = self.data_by_index(index).obj
         match role, index.column():
             case constants.DISPLAY_ROLE, 0:
-                return "Union" if isinstance(klass, types.UnionType) else klass.__name__
+                if isinstance(klass, types.UnionType):
+                    return "Union"
+                # union members can be generic aliases, forward refs, literals, ...
+                return klass.__name__ if isinstance(klass, type) else repr(klass)
             case constants.DISPLAY_ROLE, 1:
-                return get_doc(klass)
+                return _inspect(get_doc, klass)
             case constants.DISPLAY_ROLE, 2:
-                return get_module(klass)
+                return _inspect(get_module, klass)
             case constants.DISPLAY_ROLE, 3:
-                return get_comments(klass)
+                return _inspect(get_comments, klass)
             case constants.DISPLAY_ROLE, 4:
-                return get_file(klass)
+                return _inspect(get_file, klass)
             case constants.CHECKSTATE_ROLE, 5:
                 return self.to_checkstate(inspect.isabstract(klass))
             case constants.USER_ROLE, _:
@@ -89,7 +110,7 @@ class BaseClassTreeModel(itemmodels.TreeModel):
             case constants.FONT_ROLE, 1 | 3:
                 return SOURCE_FONT
             case self.Roles.SourceRole, _:
-                return get_source(klass)
+                return _inspect(get_source, klass)
         return None
 
 
@@ -122,13 +143,15 @@ class SubClassTreeModel(BaseClassTreeModel):
     ) -> list[SubClassTreeModel.TreeItem]:
         if isinstance(item.obj, types.UnionType):
             return [self.TreeItem(obj=i) for i in get_args(item.obj)]
+        if not isinstance(item.obj, type):  # a non-class union member
+            return []
         return [self.TreeItem(obj=i) for i in type.__subclasses__(item.obj)]
 
     def _has_children(self, item: SubClassTreeModel.TreeItem) -> bool:
-        if item.obj is None:
-            return False
         if isinstance(item.obj, types.UnionType):
             return True
+        if not isinstance(item.obj, type):
+            return False
         return len(type.__subclasses__(item.obj)) > 0
 
 
@@ -182,7 +205,8 @@ class ParentClassTreeModel(BaseClassTreeModel):
         self, item: ParentClassTreeModel.TreeItem
     ) -> list[ParentClassTreeModel.TreeItem]:
         if self._show_mro:
-            return [self.TreeItem(obj=i) for i in item.obj.mro()[1:]]
+            # __mro__, not mro(): mro() is unbound on metaclasses (type.mro())
+            return [self.TreeItem(obj=i) for i in item.obj.__mro__[1:]]
         return [self.TreeItem(obj=i) for i in item.obj.__bases__]
 
     def _has_children(self, item: ParentClassTreeModel.TreeItem) -> bool:
