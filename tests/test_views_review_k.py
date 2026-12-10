@@ -350,3 +350,45 @@ def test_set_sorting_enabled_does_not_sort(qtbot, kls):
     view.set_sorting_enabled(False)
     view.set_sorting_enabled(True, do_sort=True)
     assert [model.index(i, 0).data() for i in range(3)] == ["a", "b", "c"]
+
+
+# TableView
+
+
+@pytest.mark.parametrize("direction", ["left_to_right", "right_to_left"])
+def test_tableview_visible_section_span_end_is_exclusive(qtbot, direction):
+    view = widgets.TableView(layout_direction=direction)
+    qtbot.addWidget(view)
+    view.set_model(make_table_model(20, 10))
+    view.h_header.setDefaultSectionSize(100)
+    view.v_header.setDefaultSectionSize(30)
+    view.resize(400, 200)
+    view.show()
+    qtbot.waitExposed(view)
+    assert view.isRightToLeft() == (direction == "right_to_left")
+    rect = view.viewport().rect()
+    last_column = max(view.columnAt(rect.left()), view.columnAt(rect.right()))
+    last_row = view.rowAt(rect.bottom())
+    assert 0 < last_column < 9  # noqa: PLR2004
+    assert view.get_visible_section_span("horizontal") == (0, last_column + 1)
+    assert view.get_visible_section_span("vertical") == (0, last_row + 1)
+    assert view.get_visible_section_span("horizontal", margin=1) == (0, last_column + 2)
+    base_span = widgets.AbstractItemViewMixin.get_visible_section_span
+    assert base_span(view, "horizontal") == view.get_visible_section_span("horizontal")
+
+
+@pytest.mark.parametrize("direction", ["left_to_right", "right_to_left"])
+def test_tableview_resize_visible_columns(qtbot, direction):
+    view = widgets.TableView(layout_direction=direction)
+    qtbot.addWidget(view)
+    view.resize_visible_columns_to_contents()  # no model
+    model = make_table_model(3, 10)
+    model.setItem(0, 0, gui.StandardItem("a much longer text than the others " * 2))
+    view.set_model(model)
+    view.h_header.setDefaultSectionSize(100)
+    view.resize(400, 200)
+    view.show()
+    qtbot.waitExposed(view)
+    view.resize_visible_columns_to_contents()
+    assert view.columnWidth(0) > 100  # noqa: PLR2004
+    assert view.columnWidth(9) == 100  # noqa: PLR2004

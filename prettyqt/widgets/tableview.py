@@ -110,9 +110,10 @@ class TableViewMixin(widgets.AbstractItemViewMixin, _TableViewBase):
         orientation: constants.OrientationStr | constants.Orientation,
         margin: int = 0,
     ) -> tuple[int, int]:
-        """Get a tuple containing the visible start/end indexes.
+        """Get the range (start, end) of the visible sections, end exclusive.
 
-        if there are no items visible, return -1, -1
+        Like range(), with `margin` sections added on both sides.
+        If there are no items visible, return -1, -1.
         """
         if self.model() is None:
             return (-1, -1)
@@ -121,6 +122,8 @@ class TableViewMixin(widgets.AbstractItemViewMixin, _TableViewBase):
             start = self.columnAt(rect.left())
             count = self.model().columnCount()
             end = self.columnAt(rect.right())
+            if self.isRightToLeft():  # the first column sits on the right
+                start, end = end, start
         else:
             start = self.rowAt(rect.top())
             count = self.model().rowCount()
@@ -128,7 +131,7 @@ class TableViewMixin(widgets.AbstractItemViewMixin, _TableViewBase):
         if count == 0:
             return (-1, -1)
         start = max(0, start - margin)
-        end = count if end == -1 else min(end + margin, count)
+        end = count if end == -1 else min(end + 1 + margin, count)
         return (start, end)
 
     def resizeColumnsToContents(self, max_columns: int | None = 500):
@@ -145,18 +148,12 @@ class TableViewMixin(widgets.AbstractItemViewMixin, _TableViewBase):
     def resize_visible_columns_to_contents(self, margin: int = 0):
         if not self.isVisible():
             logger.warning("trying resize_visible_columns_to_contents while not visible.")
-        colcount = self.model().columnCount()
-        autosized_cols = set()
         col, end = self.get_visible_section_span("horizontal", margin=margin)
-        width = self.viewport().width()
-        while col <= end:
-            if col not in autosized_cols:
-                autosized_cols.add(col)
-                self.resizeColumnToContents(col)
+        while 0 <= col < end:
+            self.resizeColumnToContents(col)
             col += 1
             #  end may change during resize
-            end = self.columnAt(width)
-            end = colcount if end == -1 else end
+            end = self.get_visible_section_span("horizontal", margin=margin)[1]
 
     def auto_span(
         self,

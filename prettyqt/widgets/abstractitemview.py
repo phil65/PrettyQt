@@ -757,16 +757,20 @@ class AbstractItemViewMixin(widgets.AbstractScrollAreaMixin, _AbstractItemViewBa
         orientation = constants.ORIENTATION.get_enum_value(orientation)
         if self.model() is None:
             return (-1, -1)
-        top_left = core.QPoint(0, 0)
-        bottom_right = self.viewport().rect().bottomRight()
-        if orientation == constants.HORIZONTAL:
-            start = self.indexAt(top_left).column()
-            count = self.model().columnCount()
-            end = self.indexAt(bottom_right).column()
+        rect = self.viewport().rect()
+        # the first section sits at the top right in right-to-left layouts
+        if self.isRightToLeft():
+            first, last = rect.topRight(), rect.bottomLeft()
         else:
-            start = self.indexAt(top_left).row()
+            first, last = rect.topLeft(), rect.bottomRight()
+        if orientation == constants.HORIZONTAL:
+            start = self.indexAt(first).column()
+            count = self.model().columnCount()
+            end = self.indexAt(last).column()
+        else:
+            start = self.indexAt(first).row()
             count = self.model().rowCount()
-            end = self.indexAt(bottom_right).row()
+            end = self.indexAt(last).row()
         if count == 0:
             return (-1, -1)
         end = count if end == -1 else end + 1
