@@ -1,5 +1,16 @@
+import enum
+import logging
+
 from prettyqt import core
 from prettyqt.utils import get_repr
+
+
+logger = logging.getLogger(__name__)
+
+
+def _plain(value):
+    """Compare enums by value: models return CheckState etc. as plain ints."""
+    return value.value if isinstance(value, enum.Enum) else value
 
 
 class ValueFilterProxyModel(core.SortFilterProxyModel):
@@ -29,7 +40,12 @@ class ValueFilterProxyModel(core.SortFilterProxyModel):
         source_model = self.sourceModel()
         idx = source_model.index(source_row, column, parent)
         value = source_model.data(idx, role)
-        return value == self._filter_value
+        # an exception escaping filterAcceptsRow is fatal on PyQt6.
+        try:
+            return bool(_plain(value) == _plain(self._filter_value))
+        except Exception:
+            logger.debug("Could not compare %r", value, exc_info=True)
+            return False
 
     def set_filter_value(self, value):
         """Set the filter value."""

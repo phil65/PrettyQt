@@ -43,9 +43,11 @@ class PredicateFilterProxyModel(core.SortFilterProxyModel):
         data = source.data(index, role)
 
         def apply(f: Callable):
+            # an exception escaping filterAcceptsRow is fatal on PyQt6.
             try:
                 return f(data)
-            except TypeError, ValueError:
+            except Exception:
+                logger.debug("Predicate %r failed for %r", f, data, exc_info=True)
                 return False
 
         return all(apply(f) for f in self._filters)

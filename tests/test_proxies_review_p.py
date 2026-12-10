@@ -5,6 +5,7 @@ FuzzyFilterProxyModel, PredicateFilterProxyModel, ValueFilterProxyModel and
 RangeFilterProxyModel.
 """
 
+import datetime as dt
 from typing import Any
 
 from prettyqt import constants, core, gui, itemmodels, widgets
@@ -313,3 +314,77 @@ def test_fuzzy_filter_sorts_by_the_filter_key_column():
     assert column(proxy) == ["yyy", "www", "zzz"]
     proxy.set_search_term("")
     assert column(proxy) == ["zzz", "yyy", "www"]
+
+
+# PredicateFilterProxyModel, ValueFilterProxyModel, RangeFilterProxyModel
+
+
+def make_mixed_column(values: list[Any]) -> gui.StandardItemModel:
+    model = gui.StandardItemModel()
+    for value in values:
+        item = gui.StandardItem(str(value))
+        item.setData(value, constants.USER_ROLE)
+        model.appendRow(item)
+    return model
+
+
+def test_predicate_filter_rejects_rows_whose_predicate_raises(qtmodeltester):
+    source = make_sparse_table()
+    proxy = itemmodels.PredicateFilterProxyModel()
+    proxy.setSourceModel(source)
+    proxy.setFilterKeyColumn(1)
+    qtmodeltester.check(proxy, force_py=True)
+    proxy.add_filter(lambda value: value.startswith("no"))
+    assert column(proxy) == ["b"]
+    proxy.add_filter(lambda value: {"nope": 1}[value] == 1)
+    assert column(proxy) == ["b"]
+    source.setData(source.index(0, 1), "nothing")
+    assert column(proxy) == ["b"]
+    proxy.clear_filters()
+    assert proxy.rowCount() == 3  # noqa: PLR2004
+
+
+class Uncomparable:
+    def __eq__(self, other):
+        raise ValueError(other)
+
+    __hash__ = object.__hash__
+
+
+def test_value_filter_matches_enums_and_survives_odd_values():
+    source = gui.StandardItemModel()
+    for checked in (True, False, True):
+        item = gui.StandardItem("x")
+        item.setCheckable(True)
+        item.set_checkstate("checked" if checked else "unchecked")
+        source.appendRow(item)
+    proxy = itemmodels.ValueFilterProxyModel(
+        constants.CheckState.Checked, filter_role=constants.CHECKSTATE_ROLE
+    )
+    proxy.setSourceModel(source)
+    assert proxy.rowCount() == 2  # noqa: PLR2004
+    proxy.set_filter_value(constants.CheckState.Unchecked)
+    assert proxy.rowCount() == 1
+    proxy.set_filter_value(Uncomparable())
+    assert proxy.rowCount() == 0
+    proxy.set_filter_value(None)
+    assert proxy.rowCount() == 3  # noqa: PLR2004
+
+
+def test_range_filter_handles_mixed_values(qtmodeltester):
+    day = dt.date(2024, 1, 10)
+    source = make_mixed_column([1, "2", None, "abc", 5.5, day, 3])
+    proxy = itemmodels.RangeFilterProxyModel(1, 4, filter_role=constants.USER_ROLE)
+    proxy.setSourceModel(source)
+    qtmodeltester.check(proxy, force_py=True)
+    assert column(proxy) == ["1", "2", "3"]
+    proxy.setProperty("max_value", 6)
+    assert column(proxy) == ["1", "2", "5.5", "3"]
+    dates: Any = (dt.date(2024, 1, 1), dt.date(2024, 2, 1))
+    proxy.set_range(dates)
+    assert column(proxy) == [str(day)]
+    texts: Any = ("a", "b")
+    proxy.set_range(texts)
+    assert column(proxy) == ["abc"]
+    proxy.set_range((None, None))
+    assert proxy.rowCount() == 7  # noqa: PLR2004

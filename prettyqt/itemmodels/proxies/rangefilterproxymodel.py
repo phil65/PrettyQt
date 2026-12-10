@@ -1,3 +1,5 @@
+import contextlib
+
 from prettyqt import core
 from prettyqt.utils import get_repr
 
@@ -14,22 +16,26 @@ class RangeFilterProxyModel(core.SortFilterProxyModel):
         return get_repr(self, self.get_range())
 
     def filterAcceptsRow(self, source_row: int, parent: core.ModelIndex) -> bool:
+        if self._min_value is None and self._max_value is None:
+            return True
         column = self.filterKeyColumn()
         role = self.filterRole()
         source_model = self.sourceModel()
         idx = source_model.index(source_row, column, parent)
         value = source_model.data(idx, role)
-        if self._min_value is None and self._max_value is None:
-            return True
         if not isinstance(value, int | float):
-            # also allow numeric strings (DisplayRole often contains strings)
-            try:
+            # also allow numeric strings (DisplayRole often contains strings),
+            # other values (dates, ...) get compared as they are.
+            with contextlib.suppress(TypeError, ValueError):
                 value = float(value)
-            except TypeError, ValueError:
+        # values which can't be compared with the bounds (None, ...) get rejected.
+        # (an exception escaping filterAcceptsRow is fatal on PyQt6)
+        try:
+            if self._min_value is not None and value < self._min_value:
                 return False
-        if self._min_value is not None and value < self._min_value:
+            return self._max_value is None or bool(value <= self._max_value)
+        except TypeError:
             return False
-        return self._max_value is None or value <= self._max_value
 
     def set_min_value(self, value: float | None):
         with self.change_filter("rows"):
