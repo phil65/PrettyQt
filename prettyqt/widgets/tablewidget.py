@@ -28,29 +28,35 @@ class TableWidgetMixin(widgets.TableViewMixin, _TableWidgetBase):
         order = constants.DESCENDING if reverse else constants.ASCENDING
         self.sortItems(column, order)
 
-    def openPersistentEditor(self, index: core.ModelIndex | widgets.QTableWidgetItem):
-        if isinstance(index, core.ModelIndex):
-            index = self.itemFromIndex(index)
-        super().openPersistentEditor(index)
+    # A model index goes to QAbstractItemView: QTableWidget's own overloads take an
+    # item, and a cell without item (the usual empty cell) has none.
+    def openPersistentEditor(self, index: core.QModelIndex | widgets.QTableWidgetItem):
+        if isinstance(index, core.QModelIndex):
+            widgets.QAbstractItemView.openPersistentEditor(self, index)
+        else:
+            super().openPersistentEditor(index)
 
-    def closePersistentEditor(self, index: core.ModelIndex | widgets.QTableWidgetItem):
-        if isinstance(index, core.ModelIndex):
-            index = self.itemFromIndex(index)
-        super().closePersistentEditor(index)
+    def closePersistentEditor(self, index: core.QModelIndex | widgets.QTableWidgetItem):
+        if isinstance(index, core.QModelIndex):
+            widgets.QAbstractItemView.closePersistentEditor(self, index)
+        else:
+            super().closePersistentEditor(index)
 
     def isPersistentEditorOpen(
-        self, index: core.ModelIndex | widgets.QTableWidgetItem
+        self, index: core.QModelIndex | widgets.QTableWidgetItem
     ) -> bool:
-        if isinstance(index, core.ModelIndex):
-            index = self.itemFromIndex(index)
+        if isinstance(index, core.QModelIndex):
+            return widgets.QAbstractItemView.isPersistentEditorOpen(self, index)
         return super().isPersistentEditorOpen(index)
 
     def scroll_to_item(
         self,
         item: widgets.QTableWidgetItem,
-        scroll_hint: widgets.abstractitemview.ScrollHintStr = "ensure_visible",
+        scroll_hint: widgets.abstractitemview.ScrollHintStr
+        | widgets.QAbstractItemView.ScrollHint = "ensure_visible",
     ):
-        self.scrollToItem(item, widgets.abstractitemview.SCROLL_HINT[scroll_hint])
+        hint = widgets.abstractitemview.SCROLL_HINT.get_enum_value(scroll_hint)
+        self.scrollToItem(item, hint)
 
 
 class TableWidget(TableWidgetMixin, widgets.QTableWidget):

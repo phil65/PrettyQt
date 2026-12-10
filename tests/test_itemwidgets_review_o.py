@@ -192,3 +192,40 @@ def test_listwidget_set_value_single(qtbot):
     widget.set_value(["a"])
     assert widget.get_value() == ["a"]
     assert widget.currentItem() is widget[0]
+
+
+# scroll_to_item and persistent editors
+
+
+def test_scroll_to_item_accepts_enum(qtbot):
+    hint = widgets.QAbstractItemView.ScrollHint.EnsureVisible
+    tree = make_tree(qtbot, "a")
+    tree.scroll_to_item(tree[0], hint)
+    table = widgets.TableWidget(1, 1)
+    qtbot.addWidget(table)
+    table[0, 0] = widgets.TableWidgetItem("a")
+    table.scroll_to_item(table[0, 0], hint)
+
+
+def test_tablewidget_persistent_editor_on_empty_cell(qtbot):
+    # A plain QModelIndex went to the item overload: no editor for a cell without item.
+    table = widgets.TableWidget(2, 2)
+    qtbot.addWidget(table)
+    index = table.model().index(1, 1)
+    table.openPersistentEditor(index)
+    assert table.isPersistentEditorOpen(index)
+    assert table.indexWidget(index) is not None
+    table.closePersistentEditor(index)
+    assert not table.isPersistentEditorOpen(index)
+
+
+def test_tablewidget_persistent_editor_on_item(qtbot):
+    table = widgets.TableWidget(2, 2)
+    qtbot.addWidget(table)
+    item = widgets.TableWidgetItem("a")
+    table[0, 0] = item
+    table.openPersistentEditor(item)
+    assert table.isPersistentEditorOpen(item)
+    assert table.isPersistentEditorOpen(table.model().index(0, 0))
+    table.closePersistentEditor(table.model().index(0, 0))
+    assert not table.isPersistentEditorOpen(item)

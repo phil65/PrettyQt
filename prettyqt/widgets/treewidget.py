@@ -88,7 +88,8 @@ class TreeWidgetMixin(widgets.TreeViewMixin, _TreeWidgetBase):
         scroll_hint: widgets.abstractitemview.ScrollHintStr
         | widgets.QAbstractItemView.ScrollHint = "ensure_visible",
     ):
-        self.scrollToItem(item, widgets.abstractitemview.SCROLL_HINT[scroll_hint])
+        hint = widgets.abstractitemview.SCROLL_HINT.get_enum_value(scroll_hint)
+        self.scrollToItem(item, hint)
 
     def removeTopLevelItem(self, item):
         for i in range(self.topLevelItemCount()):
