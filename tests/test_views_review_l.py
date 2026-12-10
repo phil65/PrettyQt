@@ -805,17 +805,20 @@ def test_filetree_root_maps_through_proxies(qtbot, tmp_path):
     qtbot.addWidget(tree)
     tree.proxifier.set_sort_filter_proxy()
     tree.set_root_path(tmp_path / "a")
-    root = tree.rootIndex()
-    assert root.model() is tree.model()
+    assert tree.rootIndex().model() is tree.model()
     role = widgets.FileSystemModel.Roles.FilePathRole
-    assert root.data(role) == str(tmp_path / "a")
-    # the rows are listed asynchronously: ask for them through the proxy (whether
-    # a view's layout pass does that in time differed on the CI runners)
+    # FilePathRole uses "/" on Windows too
+    assert pathlib.Path(tree.rootIndex().data(role)) == tmp_path / "a"
+    # The rows are listed asynchronously. Always use the view's (persistent) root:
+    # a plain proxy index taken earlier dangles once the proxy re-maps while the
+    # file system model loads (segfault / wrong counts on the CI runners).
     tree.show()
-    if tree.model().canFetchMore(root):
-        tree.model().fetchMore(root)
+    if tree.model().canFetchMore(tree.rootIndex()):
+        tree.model().fetchMore(tree.rootIndex())
     listed = 3  # a1, a2 and the file in make_tree_dirs
-    qtbot.waitUntil(lambda: tree.model().rowCount(root) == listed, timeout=10_000)
+    qtbot.waitUntil(
+        lambda: tree.model().rowCount(tree.rootIndex()) == listed, timeout=10_000
+    )
 
 
 def fresh_widget(parent=None) -> widgets.QWidget:
