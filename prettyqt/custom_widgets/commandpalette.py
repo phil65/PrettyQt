@@ -36,6 +36,11 @@ class CommandTable(widgets.TableView):
     """TableView showing a Command Palette."""
 
     action_clicked = core.Signal(int)
+    """A row was clicked: its row in the palette's actions (the source model).
+
+    The row does not depend on the search term or the sorting, so
+    `palette.get_actions()[row]` is the clicked action.
+    """
 
     def __init__(self, parent: widgets.Widget | None = None) -> None:
         super().__init__(
@@ -76,12 +81,19 @@ class CommandTable(widgets.TableView):
         self._proxy.set_match_color(color)
 
     def _on_clicked(self, index: core.ModelIndex) -> None:
-        if index.isValid():
-            role = self._model.ExtraRoles.TreeItemRole
-            data = index.data(role)
-            self.action_clicked.emit(index.row())
-            if data is not None:
-                data.trigger()
+        if not index.isValid():
+            return
+        data = index.data(self._model.ExtraRoles.TreeItemRole)
+        # emit the row in the actions model, not in the filtered / sorted proxy
+        source = index
+        while source.model() is not self._model:
+            model = source.model()
+            if not isinstance(model, core.QAbstractProxyModel):
+                return
+            source = model.mapToSource(source)
+        self.action_clicked.emit(source.row())
+        if data is not None:
+            data.trigger()
 
     def execute_focused(self):
         """Trigger the action of the current row."""

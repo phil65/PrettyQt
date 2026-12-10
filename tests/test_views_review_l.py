@@ -660,3 +660,18 @@ def test_commandpalette_lists_actions_in_source_order(qtbot):
     assert palette_rows(palette) == ["beta", "xbeta", "alphabet"]
     palette._line.clear()
     assert palette_rows(palette) == ["alphabet", "xbeta", "beta"]
+
+
+def test_commandpalette_action_clicked_emits_the_source_row(qtbot):
+    _host, palette = make_palette_with(qtbot, ["alpha", "beta", "gamma"])
+    palette.show()
+    qtbot.keyClicks(palette._line, "gam")
+    table = palette._table
+    assert palette_rows(palette) == ["gamma"]
+    rect = table.visualRect(table.model().index(0, 0))
+    with qtbot.waitSignal(table.action_clicked, timeout=1000) as blocker:
+        qtbot.mousePress(
+            table.viewport(), constants.MouseButton.LeftButton, pos=rect.center()
+        )
+    assert blocker.args == [2]
+    assert palette.get_actions()[blocker.args[0]].text() == "gamma"
