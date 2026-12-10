@@ -32,7 +32,8 @@ class TreeViewMixin(widgets.AbstractItemViewMixin, _TreeViewBase):
             selection_mode=selection_mode,
             **kwargs,
         )
-        self.setStyleSheet("QTreeView::item { padding: 5px }")
+        if not self.styleSheet():  # keep a style sheet passed as kwarg
+            self.setStyleSheet("QTreeView::item { padding: 5px }")
         self.h_header = widgets.HeaderView("horizontal", parent=self)
 
     @property

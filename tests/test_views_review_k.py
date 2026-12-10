@@ -3,6 +3,8 @@
 AbstractItemViewMixin, HeaderView, TreeView, TableView, ListView and ColumnView.
 """
 
+import pytest
+
 from prettyqt import constants, core, gui, widgets
 
 
@@ -321,3 +323,30 @@ def test_header_context_menu_is_released(qtbot):
     menus = header.findChildren(widgets.QMenu)
     flush_deletes(menus)
     assert header.findChildren(widgets.QMenu) == []
+
+
+# TreeView
+
+
+def test_treeview_keeps_passed_style_sheet(qtbot):
+    view = widgets.TreeView(style_sheet="QTreeView { color: red }")
+    qtbot.addWidget(view)
+    assert view.styleSheet() == "QTreeView { color: red }"
+    default = widgets.TreeView()
+    qtbot.addWidget(default)
+    assert "padding" in default.styleSheet()
+
+
+@pytest.mark.parametrize("kls", [widgets.TableView, widgets.TreeView])
+def test_set_sorting_enabled_does_not_sort(qtbot, kls):
+    view = kls()
+    qtbot.addWidget(view)
+    model = core.QStringListModel(["c", "a", "b"])
+    view.set_model(model)
+    view.h_header.setSortIndicator(0, constants.ASCENDING)
+    view.set_sorting_enabled(True)
+    assert view.isSortingEnabled()
+    assert [model.index(i, 0).data() for i in range(3)] == ["c", "a", "b"]
+    view.set_sorting_enabled(False)
+    view.set_sorting_enabled(True, do_sort=True)
+    assert [model.index(i, 0).data() for i in range(3)] == ["a", "b", "c"]
