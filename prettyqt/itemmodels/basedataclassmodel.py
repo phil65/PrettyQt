@@ -85,11 +85,11 @@ class BaseDataclassModel(core.AbstractTableModel):
     ) -> bool:
         if not index.isValid():
             return False
-        instance, field_name, _ = self._get_value(index)
+        instance, field_name, old = self._get_value(index)
         match role:
             case constants.EDIT_ROLE | constants.USER_ROLE:
                 pass
-            case constants.CHECKSTATE_ROLE:
+            case constants.CHECKSTATE_ROLE if isinstance(old, bool):
                 value = self.from_checkstate(value)
             case _:
                 return False

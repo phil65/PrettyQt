@@ -91,10 +91,11 @@ class BaseFieldsModel(core.AbstractTableModel):
         if not index.isValid() or index.column() != 0:
             return False
         field_name = self._field_names[index.row()]
+        old = getattr(self._instance, field_name)
         match role:
             case constants.USER_ROLE | constants.EDIT_ROLE:
                 pass
-            case constants.CHECKSTATE_ROLE:
+            case constants.CHECKSTATE_ROLE if isinstance(old, bool):
                 value = self.from_checkstate(value)
             case _:
                 return False
