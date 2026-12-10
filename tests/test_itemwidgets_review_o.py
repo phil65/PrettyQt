@@ -4,7 +4,7 @@ import gc
 
 import pytest
 
-from prettyqt import widgets
+from prettyqt import gui, widgets
 
 
 def make_list(qtbot, *texts: str) -> widgets.ListWidget:
@@ -249,3 +249,46 @@ def test_selection_range_equals_qt_range(qapp):
     qt_range = widgets.QTableWidgetSelectionRange(0, 0, 1, 1)
     assert widgets.TableWidgetSelectionRange(0, 0, 1, 1) == qt_range
     assert widgets.TableWidgetSelectionRange(0, 0, 1, 2) != qt_range
+
+
+# UndoView
+
+
+def test_undoview_getitem(qtbot):
+    view = widgets.UndoView()
+    qtbot.addWidget(view)
+    with pytest.raises(KeyError):
+        view[0]  # no stack
+    stack = gui.UndoStack()
+    view.set_value(stack)
+    with pytest.raises(KeyError):
+        view[0]  # empty stack
+    first = stack.add_command("first", redo=lambda: None, undo=lambda: None)
+    second = stack.add_command("second", redo=lambda: None, undo=lambda: None)
+    assert view[0] is first
+    assert view[-1] is second
+    with pytest.raises(KeyError):
+        view[2]
+
+
+def test_undoview_follows_group(qtbot):
+    from prettyqt.debugging import dump_model
+
+    view = widgets.UndoView()
+    qtbot.addWidget(view)
+    group = gui.UndoGroup()
+    stack_a = gui.UndoStack()
+    stack_b = gui.UndoStack()
+    group.addStack(stack_a)
+    group.addStack(stack_b)
+    stack_a.add_command("a1", redo=lambda: None, undo=lambda: None)
+    stack_b.add_command("b1", redo=lambda: None, undo=lambda: None)
+    view.set_value(group)
+    with pytest.raises(KeyError):
+        view[0]  # no active stack yet
+    group.setActiveStack(stack_a)
+    assert view[0].text() == "a1"
+    assert "a1" in dump_model(view)
+    group.setActiveStack(stack_b)
+    assert view[0].text() == "b1"
+    assert "b1" in dump_model(view)

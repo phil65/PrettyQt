@@ -11,7 +11,13 @@ class UndoView(widgets.ListViewMixin, widgets.QUndoView):
     """Displays the contents of a QUndoStack."""
 
     def __getitem__(self, index: int) -> gui.QUndoCommand:
-        return self.stack().command(index)
+        """Return the command at index of the shown stack (negative: from the end)."""
+        if (stack := self.stack()) is None:  # no stack, or a group without active one
+            raise KeyError(index)
+        cmd = stack.command(index + stack.count() if index < 0 else index)
+        if cmd is None:
+            raise KeyError(index)
+        return cmd
 
     def set_clean_icon(self, icon: datatypes.IconType):
         """Set the icon for the clean button.
