@@ -58,12 +58,15 @@ class SliceChangeIconSizeProxyModel(itemmodels.SliceIdentityProxyModel):
     ID = "change_icon_size"
     ICON = "mdi.resize"
 
+    icon_size_changed = core.Signal(core.QSize)
+
     def __init__(self, size: datatypes.SizeType, **kwargs):
         super().__init__(**kwargs)
         self._size = datatypes.to_size(size)
-        self._cache = {}
+        # (kind, key) -> pixmap: icon and pixmap cache keys come from separate counters
+        self._cache: dict[tuple[str, int], gui.QPixmap] = {}
 
-    def data(  # noqa: PLR0911
+    def data(
         self,
         index: core.ModelIndex,
         role: constants.ItemDataRole = constants.DISPLAY_ROLE,
@@ -72,32 +75,42 @@ class SliceChangeIconSizeProxyModel(itemmodels.SliceIdentityProxyModel):
             original = super().data(index, role)
             match original:
                 case gui.QIcon():
-                    hashed = original.cacheKey()
-                    if hashed in self._cache:
-                        return self._cache[hashed]
-                    p = original.pixmap(self._size)
-                    self._cache[hashed] = p
-                    return p
+                    key = ("icon", original.cacheKey())
                 case gui.QColor():
-                    hashed = original.name()
-                    if hashed in self._cache:
-                        return self._cache[hashed]
-                    p = gui.QPixmap(self._size)
-                    p.fill(original)
-                    self._cache[hashed] = p
-                    return p
+                    key = ("color", original.rgba())
                 case gui.QPixmap():
-                    hashed = original.cacheKey()
-                    if hashed in self._cache:
-                        return self._cache[hashed]
-                    p = original.scaled(self._size)
-                    self._cache[hashed] = p
-                    return p
+                    key = ("pixmap", original.cacheKey())
+                case _:
+                    return original
+            if (pixmap := self._cache.get(key)) is None:
+                pixmap = self._scale(original)
+                self._cache[key] = pixmap
+            return pixmap
         return super().data(index, role)
 
-    def set_icon_size(self, size: core.QSize):
+    def _scale(self, original: gui.QIcon | gui.QColor | gui.QPixmap) -> gui.QPixmap:
+        match original:
+            case gui.QIcon():
+                return original.pixmap(self._size)
+            case gui.QColor():
+                pixmap = gui.QPixmap(self._size)
+                pixmap.fill(original)
+                return pixmap
+            case _:
+                return original.scaled(self._size)
+
+    def set_icon_size(self, size: datatypes.SizeType):
+        size = datatypes.to_size(size)
+        if size == self._size:
+            return
         self._cache = {}
         self._size = size
+        rows, columns = self.get_row_range(), self.get_column_range()
+        if rows and columns:
+            top_left = self.index(min(rows), min(columns))
+            bottom_right = self.index(max(rows), max(columns))
+            self.dataChanged.emit(top_left, bottom_right, [constants.DECORATION_ROLE])
+        self.icon_size_changed.emit(size)
 
     def get_icon_size(self) -> core.QSize:
         return self._size
@@ -106,6 +119,7 @@ class SliceChangeIconSizeProxyModel(itemmodels.SliceIdentityProxyModel):
         core.QSize,
         get_icon_size,
         set_icon_size,
+        notify=icon_size_changed,
         doc="New icon size",
     )
 

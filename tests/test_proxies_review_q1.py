@@ -180,3 +180,56 @@ def test_change_flags_setters_signal_the_slice_without_a_layout_change():
     meta = proxy.metaObject()
     for name in ("flags_to_add", "flags_to_remove"):
         assert meta.property(meta.indexOfProperty(name)).hasNotifySignal(), name
+
+
+# SliceChangeIconSizeProxyModel
+
+
+def make_decorated() -> gui.StandardItemModel:
+    model = gui.StandardItemModel()
+    pixmap = gui.QPixmap(32, 32)
+    pixmap.fill(gui.QColor("blue"))
+    for color in (gui.QColor("red"), gui.QColor(255, 0, 0, 100)):
+        first, second = gui.StandardItem("a"), gui.StandardItem("b")
+        first.setData(color, constants.DECORATION_ROLE)
+        second.setData(gui.QIcon(pixmap), constants.DECORATION_ROLE)
+        model.appendRow([first, second])
+    return model
+
+
+def logical_size(pixmap: gui.QPixmap) -> core.QSize:
+    """Pixmap size in device independent pixels (icons render at the screen's dpr)."""
+    return pixmap.deviceIndependentSize().toSize()
+
+
+def test_icon_size_colors_with_alpha_get_their_own_pixmap(qapp):
+    source = make_decorated()
+    proxy = itemmodels.SliceChangeIconSizeProxyModel(size=(8, 8), indexer=0)
+    proxy.setSourceModel(source)
+    opaque = proxy.index(0, 0).data(constants.DECORATION_ROLE)
+    translucent = proxy.index(1, 0).data(constants.DECORATION_ROLE)
+    assert opaque.size() == core.QSize(8, 8)
+    assert opaque.toImage().pixelColor(0, 0).alpha() == 255  # noqa: PLR2004
+    assert translucent.toImage().pixelColor(0, 0).alpha() == 100  # noqa: PLR2004
+    # outside the slice the source's icon is served
+    assert isinstance(proxy.index(0, 1).data(constants.DECORATION_ROLE), gui.QIcon)
+
+
+def test_icon_size_setter_signals_and_takes_size_types(qapp):
+    source = make_decorated()
+    proxy = itemmodels.SliceChangeIconSizeProxyModel(size=(8, 8), indexer=1)
+    proxy.setSourceModel(source)
+    pixmap = proxy.index(0, 1).data(constants.DECORATION_ROLE)
+    assert logical_size(pixmap) == core.QSize(8, 8)
+    rec = Recorder(proxy)
+    sizes = []
+    proxy.icon_size_changed.connect(sizes.append)
+    proxy.set_icon_size((16, 16))
+    proxy.set_icon_size(core.QSize(16, 16))  # unchanged: no signals
+    assert proxy.get_icon_size() == core.QSize(16, 16)
+    assert rec.changed == [((0, 1), (1, 1), [role_value(constants.DECORATION_ROLE)])]
+    assert sizes == [core.QSize(16, 16)]
+    pixmap = proxy.index(0, 1).data(constants.DECORATION_ROLE)
+    assert logical_size(pixmap) == core.QSize(16, 16)
+    meta = proxy.metaObject()
+    assert meta.property(meta.indexOfProperty("icon_size")).hasNotifySignal()
