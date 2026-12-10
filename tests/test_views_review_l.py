@@ -479,3 +479,65 @@ def test_toc_follows_scrolling_and_scrolls_on_click(qtbot):
     assert 0 <= top <= 20  # noqa: PLR2004
     # a current index without a section (cleared) is ignored
     toc.selectionModel().clearCurrentIndex()
+
+
+def test_toc_clearing_the_current_entry_keeps_the_scroll_position(qtbot):
+    _host, area, toc, _sections, _add = make_toc(qtbot, early=6)
+    qtbot.waitUntil(lambda: area.v_scrollbar.maximum() > 0, timeout=1000)
+    area.v_scrollbar.setValue(50)
+    toc.selectionModel().clearCurrentIndex()
+    assert area.v_scrollbar.value() == 50  # noqa: PLR2004
+
+
+# --- CommandPalette table ---
+
+
+def make_palette(qtbot):
+    host = widgets.Widget()
+    qtbot.addWidget(host)
+    host.setGeometry(0, 0, 800, 600)
+    palette = custom_widgets.CommandPalette()
+    palette.install_to(host)
+    hits: list[str] = []
+    actions = [
+        gui.Action(text=text, triggered=lambda *_, text=text: hits.append(text))
+        for text in ["alpha", "beta", "gamma"]
+    ]
+    palette.set_actions(actions)
+    host.show()
+    return host, palette, hits
+
+
+def press(qtbot, palette, key):
+    qtbot.keyClick(palette._line, key)
+
+
+def palette_rows(palette) -> list[str]:
+    proxy = palette._table.model()
+    role = palette._table._model.ExtraRoles.TreeItemRole
+    return [proxy.index(row, 0).data(role).text() for row in range(proxy.rowCount())]
+
+
+def test_commandpalette_return_runs_the_first_entry(qtbot):
+    _host, palette, hits = make_palette(qtbot)
+    palette.show()
+    press(qtbot, palette, constants.Key.Key_Return)
+    assert hits == palette_rows(palette)[:1]
+    assert not palette.isVisible()
+
+
+def test_commandpalette_return_runs_the_filtered_entry(qtbot):
+    _host, palette, hits = make_palette(qtbot)
+    palette.show()
+    qtbot.keyClicks(palette._line, "gam")
+    press(qtbot, palette, constants.Key.Key_Return)
+    assert hits == ["gamma"]
+
+
+def test_commandpalette_arrow_keys_pick_the_entry(qtbot):
+    _host, palette, hits = make_palette(qtbot)
+    palette.show()
+    second = palette_rows(palette)[1]
+    press(qtbot, palette, constants.Key.Key_Down)
+    press(qtbot, palette, constants.Key.Key_Return)
+    assert hits == [second]

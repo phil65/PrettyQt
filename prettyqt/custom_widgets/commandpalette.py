@@ -84,9 +84,10 @@ class CommandTable(widgets.TableView):
                 data.trigger()
 
     def execute_focused(self):
-        fn = self.current_data()
-        if fn is not None:
-            fn.trigger()
+        """Trigger the action of the current row."""
+        action = self.current_data(role=self._model.ExtraRoles.TreeItemRole)
+        if action is not None:
+            action.trigger()
 
 
 class CommandPalette(widgets.Widget):
@@ -207,6 +208,8 @@ class CommandPalette(widgets.Widget):
         super().show()
         self.raise_()
         self._line.setFocus()
+        # Return runs the first entry, the arrow keys move from there
+        self._table.select_first_row()
 
 
 if __name__ == "__main__":
