@@ -99,7 +99,7 @@ docs = [
   "mkdocs-glightbox",
   "mkdocs-material",
   "mkdocstrings[python]",
-  "mknodes>=4.0.0",
+  "mknodes>=5.1.1",  # 5.1.0 allowed logfire 3.x (broken import) next to opentelemetry 1.46
   "pymdown-extensions",
 ]
 lint = [
