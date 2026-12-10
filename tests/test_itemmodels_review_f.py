@@ -570,3 +570,15 @@ def test_properties_view_switches_away_from_falsy_and_deleted_objects(qtbot):
     gone.deleteLater()
     qtbot.wait(10)
     view.set_qobject(widgets.Widget())  # must not raise for the deleted object
+
+
+def test_hierarchy_view_drops_its_previous_model(qtbot):
+    from prettyqt import custom_widgets
+
+    view = custom_widgets.QObjectHierarchyTreeView()
+    qtbot.addWidget(view)
+    view.set_qobject(widgets.Widget())
+    first = view.get_model(skip_proxies=True)
+    with qtbot.waitSignal(first.destroyed, timeout=1000):
+        view.set_qobject(widgets.Widget())
+    assert view.get_model(skip_proxies=True) is not first

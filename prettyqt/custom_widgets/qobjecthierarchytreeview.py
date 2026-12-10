@@ -25,8 +25,12 @@ class QObjectHierarchyTreeView(widgets.TreeView):
             self.scroll_to(index[0])
 
     def set_qobject(self, qobject: core.QObject):
+        old = self.get_model(skip_proxies=True)
         model = itemmodels.WidgetHierarchyModel(qobject, parent=self)
         self.set_model(model)
+        # the hierarchy models watch the objects they show: drop the previous one
+        if isinstance(old, itemmodels.WidgetHierarchyModel) and old.parent() is self:
+            old.deleteLater()
         self.h_header = custom_widgets.FilterHeader(self)
         self.expandAll()
 
