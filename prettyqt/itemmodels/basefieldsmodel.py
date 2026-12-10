@@ -3,6 +3,7 @@ import logging
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from prettyqt import constants, core, gui
+from prettyqt.itemmodels.basedataclassmodel import coerce_edit_value
 
 
 if TYPE_CHECKING:
@@ -100,7 +101,7 @@ class BaseFieldsModel(core.AbstractTableModel):
             case _:
                 return False
         try:
-            setattr(self._instance, field_name, value)
+            setattr(self._instance, field_name, coerce_edit_value(old, value))
         except Exception:
             logger.exception("Could not set %s to %r", field_name, value)
             return False

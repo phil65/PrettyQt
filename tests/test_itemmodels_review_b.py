@@ -5,7 +5,7 @@ import enum
 
 import pytest
 
-from prettyqt import constants, itemmodels
+from prettyqt import constants, itemmodels, widgets
 
 
 attrs = pytest.importorskip("attrs")
@@ -92,3 +92,60 @@ def test_checkstate_only_sets_bool_fields(qapp, kind, flavour):
     assert instance.i == 1
     assert model.setData(idx("b"), checked, constants.CHECKSTATE_ROLE)
     assert instance.b is True
+
+
+@pytest.mark.parametrize(("kind", "flavour"), KINDS, ids=IDS)
+def test_default_delegate_does_not_corrupt_values(qapp, kind, flavour):
+    """Qt's default delegate edits unknown types with a line edit (empty text)."""
+    model, instance, idx = make(kind, flavour)
+    view = widgets.TableView()
+    view.setModel(model)
+    delegate = view.itemDelegate()
+    expected = {name: getattr(instance, name) for name in FIELDS}
+    for name in ["i", "f", "s", "c", "lst", "d"]:
+        index = idx(name)
+        editor = delegate.createEditor(
+            view.viewport(), widgets.QStyleOptionViewItem(), index
+        )
+        delegate.setEditorData(editor, index)
+        delegate.setModelData(editor, model, index)
+    assert {name: getattr(instance, name) for name in FIELDS} == expected
+
+
+@pytest.mark.parametrize(("kind", "flavour"), KINDS, ids=IDS)
+def test_edited_str_is_converted_or_rejected(qapp, kind, flavour):
+    model, instance, idx = make(kind, flavour)
+    assert model.setData(idx("i"), "5")
+    assert instance.i == 5  # noqa: PLR2004
+    assert type(instance.i) is int
+    assert not model.setData(idx("i"), "abc")
+    assert instance.i == 5  # noqa: PLR2004
+    assert model.setData(idx("f"), "2.5")
+    assert instance.f == 2.5  # noqa: PLR2004
+    assert not model.setData(idx("f"), "")
+    assert model.setData(idx("c"), "BLUE")
+    assert instance.c is Color.BLUE
+    assert model.setData(idx("c"), "Color.RED")
+    assert instance.c is Color.RED
+    assert not model.setData(idx("c"), "GREEN")
+    assert instance.c is Color.RED
+    assert not model.setData(idx("lst"), "[3]")
+    assert instance.lst == [1, 2]
+    assert not model.setData(idx("b"), "yes")
+    assert instance.b is False
+    # values of the right type still go through unchanged
+    assert model.setData(idx("lst"), [3])
+    assert instance.lst == [3]
+    assert model.setData(idx("c"), Color.BLUE)
+    assert instance.c is Color.BLUE
+    assert model.setData(idx("s"), "new")
+    assert instance.s == "new"
+
+
+@pytest.mark.parametrize(("kind", "flavour"), KINDS, ids=IDS)
+def test_data_changed_only_on_success(qapp, qtbot, kind, flavour):
+    model, _instance, idx = make(kind, flavour)
+    with qtbot.wait_signal(model.dataChanged, timeout=100):
+        assert model.setData(idx("i"), 3)
+    with qtbot.assert_not_emitted(model.dataChanged):
+        assert not model.setData(idx("i"), "abc")

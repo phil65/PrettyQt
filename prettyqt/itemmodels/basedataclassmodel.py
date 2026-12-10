@@ -1,3 +1,4 @@
+import enum
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -10,6 +11,40 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+
+
+def coerce_edit_value(old: Any, new: Any) -> Any:
+    """Convert an edited value to the type of the current field value.
+
+    Editors can only deliver what they know: Qt's default delegate edits values of
+    unknown type (lists, dicts, enums, nested objects, ...) with a line edit, and
+    committing it would overwrite the value with a string. Strings are converted for
+    int, float and enum values and refused for every other non-str value.
+
+    Raises:
+        ValueError: if the value can't be converted.
+    """
+    match old:
+        case enum.Enum() if not isinstance(new, type(old)):
+            enum_cls = type(old)
+            if isinstance(new, str) and (name := new.rpartition(".")[2]) in (
+                enum_cls.__members__
+            ):
+                return enum_cls[name]
+            return enum_cls(new)  # raises ValueError for unknown values
+        case enum.Enum() | None | str():
+            return new
+        case _ if not isinstance(new, str):
+            return new
+        case bool():
+            msg = f"Can't set a bool from {new!r}"
+            raise ValueError(msg)
+        case int():
+            return int(new)
+        case float():
+            return float(new)
+    msg = f"Can't set a {type(old).__name__} value from {new!r}"
+    raise ValueError(msg)
 
 
 class BaseDataclassModel(core.AbstractTableModel):
@@ -94,7 +129,7 @@ class BaseDataclassModel(core.AbstractTableModel):
             case _:
                 return False
         try:
-            setattr(instance, field_name, value)
+            setattr(instance, field_name, coerce_edit_value(old, value))
         except Exception:
             logger.exception("Could not set %s to %r", field_name, value)
             return False
