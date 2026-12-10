@@ -220,3 +220,92 @@ def test_value_transformation_add_and_clear_emit_data_changed():
     proxy.clear()
     assert calls == [(None, 1, 1, 2, 1, role_ints(constants.TOOLTIP_ROLE))]
     assert proxy.index(1, 1).data() == "11"
+
+
+# SliceMapRoleProxyModel
+
+
+def make_map_proxy(**kwargs):
+    source = make_table()
+    for row in range(4):
+        source.item(row, 0).setData(f"user{row}", constants.USER_ROLE)
+    proxy = itemmodels.SliceMapRoleProxyModel(
+        {constants.USER_ROLE: constants.DISPLAY_ROLE}, indexer=0, **kwargs
+    )
+    proxy.setSourceModel(source)
+    return source, proxy
+
+
+def test_map_role_set_data_writes_the_mapped_source_role():
+    source, proxy = make_map_proxy()
+    assert proxy.setData(proxy.index(1, 0), "new", constants.DISPLAY_ROLE)
+    assert source.item(1, 0).data(constants.USER_ROLE) == "new"
+    assert source.item(1, 0).data(constants.DISPLAY_ROLE) == "10"
+    assert proxy.index(1, 0).data() == "new"
+    # outside the slice nothing is mapped
+    assert proxy.setData(proxy.index(1, 1), "x", constants.DISPLAY_ROLE)
+    assert source.item(1, 1).data(constants.DISPLAY_ROLE) == "x"
+
+
+def test_map_role_set_data_is_refused_with_a_converter():
+    source, proxy = make_map_proxy(converter=str.upper)
+    assert proxy.index(0, 0).data() == "USER0"
+    assert not proxy.setData(proxy.index(0, 0), "new", constants.DISPLAY_ROLE)
+    assert source.item(0, 0).data(constants.USER_ROLE) == "user0"
+
+
+def test_map_role_raising_converter_returns_raw_value():
+    _source, proxy = make_map_proxy(converter=lambda x: 1 / 0)
+    assert proxy.index(0, 0).data() == "user0"
+
+
+def test_map_role_set_mapping_emits_data_changed_instead_of_reset():
+    _source, proxy = make_map_proxy()
+    calls = record_data_changed(proxy)
+    resets = []
+    proxy.modelReset.connect(lambda: resets.append(True))
+    proxy.set_mapping({constants.USER_ROLE: constants.TOOLTIP_ROLE})
+    assert resets == []
+    assert calls == [
+        (None, 0, 0, 3, 0, role_ints(constants.DISPLAY_ROLE, constants.TOOLTIP_ROLE))
+    ]
+    assert proxy.index(0, 0).data() == "00"
+    assert proxy.index(0, 0).data(constants.TOOLTIP_ROLE) == "user0"
+
+
+def test_map_role_source_changes_announce_the_target_role():
+    source, proxy = make_map_proxy()
+    calls = record_data_changed(proxy)
+    source.item(2, 0).setData("changed", constants.USER_ROLE)
+    assert (None, 2, 0, 2, 0, role_ints(constants.DISPLAY_ROLE)) in calls
+    # a sort filter proxy on top which sorts by DisplayRole sees the change
+    sort_proxy = core.SortFilterProxyModel()
+    sort_proxy.setSourceModel(proxy)
+    sort_proxy.setDynamicSortFilter(True)
+    sort_proxy.sort(0)
+    assert [sort_proxy.index(r, 0).data() for r in range(4)] == [
+        "changed",
+        "user0",
+        "user1",
+        "user3",
+    ]
+    source.item(2, 0).setData("zzz", constants.USER_ROLE)
+    assert [sort_proxy.index(r, 0).data() for r in range(4)] == [
+        "user0",
+        "user1",
+        "user3",
+        "zzz",
+    ]
+
+
+def test_map_role_via_proxifier_follows_source_changes(qtbot):
+    from prettyqt import widgets
+
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    source = make_table()
+    view.set_model(source)
+    proxy = view.proxifier[:, 0].map_role(constants.USER_ROLE, constants.DISPLAY_ROLE)
+    calls = record_data_changed(proxy)
+    source.item(0, 0).setData("u", constants.USER_ROLE)
+    assert (None, 0, 0, 0, 0, role_ints(constants.DISPLAY_ROLE)) in calls
