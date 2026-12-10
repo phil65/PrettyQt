@@ -1,5 +1,6 @@
 """Shared pytest fixtures."""
 
+import os
 import sys
 from typing import TYPE_CHECKING
 
@@ -11,6 +12,33 @@ from prettyqt.qt import QtCore
 
 if TYPE_CHECKING:
     from prettyqt.qt import QtWidgets
+
+
+@pytest.hookimpl(trylast=True)  # after pytest-xvfb started its server
+def pytest_configure(config: pytest.Config):
+    """Keep test windows off the screen.
+
+    On a Wayland desktop Qt prefers Wayland even when pytest-xvfb has started a
+    virtual X server (it only sets DISPLAY), so windows popped up on the real
+    screen. Use the virtual X server (xcb) when it runs, else draw offscreen. An
+    explicit QT_QPA_PLATFORM wins.
+    """
+    if "QT_QPA_PLATFORM" in os.environ or not sys.platform.startswith("linux"):
+        return
+    try:
+        import pytest_xvfb
+    except ImportError:
+        xvfb_running = False
+    else:
+        xvfb_running = pytest_xvfb.xvfb_instance is not None
+    if xvfb_running:
+        os.environ["QT_QPA_PLATFORM"] = "xcb"
+    elif os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY"):
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    else:
+        return
+    # Chromium's GPU process finds no surface there and crashes QtWebEngine
+    os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--disable-gpu")
 
 
 # import pytest
