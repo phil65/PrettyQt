@@ -24,7 +24,7 @@ class ModuleInfoModel(itemmodels.TreeModel):
             case types.ModuleType():
                 # packages have __path__, plain modules only __file__
                 paths = getattr(obj, "__path__", None)
-                file = paths[0] if paths else obj.__file__
+                file = paths[0] if paths else getattr(obj, "__file__", None)
                 if file is None:
                     raise TypeError(obj)
                 obj = _module_info_for_path(pathlib.Path(file))
@@ -50,7 +50,9 @@ class ModuleInfoModel(itemmodels.TreeModel):
         role: constants.ItemDataRole = constants.DISPLAY_ROLE,
     ) -> str | None:
         match orientation, role, section:
-            case constants.HORIZONTAL, constants.DISPLAY_ROLE, _:
+            case constants.HORIZONTAL, constants.DISPLAY_ROLE, _ if (
+                0 <= section < len(self.HEADER)
+            ):
                 return self.HEADER[section]
         return None
 
@@ -62,7 +64,9 @@ class ModuleInfoModel(itemmodels.TreeModel):
             case constants.DISPLAY_ROLE, 0:
                 return info.name
             case constants.DISPLAY_ROLE, 1:
-                return str(info.module_finder.path)
+                # only FileFinders have a path (not zipimporters, custom finders)
+                path = getattr(info.module_finder, "path", None)
+                return None if path is None else str(path)
             case constants.CHECKSTATE_ROLE, 2:
                 return self.to_checkstate(info.ispkg)
             case self.Roles.ModuleInfoRole, _:

@@ -1,9 +1,12 @@
 """Regression tests for the introspection models (AST, classes, modules, dists)."""
 
 import abc
+import pkgutil
 import sys
 import types
 import typing
+
+import pytest
 
 from prettyqt import constants, core, itemmodels
 from prettyqt.debugging import dump_model
@@ -99,3 +102,26 @@ def test_parentclasstree_mro_of_metaclass(qapp):
     root = model.index(0, 0)
     names = [model.index(i, 0, root).data() for i in range(model.rowCount(root))]
     assert names == ["type", "object"]
+
+
+# --- module info model ---
+
+
+def test_moduleinfo_header_out_of_range(qapp):
+    assert_header_range(itemmodels.ModuleInfoModel(itemmodels))
+
+
+def test_moduleinfo_finder_without_path(qapp):
+    class ZipLikeFinder:
+        archive = "x.zip"
+        prefix = ""
+
+    info = pkgutil.ModuleInfo(ZipLikeFinder(), "foo", True)  # ty: ignore[invalid-argument-type]
+    model = itemmodels.ModuleInfoModel(info)
+    assert model.data(model.index(0, 0)) == "foo"
+    touch(model)
+
+
+def test_moduleinfo_builtin_module_raises_typeerror(qapp):
+    with pytest.raises(TypeError):
+        itemmodels.ModuleInfoModel(sys)
