@@ -47,6 +47,11 @@ def coerce_edit_value(old: Any, new: Any) -> Any:
     raise ValueError(msg)
 
 
+def describe_error(error: Exception) -> str:
+    """Reason for a rejected edit, for the log (no traceback)."""
+    return f"{type(error).__name__}: {error}"
+
+
 def get_field_description(field: Any) -> str | None:
     """Return the docs of a field (pydantic `description`, dataclass `doc`)."""
     return getattr(field, "description", None) or getattr(field, "doc", None) or None
@@ -216,6 +221,11 @@ class BaseDataclassModel(core.AbstractTableModel):
         value: Any,
         role: constants.ItemDataRole = constants.EDIT_ROLE,
     ) -> bool:
+        """Set a field value; EditRole values are converted by `coerce_edit_value`.
+
+        Rejected edits (read-only field, conversion or validation error) return False
+        and log a warning with field name, value and reason.
+        """
         if not index.isValid():
             return False
         instance, field_name, old = self._get_value(index)
@@ -226,10 +236,14 @@ class BaseDataclassModel(core.AbstractTableModel):
                 value = self.from_checkstate(value)
             case _:
                 return False
+        if not self._is_writable(instance, field_name, old):
+            logger.warning("Could not set %r to %r: read-only", field_name, value)
+            return False
         try:
             setattr(instance, field_name, coerce_edit_value(old, value))
-        except Exception:
-            logger.exception("Could not set %s to %r", field_name, value)
+        except Exception as e:  # noqa: BLE001  # rejected edits are logged, not raised
+            reason = describe_error(e)
+            logger.warning("Could not set %r to %r: %s", field_name, value, reason)
             return False
         self.dataChanged.emit(index, index)
         return True

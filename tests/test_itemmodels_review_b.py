@@ -2,6 +2,7 @@
 
 import dataclasses
 import enum
+import logging
 from typing import Any
 
 import pytest
@@ -392,3 +393,70 @@ def test_fields_model_default_column_display(qapp, flavour):
         "lst": "",  # default factory
         "d": "",
     }
+
+
+# --- rejected edits log a warning without traceback ---
+
+
+def assert_one_warning(caplog, *parts: str):
+    records = [r for r in caplog.records if r.name.startswith("prettyqt.itemmodels")]
+    assert len(records) == 1, records
+    record = records[0]
+    assert record.levelno == logging.WARNING
+    assert record.exc_info is None
+    message = record.getMessage()
+    for part in parts:
+        assert part in message, message
+
+
+@pytest.mark.parametrize(("kind", "flavour"), KINDS, ids=IDS)
+def test_conversion_error_logs_warning(qapp, caplog, kind, flavour):
+    model, _instance, idx = make(kind, flavour)
+    caplog.set_level(logging.DEBUG, logger="prettyqt.itemmodels")
+    assert not model.setData(idx("i"), "abc")
+    assert_one_warning(caplog, "'i'", "'abc'", "ValueError")
+
+
+@pytest.mark.parametrize("kind", ["rows", "fields"])
+@pytest.mark.parametrize("flavour", FLAVOURS)
+def test_frozen_edit_logs_warning(qapp, caplog, kind, flavour):
+    match flavour:
+        case "dataclass":
+
+            @dataclasses.dataclass(frozen=True)
+            class Item:
+                a: int = 1
+
+        case "attrs":
+
+            @attrs.define(frozen=True)
+            class Item:
+                a: int = 1
+
+        case _:
+
+            class Item(pydantic.BaseModel):
+                model_config = pydantic.ConfigDict(frozen=True)
+                a: int = 1
+
+    item = Item()
+    rows_model = ROW_MODELS[flavour]
+    model = rows_model([item]) if kind == "rows" else FIELDS_MODELS[flavour](item)
+    caplog.set_level(logging.DEBUG, logger="prettyqt.itemmodels")
+    assert not model.setData(model.index(0, 0), 5)
+    assert item.a == 1
+    assert_one_warning(caplog, "'a'", "5", "read-only")
+
+
+@pytest.mark.parametrize("kind", ["rows", "fields"])
+def test_validation_error_logs_warning(qapp, caplog, kind):
+    class Item(pydantic.BaseModel):
+        model_config = pydantic.ConfigDict(validate_assignment=True)
+        a: int = pydantic.Field(1, gt=0)
+
+    item = Item()
+    model = PydanticModel([item]) if kind == "rows" else PydanticFieldsModel(item)
+    caplog.set_level(logging.DEBUG, logger="prettyqt.itemmodels")
+    assert not model.setData(model.index(0, 0), -5)
+    assert item.a == 1
+    assert_one_warning(caplog, "'a'", "-5", "ValidationError")
