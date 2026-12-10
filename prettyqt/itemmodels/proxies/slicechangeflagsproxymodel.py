@@ -46,9 +46,9 @@ class SliceChangeFlagsProxyModel(itemmodels.SliceIdentityProxyModel):
         </figure>
 
 
-    Supports changing all ItemRoles by passing keyword arguments.
-
-    Possible keyword arguments:
+    Flags in `flags_to_add` get set, flags in `flags_to_remove` get unset for all
+    cells inside the slice. `view.proxifier[...].change_flags()` takes them as
+    keyword arguments:
 
     * `selectable`: ItemFlag.ItemIsSelectable,
     * `editable`: ItemFlag.ItemIsEditable,
@@ -60,15 +60,13 @@ class SliceChangeFlagsProxyModel(itemmodels.SliceIdentityProxyModel):
     * `never_has_children`: ItemFlag.ItemNeverHasChildren,
     * `user_tristate`: ItemFlag.ItemIsUserTristate,
 
-
-
     ### Example
 
     ```py
     model = MyModel()
     table = widgets.TableView()
     table.set_model(model)
-    table.proxifier[::2, 2:].change_flags(readable=False)
+    table.proxifier[::2, 2:].change_flags(editable=False)
     table.show()
     ```
 
@@ -76,7 +74,9 @@ class SliceChangeFlagsProxyModel(itemmodels.SliceIdentityProxyModel):
 
     ```py
     indexer = (slice(None, None, 2), slice(2, None))
-    proxy = itemmodels.SliceChangeFlagsProxyModel(indexer=indexer, readable=False)
+    proxy = itemmodels.SliceChangeFlagsProxyModel(
+        indexer=indexer, flags_to_remove=constants.IS_EDITABLE
+    )
     proxy.set_source_model(model)
     table.set_model(proxy)
     table.show()
@@ -86,41 +86,58 @@ class SliceChangeFlagsProxyModel(itemmodels.SliceIdentityProxyModel):
     ID = "change_flags"
     ICON = "mdi.flag"
 
-    def __init__(self, *args, **kwargs):
+    flags_to_add_changed = core.Signal(constants.ItemFlag)
+    flags_to_remove_changed = core.Signal(constants.ItemFlag)
+
+    def __init__(
+        self,
+        *args,
+        flags_to_add: constants.ItemFlag | None = None,
+        flags_to_remove: constants.ItemFlag | None = None,
+        **kwargs,
+    ):
         self._flags_to_remove: constants.ItemFlag = constants.ItemFlag(0)
         self._flags_to_add: constants.ItemFlag = constants.ItemFlag(0)
         super().__init__(*args, **kwargs)
-
-    # def setData(
-    #     self,
-    #     index: core.ModelIndex,
-    #     value: Any,
-    #     role: constants.ItemDataRole = constants.EDIT_ROLE,
-    # ) -> bool:
-    #     if self.indexer.contains(index):
-    #         logger.warning("Trying to set data on region covered by read-only proxy")
-    #         return False
-    #     return super().setData(index, value, role)
+        # after the base init: the setters need the slice
+        if flags_to_add is not None:
+            self.set_flags_to_add(flags_to_add)
+        if flags_to_remove is not None:
+            self.set_flags_to_remove(flags_to_remove)
 
     def flags(self, index: core.ModelIndex) -> constants.ItemFlag:
         flags = super().flags(index)
         if self.indexer_contains(index):
-            for flag in self._flags_to_remove:
-                flags &= ~flag
-            for flag in self._flags_to_add:
-                flags |= flag
+            flags = (flags & ~self._flags_to_remove) | self._flags_to_add
         return flags
 
+    def _emit_slice_changed(self):
+        """Tell views that the cells of the slice changed (flags have no role)."""
+        rows, columns = self.get_row_range(), self.get_column_range()
+        if not rows or not columns:
+            return
+        top_left = self.index(min(rows), min(columns))
+        bottom_right = self.index(max(rows), max(columns))
+        self.dataChanged.emit(top_left, bottom_right, [])
+
     def set_flags_to_add(self, flags: constants.ItemFlag):
-        with self.change_layout():
-            self._flags_to_add = flags
+        flags = constants.ItemFlag(flags)
+        if flags == self._flags_to_add:
+            return
+        self._flags_to_add = flags
+        self._emit_slice_changed()
+        self.flags_to_add_changed.emit(flags)
 
     def get_flags_to_add(self) -> constants.ItemFlag:
         return self._flags_to_add
 
     def set_flags_to_remove(self, flags: constants.ItemFlag):
-        with self.change_layout():
-            self._flags_to_remove = flags
+        flags = constants.ItemFlag(flags)
+        if flags == self._flags_to_remove:
+            return
+        self._flags_to_remove = flags
+        self._emit_slice_changed()
+        self.flags_to_remove_changed.emit(flags)
 
     def get_flags_to_remove(self) -> constants.ItemFlag:
         return self._flags_to_remove
@@ -129,12 +146,14 @@ class SliceChangeFlagsProxyModel(itemmodels.SliceIdentityProxyModel):
         constants.ItemFlag,
         get_flags_to_add,
         set_flags_to_add,
+        notify=flags_to_add_changed,
         doc="Flags to set",
     )
     flags_to_remove = core.Property(
         constants.ItemFlag,
         get_flags_to_remove,
         set_flags_to_remove,
+        notify=flags_to_remove_changed,
         doc="Flags to unset",
     )
 

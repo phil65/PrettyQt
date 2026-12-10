@@ -138,3 +138,45 @@ def test_appearance_negative_slice_follows_inserted_columns():
     source.appendColumn([gui.StandardItem("x") for _ in range(4)])
     assert proxy.index(0, 1).data(constants.BACKGROUND_ROLE) is None
     assert proxy.index(0, 2).data(constants.BACKGROUND_ROLE) == gui.QColor("red")
+
+
+# SliceChangeFlagsProxyModel
+
+
+def test_change_flags_only_inside_the_slice():
+    source = make_table()
+    proxy = itemmodels.SliceChangeFlagsProxyModel(
+        indexer=(slice(None, None, 2), 1),
+        flags_to_remove=constants.IS_EDITABLE | constants.IS_ENABLED,
+        flags_to_add=constants.IS_CHECKABLE,
+    )
+    proxy.setSourceModel(source)
+    for row in range(4):
+        for col in range(2):
+            flags = proxy.flags(proxy.index(row, col))
+            inside = col == 1 and row % 2 == 0
+            assert bool(flags & constants.IS_EDITABLE) is not inside
+            assert bool(flags & constants.IS_ENABLED) is not inside
+            assert bool(flags & constants.IS_CHECKABLE) is inside
+            assert flags & constants.IS_SELECTABLE
+
+
+def test_change_flags_setters_signal_the_slice_without_a_layout_change():
+    source = make_table()
+    proxy = itemmodels.SliceChangeFlagsProxyModel(indexer=(slice(1, None), 1))
+    proxy.setSourceModel(source)
+    rec = Recorder(proxy)
+    added, removed = [], []
+    proxy.flags_to_add_changed.connect(added.append)
+    proxy.flags_to_remove_changed.connect(removed.append)
+    proxy.set_flags_to_remove(constants.IS_EDITABLE)
+    proxy.set_flags_to_remove(constants.IS_EDITABLE)  # unchanged: no signals
+    proxy.set_flags_to_add(constants.IS_CHECKABLE)
+    assert rec.changed == [((1, 1), (3, 1), []), ((1, 1), (3, 1), [])]
+    assert rec.layouts == 0
+    assert rec.resets == 0
+    assert removed == [constants.IS_EDITABLE]
+    assert added == [constants.IS_CHECKABLE]
+    meta = proxy.metaObject()
+    for name in ("flags_to_add", "flags_to_remove"):
+        assert meta.property(meta.indexOfProperty(name)).hasNotifySignal(), name
