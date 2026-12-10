@@ -5,19 +5,49 @@ import os
 import pathlib
 import pkgutil
 import types
-from typing import ClassVar
+from typing import Any, ClassVar, cast
 
 from prettyqt import constants, core, itemmodels
 
 
 logger = logging.getLogger(__name__)
 
+_UNSET: Any = object()
+
+
+class ModuleTreeItem(itemmodels.TreeModel.TreeItem):
+    """TreeItem for a pkgutil.ModuleInfo, caching its path and whether it has children."""
+
+    obj: pkgutil.ModuleInfo
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._path: str | None = _UNSET
+        self._has_modules: bool | None = None
+
+    @property
+    def path(self) -> str | None:
+        """The package directory or the module file, None if unknown."""
+        if self._path is _UNSET:
+            self._path = _get_module_path(self.obj)
+        return self._path
+
+    @property
+    def package_path(self) -> str | None:
+        """The package directory, None for modules."""
+        return self.path if self.obj.ispkg else None
+
 
 class ModuleInfoModel(itemmodels.TreeModel):
-    """Tree Model to display a module hierarchy (using pkgutil)."""
+    """Tree Model to display a module hierarchy (using pkgutil).
+
+    The Path column shows each entry's own location: the directory of a package,
+    the file of a module.
+    """
 
     HEADER: ClassVar = ["Name", "Path", "Is Package"]
     SUPPORTS = str | os.PathLike[str] | types.ModuleType | pkgutil.ModuleInfo
+    TreeItem = ModuleTreeItem
 
     def __init__(self, obj, **kwargs):
         match obj:
@@ -59,14 +89,13 @@ class ModuleInfoModel(itemmodels.TreeModel):
     def data(self, index: core.ModelIndex, role=constants.DISPLAY_ROLE):
         if not index.isValid():
             return None
-        info = self.data_by_index(index).obj
+        item = cast("ModuleTreeItem", self.data_by_index(index))
+        info = item.obj
         match role, index.column():
             case constants.DISPLAY_ROLE, 0:
                 return info.name
             case constants.DISPLAY_ROLE, 1:
-                # only FileFinders have a path (not zipimporters, custom finders)
-                path = getattr(info.module_finder, "path", None)
-                return None if path is None else str(path)
+                return item.path
             case constants.CHECKSTATE_ROLE, 2:
                 return self.to_checkstate(info.ispkg)
             case self.Roles.ModuleInfoRole, _:
@@ -77,25 +106,33 @@ class ModuleInfoModel(itemmodels.TreeModel):
     def supports(cls, instance) -> bool:
         return isinstance(instance, pkgutil.ModuleInfo | types.ModuleType)
 
-    @staticmethod
-    def _get_package_path(info: pkgutil.ModuleInfo) -> str | None:
-        if not info.ispkg:
-            return None
-        if (path := getattr(info.module_finder, "path", None)) is None:
-            return None
-        return os.path.join(path, info.name)  # noqa: PTH118
-
-    def _fetch_object_children(
-        self, item: ModuleInfoModel.TreeItem
-    ) -> list[ModuleInfoModel.TreeItem]:
-        if (path := self._get_package_path(item.obj)) is None:
+    def _fetch_object_children(self, item: ModuleTreeItem) -> list[ModuleTreeItem]:
+        if (path := item.package_path) is None:
             return []
         return [self.TreeItem(obj=i) for i in pkgutil.iter_modules([path])]
 
-    def _has_children(self, item: ModuleInfoModel.TreeItem) -> bool:
-        if (path := self._get_package_path(item.obj)) is None:
-            return False
-        return any(True for _ in pkgutil.iter_modules([path]))
+    def _has_children(self, item: ModuleTreeItem) -> bool:
+        if item._has_modules is None:
+            path = item.package_path
+            item._has_modules = path is not None and any(
+                True for _ in pkgutil.iter_modules([path])
+            )
+        return item._has_modules
+
+
+def _get_module_path(info: pkgutil.ModuleInfo) -> str | None:
+    """Return the package directory or the module file of a ModuleInfo."""
+    # only FileFinders have a path (not zipimporters, custom finders)
+    finder: Any = info.module_finder
+    if (path := getattr(finder, "path", None)) is None:
+        return None
+    if info.ispkg:
+        return os.path.join(path, info.name)  # noqa: PTH118
+    try:
+        spec = finder.find_spec(info.name)
+    except ImportError, ValueError, TypeError, AttributeError:
+        return None
+    return None if spec is None else spec.origin
 
 
 def _module_info_for_path(path: pathlib.Path) -> pkgutil.ModuleInfo:

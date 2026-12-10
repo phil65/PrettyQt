@@ -309,3 +309,47 @@ def test_classtree_cache_is_used(qapp, monkeypatch):
     assert calls.count(klass) == 1
     # unhashable classes and non-class union members still work (no caching)
     assert itemmodels.ParentClassTreeModel(UnhashableClass).index(0, 1).data() is None
+
+
+# --- module info: own path, cached _has_children ---
+
+
+def test_moduleinfo_path_column_shows_own_path(qapp):
+    import pathlib
+
+    from prettyqt.itemmodels import proxies, treemodel
+
+    model = itemmodels.ModuleInfoModel(itemmodels)
+    root = model.index(0, 0)
+    assert model.index(0, 1).data() == str(pathlib.Path(itemmodels.__file__).parent)
+    model.fetchMore(root)
+    paths = {
+        model.index(i, 0, root).data(): model.index(i, 1, root).data()
+        for i in range(model.rowCount(root))
+    }
+    assert paths["treemodel"] == treemodel.__file__
+    assert paths["proxies"] == str(pathlib.Path(proxies.__file__).parent)
+    assert len(set(paths.values())) == len(paths)
+
+
+def test_moduleinfo_has_children_is_cached(qapp, monkeypatch):
+    from prettyqt.itemmodels import moduleinfomodel
+
+    calls = []
+    real = moduleinfomodel.pkgutil.iter_modules
+
+    def counting(*args, **kwargs):
+        calls.append(args)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(moduleinfomodel.pkgutil, "iter_modules", counting)
+    model = itemmodels.ModuleInfoModel(itemmodels, show_root=False)
+    rows = range(model.rowCount())
+    for _ in range(3):
+        for row in rows:
+            model.hasChildren(model.index(row, 0))
+    # one listing for the root's children, at most one per child package
+    role = model.Roles.ModuleInfoRole
+    packages = sum(model.index(row, 0).data(role).ispkg for row in rows)
+    assert packages
+    assert len(calls) <= 1 + packages
