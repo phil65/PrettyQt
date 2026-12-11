@@ -105,11 +105,7 @@ class SliceChangeIconSizeProxyModel(itemmodels.SliceIdentityProxyModel):
             return
         self._cache = {}
         self._size = size
-        rows, columns = self.get_row_range(), self.get_column_range()
-        if rows and columns:
-            top_left = self.index(min(rows), min(columns))
-            bottom_right = self.index(max(rows), max(columns))
-            self.dataChanged.emit(top_left, bottom_right, [constants.DECORATION_ROLE])
+        self._emit_slice_data_changed([constants.DECORATION_ROLE], recursive=False)
         self.icon_size_changed.emit(size)
 
     def get_icon_size(self) -> core.QSize:

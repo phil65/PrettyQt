@@ -68,21 +68,12 @@ class SliceAppearanceProxyModel(itemmodels.SliceIdentityProxyModel):
         data = super().data(index, role)
         return value if data is None else data
 
-    def _emit_slice_changed(self, role: constants.ItemDataRole):
-        """Tell views that given role changed for the cells of the slice."""
-        rows, columns = self.get_row_range(), self.get_column_range()
-        if not rows or not columns:
-            return
-        top_left = self.index(min(rows), min(columns))
-        bottom_right = self.index(max(rows), max(columns))
-        self.dataChanged.emit(top_left, bottom_right, [role])
-
     def set_font(self, font: gui.QFont | str | None):
         font = gui.QFont(font) if font else None
         if font == self._font:
             return
         self._font = font
-        self._emit_slice_changed(constants.FONT_ROLE)
+        self._emit_slice_data_changed([constants.FONT_ROLE], recursive=False)
         self.font_changed.emit(self.get_font())
 
     def get_font(self) -> gui.QFont:
@@ -93,7 +84,7 @@ class SliceAppearanceProxyModel(itemmodels.SliceIdentityProxyModel):
         if color == self._foreground:
             return
         self._foreground = color
-        self._emit_slice_changed(constants.FOREGROUND_ROLE)
+        self._emit_slice_data_changed([constants.FOREGROUND_ROLE], recursive=False)
         self.foreground_changed.emit(color)
 
     def get_foreground(self) -> gui.QColor:
@@ -104,7 +95,7 @@ class SliceAppearanceProxyModel(itemmodels.SliceIdentityProxyModel):
         if color == self._background:
             return
         self._background = color
-        self._emit_slice_changed(constants.BACKGROUND_ROLE)
+        self._emit_slice_data_changed([constants.BACKGROUND_ROLE], recursive=False)
         self.background_changed.emit(color)
 
     def get_background(self) -> gui.QColor:
@@ -128,7 +119,7 @@ class SliceAppearanceProxyModel(itemmodels.SliceIdentityProxyModel):
         if alignment == self._alignment:
             return
         self._alignment = alignment
-        self._emit_slice_changed(constants.ALIGNMENT_ROLE)
+        self._emit_slice_data_changed([constants.ALIGNMENT_ROLE], recursive=False)
         self.alignment_changed.emit(self.get_alignment())
 
     def get_alignment(self) -> constants.AlignmentFlag:

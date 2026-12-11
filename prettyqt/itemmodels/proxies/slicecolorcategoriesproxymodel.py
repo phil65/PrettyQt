@@ -85,12 +85,7 @@ class SliceColorCategoriesProxyModel(itemmodels.SliceIdentityProxyModel):
 
     def _emit_slice_changed(self):
         """Tell views that the background of the slice changed."""
-        rows, columns = self.get_row_range(), self.get_column_range()
-        if not rows or not columns:
-            return
-        top_left = self.index(min(rows), min(columns))
-        bottom_right = self.index(max(rows), max(columns))
-        self.dataChanged.emit(top_left, bottom_right, [constants.BACKGROUND_ROLE])
+        self._emit_slice_data_changed([constants.BACKGROUND_ROLE], recursive=False)
 
     def is_none_colored(self) -> bool:
         return self._color_none

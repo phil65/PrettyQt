@@ -111,21 +111,12 @@ class SliceChangeFlagsProxyModel(itemmodels.SliceIdentityProxyModel):
             flags = (flags & ~self._flags_to_remove) | self._flags_to_add
         return flags
 
-    def _emit_slice_changed(self):
-        """Tell views that the cells of the slice changed (flags have no role)."""
-        rows, columns = self.get_row_range(), self.get_column_range()
-        if not rows or not columns:
-            return
-        top_left = self.index(min(rows), min(columns))
-        bottom_right = self.index(max(rows), max(columns))
-        self.dataChanged.emit(top_left, bottom_right, [])
-
     def set_flags_to_add(self, flags: constants.ItemFlag):
         flags = constants.ItemFlag(flags)
         if flags == self._flags_to_add:
             return
         self._flags_to_add = flags
-        self._emit_slice_changed()
+        self._emit_slice_data_changed([], recursive=False)  # flags have no role
         self.flags_to_add_changed.emit(flags)
 
     def get_flags_to_add(self) -> constants.ItemFlag:
@@ -136,7 +127,7 @@ class SliceChangeFlagsProxyModel(itemmodels.SliceIdentityProxyModel):
         if flags == self._flags_to_remove:
             return
         self._flags_to_remove = flags
-        self._emit_slice_changed()
+        self._emit_slice_data_changed([], recursive=False)  # flags have no role
         self.flags_to_remove_changed.emit(flags)
 
     def get_flags_to_remove(self) -> constants.ItemFlag:

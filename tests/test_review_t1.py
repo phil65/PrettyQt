@@ -55,7 +55,8 @@ def shown(proxy) -> list[tuple]:
 def test_predicate_filter_all_columns(qtmodeltester):
     proxy = itemmodels.PredicateFilterProxyModel()
     proxy.setFilterRole(constants.USER_ROLE)
-    proxy.setSourceModel(make_numbers())
+    source = make_numbers()
+    proxy.setSourceModel(source)
     proxy.setFilterKeyColumn(-1)
     proxy.add_filter(lambda value: value == 2)  # noqa: PLR2004
     assert shown(proxy) == [(5, 2)]
@@ -72,7 +73,8 @@ def test_predicate_filter_all_columns(qtmodeltester):
 def test_range_filter_all_columns(qtmodeltester):
     proxy = itemmodels.RangeFilterProxyModel(min_value=8, max_value=20)
     proxy.setFilterRole(constants.USER_ROLE)
-    proxy.setSourceModel(make_numbers())
+    source = make_numbers()
+    proxy.setSourceModel(source)
     proxy.setFilterKeyColumn(-1)
     assert shown(proxy) == [(1, 10), (7, 8)]
     qtmodeltester.check(proxy, force_py=True)
@@ -83,7 +85,8 @@ def test_range_filter_all_columns(qtmodeltester):
 def test_value_filter_all_columns(qtmodeltester):
     proxy = itemmodels.ValueFilterProxyModel(filter_value=2)
     proxy.setFilterRole(constants.USER_ROLE)
-    proxy.setSourceModel(make_numbers())
+    source = make_numbers()
+    proxy.setSourceModel(source)
     proxy.setFilterKeyColumn(-1)
     assert shown(proxy) == [(5, 2)]
     qtmodeltester.check(proxy, force_py=True)
@@ -100,7 +103,8 @@ def make_names() -> gui.StandardItemModel:
 
 def test_fuzzy_filter_all_columns_highlights_and_scores_every_column():
     proxy = itemmodels.FuzzyFilterProxyModel()
-    proxy.setSourceModel(make_names())
+    source = make_names()
+    proxy.setSourceModel(source)
     proxy.setFilterKeyColumn(-1)
     proxy.set_search_term("abc")
     assert proxy.rowCount() == 2  # noqa: PLR2004
@@ -214,3 +218,98 @@ def test_undo_stack_failing_command_in_macro(caplog):
     assert len(stack) == 1
     assert stack[0].childCount() == 1
     assert stack[0].child(0).text() == "ok"
+
+
+# slice proxies: option changes refresh the slice
+
+
+def make_grid() -> gui.StandardItemModel:
+    model = gui.StandardItemModel()
+    for row in range(5):
+        model.appendRow([gui.StandardItem(f"{row}{col}") for col in range(4)])
+    return model
+
+
+def record_changes(proxy) -> list[tuple]:
+    calls = []
+
+    def on_changed(top_left, bottom_right, roles=()):
+        roles = sorted(int(getattr(r, "value", r)) for r in roles)
+        calls.append((
+            top_left.row(),
+            top_left.column(),
+            bottom_right.row(),
+            bottom_right.column(),
+            roles,
+        ))
+
+    proxy.dataChanged.connect(on_changed)
+    return calls
+
+
+def role_values(roles) -> list[int]:
+    return sorted(int(getattr(r, "value", r)) for r in roles)
+
+
+@pytest.mark.parametrize(
+    ("cls", "setter", "value", "roles"),
+    [
+        (
+            itemmodels.SliceAppearanceProxyModel,
+            "set_foreground",
+            "red",
+            [constants.FOREGROUND_ROLE],
+        ),
+        (
+            itemmodels.SliceAppearanceProxyModel,
+            "set_alignment",
+            "right",
+            [constants.ALIGNMENT_ROLE],
+        ),
+        (
+            itemmodels.SliceChangeFlagsProxyModel,
+            "set_flags_to_remove",
+            constants.IS_EDITABLE,
+            [],
+        ),
+        (
+            itemmodels.SliceColorCategoriesProxyModel,
+            "set_none_colored",
+            True,
+            [constants.BACKGROUND_ROLE],
+        ),
+        (
+            itemmodels.SliceColorValuesProxyModel,
+            "set_low_color",
+            "blue",
+            [constants.BACKGROUND_ROLE],
+        ),
+    ],
+)
+def test_slice_proxy_setters_refresh_the_slice(cls, setter, value, roles):
+    proxy = cls(indexer=(slice(1, 4, 2), slice(1, 3)))
+    source = make_grid()  # PySide6 deletes a source model nobody references
+    proxy.setSourceModel(source)
+    calls = record_changes(proxy)
+    getattr(proxy, setter)(value)
+    assert calls == [(1, 1, 3, 2, role_values(roles))]
+
+
+def test_slice_icon_size_proxy_refreshes_the_slice():
+    proxy = itemmodels.SliceChangeIconSizeProxyModel(
+        size=(10, 10), indexer=(slice(1, 4, 2), slice(1, 3))
+    )
+    source = make_grid()  # PySide6 deletes a source model nobody references
+    proxy.setSourceModel(source)
+    calls = record_changes(proxy)
+    proxy.set_icon_size((20, 20))
+    assert calls == [(1, 1, 3, 2, role_values([constants.DECORATION_ROLE]))]
+
+
+def test_slice_proxy_refresh_with_empty_slice_emits_nothing():
+    proxy = itemmodels.SliceAppearanceProxyModel(indexer=(slice(10, 20), slice(1, 3)))
+    source = make_grid()  # PySide6 deletes a source model nobody references
+    proxy.setSourceModel(source)
+    calls = record_changes(proxy)
+    proxy.set_background("red")
+    assert calls == []

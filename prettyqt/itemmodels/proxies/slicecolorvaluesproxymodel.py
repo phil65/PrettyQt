@@ -185,7 +185,7 @@ class SliceColorValuesProxyModel(itemmodels.SliceIdentityProxyModel):
         self.dataChanged.emit(top_left, bottom_right, [constants.BACKGROUND_ROLE])
 
     def _emit_slice_changed(self):
-        self._emit_changed(self.get_row_range(), self.get_column_range())
+        self._emit_slice_data_changed([constants.BACKGROUND_ROLE], recursive=False)
 
     def data(
         self,
