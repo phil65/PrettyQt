@@ -1,7 +1,8 @@
 from prettyqt import constants, core
+from prettyqt.itemmodels.proxies.flatproxymodel import FlatProxyMixin
 
 
-class FlattenTreeProxyModel(core.AbstractProxyModel):
+class FlattenTreeProxyModel(FlatProxyMixin, core.AbstractProxyModel):
     """Proxy model to flatten a tree to appear like a table.
 
     ### Example
@@ -79,34 +80,35 @@ class FlattenTreeProxyModel(core.AbstractProxyModel):
         self._source_offset: dict[tuple[int, ...], int] = {}
         super().__init__(parent, **kwargs)
 
+    @staticmethod
+    def _structure_signals(model: core.QAbstractItemModel):
+        # data and header changes do not change the shape, they get forwarded.
+        return [
+            model.rowsInserted,
+            model.rowsRemoved,
+            model.rowsMoved,
+            model.columnsInserted,
+            model.columnsRemoved,
+            model.columnsMoved,
+            model.modelReset,
+            model.layoutChanged,
+        ]
+
     def _source_connections(self, model: core.QAbstractItemModel) -> list:
         return [
+            *super()._source_connections(model),
             (model.dataChanged, self._source_data_changed),
             (model.headerDataChanged, self._source_header_data_changed),
-            (model.rowsInserted, self._on_reset),
-            (model.rowsRemoved, self._on_reset),
-            (model.rowsMoved, self._on_reset),
-            (model.columnsInserted, self._on_reset),
-            (model.columnsRemoved, self._on_reset),
-            (model.columnsMoved, self._on_reset),
-            (model.layoutChanged, self._on_reset),
-            (model.modelReset, self._on_reset),
-            (model.destroyed, self._on_reset),
         ]
 
     def setSourceModel(self, model: core.QAbstractItemModel | None):
-        if (old_model := self.sourceModel()) is not None:
-            for signal, slot in self._source_connections(old_model):
-                signal.disconnect(slot)
-        with self.reset_model():
-            super().setSourceModel(
-                model  # ty: ignore[invalid-argument-type]  # stub: None unsets source model
-            )
-            self._source_root_index = core.QPersistentModelIndex()
-            self._update_mapping()
-        if model is not None:
-            for signal, slot in self._source_connections(model):
-                signal.connect(slot)
+        # the root index is reset within the reset of the source switch
+        self._begin_reset()
+        self._source_root_index = core.QPersistentModelIndex()
+        super().setSourceModel(model)
+
+    def _update_cache(self):
+        self._update_mapping()
 
     def set_source_column(self, column: int):
         with self.reset_model():
@@ -188,9 +190,6 @@ class FlattenTreeProxyModel(core.AbstractProxyModel):
         if parent.isValid() or not self.hasIndex(row, column, parent):
             return core.ModelIndex()
         return self.createIndex(row, column, row)
-
-    def parent(self, child=None) -> core.ModelIndex:
-        return super().parent() if child is None else core.ModelIndex()
 
     def rowCount(self, parent: core.ModelIndex | None = None) -> int:
         parent = parent or core.ModelIndex()
@@ -290,10 +289,6 @@ class FlattenTreeProxyModel(core.AbstractProxyModel):
     ):
         if orientation == constants.HORIZONTAL and first <= self._source_column <= last:
             self.headerDataChanged.emit(orientation, 0, 0)
-
-    def _on_reset(self, *_args):
-        with self.reset_model():
-            self._update_mapping()
 
     leaves_only = core.Property(
         bool,

@@ -76,7 +76,7 @@ class TableToListProxyModel(FlatProxyModel):
         if (old := self.sourceModel()) is not None:
             old.dataChanged.disconnect(self._on_source_data_changed)
             old.headerDataChanged.disconnect(self._on_source_header_data_changed)
-        super().setSourceModel(model)  # ty: ignore[invalid-argument-type]  # None unsets
+        super().setSourceModel(model)
         if model is not None:
             model.dataChanged.connect(self._on_source_data_changed)
             model.headerDataChanged.connect(self._on_source_header_data_changed)

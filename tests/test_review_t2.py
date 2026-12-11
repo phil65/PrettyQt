@@ -11,6 +11,8 @@ import pytest
 from prettyqt import constants, core, gui, itemmodels
 from prettyqt.itemmodels.proxies.binsproxymodel import BinsProxyModel
 from prettyqt.itemmodels.proxies.rankproxymodel import RankProxyModel
+from prettyqt.itemmodels.proxies.stackproxymodel import StackProxyModel
+from prettyqt.itemmodels.proxies.tabletolistproxymodel import TableToListProxyModel
 from prettyqt.itemmodels.proxies.unmeltproxymodel import UnmeltProxyModel
 
 
@@ -254,3 +256,151 @@ def test_unmelt_missing_cell_is_selectable(qtmodeltester):
     selection.select(missing, core.QItemSelectionModel.SelectionFlag.Select)
     assert selection.isSelected(missing)
     assert proxy.flags(proxy.index(-1, -1)) == source.flags(source.index(-1, -1))
+
+
+# 5. FlatProxyMixin: the reset begins before the source changes
+
+FLAT_PROXIES = {
+    "melt": lambda: itemmodels.MeltProxyModel([0]),
+    "unmelt": lambda: UnmeltProxyModel([0], 1, 2),
+    "stack": StackProxyModel,
+    "table_to_list": TableToListProxyModel,
+    "slice_filter": lambda: itemmodels.SliceFilterProxyModel(indexer=(slice(None), 0)),
+    "flatten_tree": itemmodels.FlattenTreeProxyModel,
+}
+
+
+def make_long() -> gui.StandardItemModel:
+    model = gui.StandardItemModel()
+    for row in [("A", "h", "5"), ("A", "w", "130"), ("B", "h", "6"), ("B", "w", "150")]:
+        model.appendRow([gui.StandardItem(i) for i in row])
+    model.setHorizontalHeaderLabels(["ID", "Variable", "Value"])
+    return model
+
+
+class ResetSpy:
+    """Record the resets of a proxy, with the source shape when they happen."""
+
+    def __init__(self, proxy, source):
+        self.events: list[tuple[str, int, int]] = []
+        self.source = source
+        proxy.modelAboutToBeReset.connect(lambda: self._record("begin"))
+        proxy.modelReset.connect(lambda: self._record("end"))
+
+    def _record(self, kind: str):
+        source = self.source
+        self.events.append((kind, source.rowCount(), source.columnCount()))
+
+    def kinds(self) -> list[str]:
+        return [kind for kind, *_ in self.events]
+
+    def balanced(self) -> bool:
+        return self.kinds() == ["begin", "end"] * (len(self.events) // 2)
+
+
+SOURCE_CHANGES = {
+    "remove_rows": (lambda m: m.removeRows(1, 2), (4, 3), (2, 3)),
+    "insert_rows": (lambda m: m.insertRows(0, 2), (4, 3), (6, 3)),
+    "remove_columns": (lambda m: m.removeColumns(2, 1), (4, 3), (4, 2)),
+    "insert_columns": (lambda m: m.insertColumns(1, 1), (4, 3), (4, 4)),
+    "sort": (lambda m: m.sort(2), (4, 3), (4, 3)),
+    "clear": (lambda m: m.clear(), (4, 3), (0, 0)),
+}
+
+
+@pytest.mark.parametrize("change", list(SOURCE_CHANGES))
+@pytest.mark.parametrize("name", list(FLAT_PROXIES))
+def test_flat_proxy_resets_around_the_source_change(name, change, qtmodeltester):
+    proxy = FLAT_PROXIES[name]()
+    source = make_long()
+    proxy.setSourceModel(source)
+    qtmodeltester.check(proxy, force_py=True)
+    spy = ResetSpy(proxy, source)
+    apply, before, after = SOURCE_CHANGES[change]
+    apply(source)
+    # one reset: begun while the source still had the old shape, ended afterwards
+    assert spy.events == [("begin", *before), ("end", *after)]
+
+
+@pytest.mark.parametrize("name", list(FLAT_PROXIES))
+def test_flat_proxy_reset_runs_when_earlier_slots_see_the_change(name):
+    proxy = FLAT_PROXIES[name]()
+    source = make_long()
+    seen = []
+    # connected before the proxy: runs before the proxy handles the removal, the
+    # proxy must already be in its reset (not to be read until modelReset).
+    source.rowsRemoved.connect(lambda *_: seen.append(spy.kinds()))
+    proxy.setSourceModel(source)
+    spy = ResetSpy(proxy, source)
+    source.removeRows(0, 4)
+    assert seen == [["begin"]]
+    assert spy.kinds() == ["begin", "end"]
+    assert proxy.rowCount() == 0
+
+
+@pytest.mark.parametrize("name", list(FLAT_PROXIES))
+def test_flat_proxy_nested_source_changes_reset_once(name):
+    proxy = FLAT_PROXIES[name]()
+    source = make_long()
+    proxy.setSourceModel(source)
+    spy = ResetSpy(proxy, source)
+    source.beginResetModel()
+    source.layoutAboutToBeChanged.emit()
+    source.layoutChanged.emit()
+    assert spy.kinds() == ["begin"]
+    source.removeRows(0, 1)  # emits its own pair inside the reset
+    assert spy.kinds() == ["begin"]
+    source.endResetModel()
+    assert spy.events == [("begin", 4, 3), ("end", 3, 3)]
+
+
+@pytest.mark.parametrize("name", list(FLAT_PROXIES))
+def test_flat_proxy_change_without_about_to_signal(name):
+    """The proxy gets the source while the source is changing."""
+    proxy = FLAT_PROXIES[name]()
+    source = make_long()
+    spy = ResetSpy(proxy, source)
+    source.rowsAboutToBeRemoved.connect(lambda *_: proxy.setSourceModel(source))
+    source.removeRows(0, 1)
+    assert spy.balanced()
+    assert spy.events[-1] == ("end", 3, 3)
+    source.removeRows(0, 1)
+    assert spy.balanced()
+    assert spy.events[-1] == ("end", 2, 3)
+
+
+@pytest.mark.parametrize("name", list(FLAT_PROXIES))
+def test_flat_proxy_source_switch_while_source_changes(name):
+    proxy = FLAT_PROXIES[name]()
+    source, other = make_long(), make_long()
+    proxy.setSourceModel(source)
+    spy = ResetSpy(proxy, source)
+    # connected after the proxy: its reset is already open
+    source.rowsAboutToBeRemoved.connect(lambda *_: proxy.setSourceModel(other))
+    source.removeRows(0, 1)
+    assert spy.balanced()
+    assert proxy.sourceModel() is other
+    assert proxy.rowCount() > 0
+    other.removeRows(0, 4)
+    assert spy.balanced()
+    assert proxy.rowCount() == 0
+
+
+@pytest.mark.parametrize("name", list(FLAT_PROXIES))
+def test_flat_proxy_source_deleted_while_changing(name, qapp):
+    proxy = FLAT_PROXIES[name]()
+    source = make_long()
+    proxy.setSourceModel(source)
+    kinds = []
+    proxy.modelAboutToBeReset.connect(lambda: kinds.append("begin"))
+    proxy.modelReset.connect(lambda: kinds.append("end"))
+    source.beginResetModel()  # never ended: the source goes away meanwhile
+    assert kinds == ["begin"]
+    source.deleteLater()
+    qapp.sendPostedEvents(None, core.QEvent.Type.DeferredDelete)
+    assert kinds == ["begin", "end"]
+    assert proxy.rowCount() == 0
+    other = make_long()
+    proxy.setSourceModel(other)  # no stale connections
+    assert kinds == ["begin", "end", "begin", "end"]
+    assert proxy.rowCount() > 0

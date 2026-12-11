@@ -17,6 +17,12 @@ class FlatProxyMixin(_Base):
     whole proxy. (No signals of the source get forwarded "as-is", which also makes it
     possible to use this mixin together with QIdentityProxyModel subclasses.)
 
+    The reset begins on the "about to" signal of a source change (rowsAboutToBeRemoved
+    & co.), while the source still has its old shape, and ends on the matching "done"
+    signal. Nested source changes give one reset; a "done" signal without its "about
+    to" signal (the source was set during the change) and a signal without "about to"
+    partner (dataChanged, headerDataChanged) reset at once.
+
     Subclasses need to implement rowCount, columnCount, data, mapToSource
     and mapFromSource.
     The `_update_cache` hook gets called on every reset, subclasses can use it to
@@ -24,27 +30,60 @@ class FlatProxyMixin(_Base):
     (like dataChanged) override `_structure_signals` / `_source_connections`.
     """
 
-    def setSourceModel(self, model: core.QAbstractItemModel):
+    # "about to" signals of the source whose "done" signal is still to come
+    _pending_source_changes = 0
+    # whether beginResetModel was called and endResetModel is still to come
+    _resetting = False
+
+    def setSourceModel(self, model: core.QAbstractItemModel | None):
         if (old := self.sourceModel()) is not None:
             for signal, slot in self._source_connections(old):
                 signal.disconnect(slot)
-        with self.reset_model():
+        # a reset begun for a change of the old source covers the switch
+        self._begin_reset()
+        try:
             # Explicitly use the QAbstractProxyModel implementation, this way
             # QIdentityProxyModel does not connect its signal forwarding.
-            core.QAbstractProxyModel.setSourceModel(self, model)
-            self._update_cache()
+            core.QAbstractProxyModel.setSourceModel(self, model)  # ty: ignore[invalid-argument-type]  # None unsets
+        finally:
+            self._end_reset()
         if model is not None:
             for signal, slot in self._source_connections(model):
                 signal.connect(slot)
 
+    @staticmethod
+    def _about_to_signal_pairs(model: core.QAbstractItemModel) -> list[tuple]:
+        """Return the ("done" signal, "about to" signal) pairs of the source."""
+        return [
+            (model.rowsInserted, model.rowsAboutToBeInserted),
+            (model.rowsRemoved, model.rowsAboutToBeRemoved),
+            (model.rowsMoved, model.rowsAboutToBeMoved),
+            (model.columnsInserted, model.columnsAboutToBeInserted),
+            (model.columnsRemoved, model.columnsAboutToBeRemoved),
+            (model.columnsMoved, model.columnsAboutToBeMoved),
+            (model.modelReset, model.modelAboutToBeReset),
+            (model.layoutChanged, model.layoutAboutToBeChanged),
+        ]
+
     def _source_connections(self, model: core.QAbstractItemModel) -> list:
         """Return the (signal, slot) pairs to connect to the source model.
 
-        By default every signal of `_structure_signals` resets the proxy. A deleted
-        source model also resets it (Qt silently swaps in an empty model).
+        By default every signal of `_structure_signals` resets the proxy: from its
+        "about to" signal on, if it has one. A deleted source model also resets it
+        (Qt silently swaps in an empty model).
         """
-        signals = [*self._structure_signals(model), model.destroyed]
-        return [(signal, self._on_source_changed) for signal in signals]
+        pairs = self._about_to_signal_pairs(model)
+        connections = []
+        for signal in self._structure_signals(model):
+            about_to = next((before for done, before in pairs if done == signal), None)
+            if about_to is None:
+                connections.append((signal, self._on_source_changed))
+            else:
+                connections += [
+                    (about_to, self._on_source_about_to_change),
+                    (signal, self._on_source_change_done),
+                ]
+        return [*connections, (model.destroyed, self._on_source_destroyed)]
 
     @staticmethod
     def _shape_signals(model: core.QAbstractItemModel):
@@ -69,9 +108,43 @@ class FlatProxyMixin(_Base):
     def _update_cache(self):
         """Hook to recompute cached data, called on every source change."""
 
-    def _on_source_changed(self, *_args):
-        with self.reset_model():
+    def _begin_reset(self):
+        if not self._resetting:
+            self._resetting = True
+            self.beginResetModel()
+
+    def _end_reset(self):
+        """Recompute the cache and end the reset (begun by _begin_reset)."""
+        self._pending_source_changes = 0
+        try:
             self._update_cache()
+        finally:
+            self._resetting = False
+            self.endResetModel()
+
+    def _on_source_about_to_change(self, *_args):
+        self._begin_reset()
+        self._pending_source_changes += 1
+
+    def _on_source_change_done(self, *_args):
+        if self._pending_source_changes == 0:  # the "about to" signal was missed
+            self._on_source_changed()
+        elif self._pending_source_changes == 1:
+            self._end_reset()
+        else:  # nested change, the outer one ends the reset
+            self._pending_source_changes -= 1
+
+    def _on_source_changed(self, *_args):
+        """Reset the proxy now (or when the ongoing source change is done)."""
+        if self._resetting:
+            return
+        self._begin_reset()
+        self._end_reset()
+
+    def _on_source_destroyed(self, *_args):
+        # ends a reset of a change which will never be done, too
+        self._begin_reset()
+        self._end_reset()
 
     def index(
         self, row: int, column: int = 0, parent: core.ModelIndex | None = None
