@@ -56,12 +56,12 @@ class DataFrameListWidget(widgets.TableView):
         **kwargs,
     ):
         super().__init__(object_name=object_name, **kwargs)
-        model = DataFrameListModel([])
-        self.set_model(model)
+        self.list_model = DataFrameListModel([], parent=self)
+        self.set_model(self.list_model)
         self.set_selection_behavior("rows")
 
     def add_df(self, df: pd.DataFrame):
-        self.model().add(df)
+        self.list_model.add(df)
 
 
 if __name__ == "__main__":

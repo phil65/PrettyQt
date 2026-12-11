@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from cutepandas.utils.i18n import Translate
+    from cutepandas.utils.qttypes import IndexLike
 
 
 def _fmt(value: Any) -> str:
@@ -45,16 +46,16 @@ class TopValuesModel(TranslatableHeaderMixin, core.AbstractTableModel):
         self._total = total
         self._max = max((count for _, count in self._top), default=0)
 
-    def rowCount(self, parent: core.ModelIndex | None = None) -> int:
+    def rowCount(self, parent: IndexLike | None = None) -> int:
         return 0 if parent is not None and parent.isValid() else len(self._top)
 
-    def columnCount(self, parent: core.ModelIndex | None = None) -> int:
+    def columnCount(self, parent: IndexLike | None = None) -> int:
         return 0 if parent is not None and parent.isValid() else len(self.HEADER)
 
     def data(
         self,
-        index: core.ModelIndex,
-        role: constants.ItemDataRole = constants.DISPLAY_ROLE,
+        index: IndexLike,
+        role: int = constants.DISPLAY_ROLE,
     ):
         if not index.isValid():
             return None

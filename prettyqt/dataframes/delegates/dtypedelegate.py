@@ -13,7 +13,7 @@ from cutepandas.utils import icons
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from prettyqt import core
+    from cutepandas.utils.qttypes import IndexLike
 
 
 # Default choices: common pandas dtypes, incl. pyarrow-backed ones.
@@ -50,14 +50,14 @@ class DTypeDelegate(widgets.StyledItemDelegate):
     def __init__(
         self,
         dtypes: Sequence[str] = PANDAS_DTYPES,
-        role: constants.ItemDataRole = constants.EDIT_ROLE,
+        role: int = constants.EDIT_ROLE,
         **kwargs,
     ):
         super().__init__(**kwargs)
         self.dtypes = list(dtypes)
         self.role = role
 
-    def createEditor(self, parent, option, index: core.ModelIndex):
+    def createEditor(self, parent, option, index: IndexLike):
         combo = widgets.ComboBox(parent)
         combo.set_editable(True)
         for dtype in self.dtypes:
@@ -69,10 +69,10 @@ class DTypeDelegate(widgets.StyledItemDelegate):
         combo.activated.connect(lambda _: self.commitData.emit(combo))
         return combo
 
-    def setEditorData(self, editor, index: core.ModelIndex):
+    def setEditorData(self, editor, index: IndexLike):
         editor.setCurrentText(str(index.data(constants.DISPLAY_ROLE)))
 
-    def setModelData(self, editor, model, index: core.ModelIndex):
+    def setModelData(self, editor, model, index: IndexLike):
         text = editor.currentText().strip()
         if text and text != index.data(constants.DISPLAY_ROLE):
             model.setData(index, text, self.role)

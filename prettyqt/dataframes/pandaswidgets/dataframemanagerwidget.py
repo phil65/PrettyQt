@@ -28,7 +28,7 @@ class DataFrameManagerWidget(widgets.Splitter):
         if not new.isValid():
             return
         # The list model stores the frames; its columns only provide display data.
-        df = self.dataframe_list.model().items[new.row()]
+        df = self.dataframe_list.list_model.items[new.row()]
         self._current_row = None  # loading a frame is not an edit
         self.dataframe_editor.set_df(df)
         self._current_row = new.row()

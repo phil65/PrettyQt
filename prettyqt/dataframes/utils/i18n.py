@@ -61,7 +61,7 @@ class TranslatableHeaderMixin(TranslateMixin):
         self,
         offset: int,
         orientation: constants.Orientation,
-        role: constants.ItemDataRole = constants.DISPLAY_ROLE,
+        role: int = constants.DISPLAY_ROLE,
     ):
         if (
             orientation == constants.HORIZONTAL

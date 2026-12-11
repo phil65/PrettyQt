@@ -23,6 +23,7 @@ from cutepandas.pandaswidgets.sortcontroller import SortableViewerMixin, SortCon
 
 if TYPE_CHECKING:
     from cutepandas.pandasmodels.dataframemodel import SortMode
+    from cutepandas.utils.qttypes import IndexLike
 
 
 logger = logging.getLogger(__name__)
@@ -55,20 +56,20 @@ class CornerLevelModel(DataFrameHolderMixin, core.AbstractTableModel):
             return [""]
         return ["" if n is None else str(n) for n in axis.names]
 
-    def rowCount(self, parent: core.ModelIndex | None = None) -> int:
+    def rowCount(self, parent: IndexLike | None = None) -> int:
         if self.df is None or (parent is not None and parent.isValid()):
             return 0
         return len(self._col_names())
 
-    def columnCount(self, parent: core.ModelIndex | None = None) -> int:
+    def columnCount(self, parent: IndexLike | None = None) -> int:
         if self.df is None or (parent is not None and parent.isValid()):
             return 0
         return len(self._idx_names())
 
     def data(
         self,
-        index: core.ModelIndex,
-        role: constants.ItemDataRole = constants.DISPLAY_ROLE,
+        index: IndexLike,
+        role: int = constants.DISPLAY_ROLE,
     ):
         if self.df is None or not index.isValid():
             return None
@@ -123,8 +124,8 @@ class GridDataFrameViewer(SortableViewerMixin, widgets.Widget):
     MultiIndexes have level names.
     """
 
-    sort_requested = core.Signal(int, object)  # ty: ignore[missing-argument]
-    sorting_changed = core.Signal(bool)  # ty: ignore[missing-argument]
+    sort_requested = core.Signal(int, object)
+    sorting_changed = core.Signal(bool)
 
     def __init__(
         self,
@@ -158,7 +159,7 @@ class GridDataFrameViewer(SortableViewerMixin, widgets.Widget):
 
         # 1. Data table (bottom-right)
         self.table_data = DataTableView(self.holder, parent=self)
-        data_model = self.table_data.get_model(skip_proxies=True)
+        data_model = self.table_data.frame_model()
         data_model.set_sort_mode(sort_mode)
         self.sorter = SortController(data_model, sortable=sortable, parent=self)
         self._connect_sorter()
@@ -192,7 +193,7 @@ class GridDataFrameViewer(SortableViewerMixin, widgets.Widget):
         self.table_header.viewport().installEventFilter(self)
 
         def _kind_for_col(col: int):
-            cols = self.table_data.get_model(skip_proxies=True).column_info
+            cols = self.table_data.frame_model().column_info
             return cols[col].kind if 0 <= col < len(cols) else None
 
         self.table_header.setItemDelegate(

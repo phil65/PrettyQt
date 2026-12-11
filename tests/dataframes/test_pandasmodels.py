@@ -107,6 +107,13 @@ def test_columnlistmodel_remove_rows(qtbot):
     assert list(model.df.columns) == ["b"]
 
 
+def test_columnlistmodel_remove_rows_below_a_valid_parent_is_refused():
+    model = pandasmodels.PandasColumnListModel(pd.DataFrame({"a": [1], "b": [2]}))
+    # A flat list has no rows below an item: nothing to remove there.
+    assert not model.removeRows(0, 1, model.index(0, 0))
+    assert list(model.df.columns) == ["a", "b"]
+
+
 # --- PandasIndexListModel ---
 
 

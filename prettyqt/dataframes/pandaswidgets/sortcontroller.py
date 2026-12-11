@@ -32,11 +32,11 @@ class SortController(core.Object):
     state changes, so a viewer can repaint its sort indicator.
     """
 
-    sort_requested = core.Signal(int, object)  # ty: ignore[missing-argument]
-    sorting_changed = core.Signal(bool)  # ty: ignore[missing-argument]
-    sort_state_changed = core.Signal(object)  # ty: ignore[missing-argument]
+    sort_requested = core.Signal(int, object)
+    sorting_changed = core.Signal(bool)
+    sort_state_changed = core.Signal(object)
     # (request id, SortPermutation | BaseException | None) from the worker thread
-    _permutation_ready = core.Signal(int, object)  # ty: ignore[missing-argument]
+    _permutation_ready = core.Signal(int, object)
 
     def __init__(
         self,

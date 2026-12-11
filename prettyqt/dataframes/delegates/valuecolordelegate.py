@@ -8,7 +8,7 @@ from cutepandas.pandasmodels.dataframemodel import DataFrameModel
 
 
 if TYPE_CHECKING:
-    from prettyqt import core as qcore
+    from cutepandas.utils.qttypes import IndexLike
 
 
 ModeStr = Literal["bar", "heat"]
@@ -43,7 +43,7 @@ class ValueColorDelegate(widgets.StyledItemDelegate):
         self,
         painter: gui.QPainter,
         option: widgets.QStyleOptionViewItem,
-        index: qcore.ModelIndex,
+        index: IndexLike,
     ):
         value = index.data(self._role)
         if isinstance(value, int | float) and 0.0 <= value <= 1.0:
@@ -55,7 +55,7 @@ class ValueColorDelegate(widgets.StyledItemDelegate):
                 width = round(width * value)
             else:
                 color.setAlpha(round(40 + 180 * value))
-            painter.fillRect(rect.x(), rect.y(), width, rect.height(), color)  # ty: ignore[no-matching-overload]
+            painter.fillRect(rect.x(), rect.y(), width, rect.height(), color)
         super().paint(painter, option, index)
 
     def set_mode(self, mode: ModeStr):

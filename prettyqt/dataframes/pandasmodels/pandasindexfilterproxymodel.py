@@ -9,6 +9,8 @@ from prettyqt import constants, core
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from cutepandas.utils.qttypes import IndexLike
+
 
 logger = logging.getLogger(__name__)
 
@@ -165,24 +167,24 @@ class BasePandasIndexFilterProxyModel(core.AbstractProxyModel):
 
     # --- QAbstractItemModel interface ---
 
-    def rowCount(self, parent: core.ModelIndex | None = None) -> int:
+    def rowCount(self, parent: IndexLike | None = None) -> int:
         if parent is not None and parent.isValid():
             return 0
         return self._row_count
 
-    def columnCount(self, parent: core.ModelIndex | None = None) -> int:
+    def columnCount(self, parent: IndexLike | None = None) -> int:
         source = self.sourceModel()
         if source is None or (parent is not None and parent.isValid()):
             return 0
         return source.columnCount()
 
-    def hasChildren(self, parent: core.ModelIndex | None = None) -> bool:
+    def hasChildren(self, parent: IndexLike | None = None) -> bool:
         if parent is not None and parent.isValid():
             return False
         return self.rowCount() > 0 and self.columnCount() > 0
 
     def index(
-        self, row: int, column: int, parent: core.ModelIndex | None = None
+        self, row: int, column: int, parent: IndexLike | None = None
     ) -> core.ModelIndex:
         if (parent is not None and parent.isValid()) or not (
             0 <= row < self._row_count and 0 <= column < self.columnCount()
@@ -199,7 +201,7 @@ class BasePandasIndexFilterProxyModel(core.AbstractProxyModel):
         self,
         section: int,
         orientation: constants.Orientation,
-        role: constants.ItemDataRole = constants.DISPLAY_ROLE,
+        role: int = constants.DISPLAY_ROLE,
     ):
         """Map header data to proxy by using proxy-to-source-map."""
         source = self.sourceModel()
@@ -211,7 +213,7 @@ class BasePandasIndexFilterProxyModel(core.AbstractProxyModel):
             return None
         return source.headerData(int(self._proxy_to_source[section]), orientation, role)
 
-    def mapToSource(self, proxy_idx: core.ModelIndex) -> core.ModelIndex:
+    def mapToSource(self, proxy_idx: IndexLike) -> core.ModelIndex:
         """Map index to source by using proxy-to-source map."""
         source = self.sourceModel()
         if (
@@ -223,7 +225,7 @@ class BasePandasIndexFilterProxyModel(core.AbstractProxyModel):
         row_pos = int(self._proxy_to_source[proxy_idx.row()])
         return source.index(row_pos, proxy_idx.column())
 
-    def mapFromSource(self, source_index: core.ModelIndex) -> core.ModelIndex:
+    def mapFromSource(self, source_index: IndexLike) -> core.ModelIndex:
         row = source_index.row()
         if (
             self.sourceModel() is None

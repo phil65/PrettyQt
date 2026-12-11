@@ -13,9 +13,12 @@ from cutepandas.utils.i18n import N_, TranslatableHeaderMixin
 if TYPE_CHECKING:
     from cutepandas.frames import ColumnInfo
     from cutepandas.utils.i18n import Translate
+    from cutepandas.utils.qttypes import IndexLike
 
 
-class SchemaModel(
+# prettyqt's `ModelMixin.flags` annotates `index` as QModelIndex only (Qt also
+# passes QPersistentModelIndex); the runtime behaviour is the same.
+class SchemaModel(  # ty: ignore[incompatible-method-override]
     TranslatableHeaderMixin,
     DataFrameHolderMixin,
     itemmodels.ModelMixin,
@@ -70,21 +73,21 @@ class SchemaModel(
             size = self._sizes[row] = self.source.nbytes(row)
         return size
 
-    def rowCount(self, parent: core.ModelIndex | None = None) -> int:
+    def rowCount(self, parent: IndexLike | None = None) -> int:
         source = self.source
         if source is None or (parent is not None and parent.isValid()):
             return 0
         return len(source.columns)
 
-    def columnCount(self, parent: core.ModelIndex | None = None) -> int:
+    def columnCount(self, parent: IndexLike | None = None) -> int:
         if parent is not None and parent.isValid():
             return 0
         return len(self.HEADER)
 
     def data(
         self,
-        index: core.ModelIndex,
-        role: constants.ItemDataRole = constants.DISPLAY_ROLE,
+        index: IndexLike,
+        role: int = constants.DISPLAY_ROLE,
     ):
         if not index.isValid() or self.source is None:
             return None

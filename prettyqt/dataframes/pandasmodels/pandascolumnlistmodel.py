@@ -13,6 +13,7 @@ from cutepandas.utils.i18n import N_, TranslatableHeaderMixin
 
 if TYPE_CHECKING:
     from cutepandas.utils.i18n import Translate
+    from cutepandas.utils.qttypes import IndexLike
 
 
 logger = logging.getLogger(__name__)
@@ -60,9 +61,9 @@ class PandasColumnListModel(SchemaModel):
 
     def setData(
         self,
-        index: core.ModelIndex,
+        index: IndexLike,
         value: Any,
-        role: constants.ItemDataRole = constants.EDIT_ROLE,
+        role: int = constants.EDIT_ROLE,
     ) -> bool:
         if not index.isValid() or self.df is None:
             return False
@@ -97,18 +98,20 @@ class PandasColumnListModel(SchemaModel):
             return False
         return self._replace_column(pos, column)
 
-    def flags(self, index: core.ModelIndex) -> constants.ItemFlag:
+    def flags(self, index: IndexLike) -> constants.ItemFlag:
         if not index.isValid():
             return constants.DROP_ENABLED
         if index.column() in {0, 1}:
             return self.DEFAULT_FLAGS | constants.IS_EDITABLE
         return self.DEFAULT_FLAGS
 
-    def removeRows(self, row, count, parent):
-        if self.df is None or count <= 0 or row < 0 or row + count > self.rowCount():
+    def removeRows(self, row: int, count: int, parent: IndexLike | None = None) -> bool:
+        if (parent is not None and parent.isValid()) or self.df is None:
+            return False  # a flat list: rows only exist below the root
+        if count <= 0 or row < 0 or row + count > self.rowCount():
             return False
         keep = [i for i in range(len(self.df.columns)) if not row <= i < row + count]
-        with self.remove_rows(row, row + count - 1, parent):
+        with self.remove_rows(row, row + count - 1):
             self.df = self.df.iloc[:, keep]
         return True
 
@@ -125,8 +128,8 @@ class PandasColumnListModel(SchemaModel):
 
     def data(
         self,
-        index: core.ModelIndex,
-        role: constants.ItemDataRole = constants.DISPLAY_ROLE,
+        index: IndexLike,
+        role: int = constants.DISPLAY_ROLE,
     ):
         if index.isValid() and role == constants.USER_ROLE and self.df is not None:
             return self.data_by_index(index)
@@ -150,7 +153,7 @@ class PandasColumnListModel(SchemaModel):
             # positional, so duplicate column labels survive the reorder
             self.df = self.df.iloc[:, positions]
 
-    def data_by_index(self, index: core.ModelIndex):
+    def data_by_index(self, index: IndexLike):
         df = self.df
         assert df is not None
         return df.iloc[:, index.row()]
@@ -213,9 +216,9 @@ class PandasIndexListModel(
 
     def setData(
         self,
-        index: core.ModelIndex,
+        index: IndexLike,
         value: Any,
-        role: constants.ItemDataRole = constants.EDIT_ROLE,
+        role: int = constants.EDIT_ROLE,
     ) -> bool:
         if not index.isValid():
             return False
@@ -251,7 +254,7 @@ class PandasIndexListModel(
             self.df = self.df.reset_index(level=list(range(row, row + count)), drop=True)
         return True
 
-    def flags(self, index: core.ModelIndex) -> constants.ItemFlag:
+    def flags(self, index: IndexLike) -> constants.ItemFlag:
         if not index.isValid():
             return constants.DROP_ENABLED
         assert self.df is not None
@@ -271,8 +274,8 @@ class PandasIndexListModel(
 
     def data(
         self,
-        index: core.ModelIndex,
-        role: constants.ItemDataRole = constants.DISPLAY_ROLE,
+        index: IndexLike,
+        role: int = constants.DISPLAY_ROLE,
     ):
         if not index.isValid():
             return None
@@ -315,12 +318,12 @@ class PandasIndexListModel(
                 return self.get_index(index.row()).dtype
         return None
 
-    def rowCount(self, parent: core.ModelIndex | None = None) -> int:
+    def rowCount(self, parent: IndexLike | None = None) -> int:
         if self.df is None or (parent is not None and parent.isValid()):
             return 0
         return self.df.index.nlevels
 
-    def columnCount(self, parent: core.ModelIndex | None = None) -> int:
+    def columnCount(self, parent: IndexLike | None = None) -> int:
         if parent is not None and parent.isValid():
             return 0
         return len(self.HEADER)

@@ -12,6 +12,8 @@ from cutepandas.utils import icons
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
+    from cutepandas.utils.qttypes import IndexLike
+
 
 # Horizontal text padding inside a data cell (each side).
 CELL_HPAD = 6
@@ -183,7 +185,7 @@ class DataCellDelegate(_PaletteColorsMixin, widgets.StyledItemDelegate):
         self,
         painter: Any,
         option: Any,
-        index: core.ModelIndex,
+        index: IndexLike,
     ):
         colors = self.colors_for(option.palette)
         rect = option.rect
@@ -323,7 +325,7 @@ class HeaderCellDelegate(_PaletteColorsMixin, widgets.StyledItemDelegate):
         self,
         painter: Any,
         option: Any,
-        index: core.ModelIndex,
+        index: IndexLike,
     ):
         colors = self.colors_for(option.palette)
         rect = option.rect
@@ -430,7 +432,7 @@ class CornerCellDelegate(_PaletteColorsMixin, widgets.StyledItemDelegate):
         self,
         painter: Any,
         option: Any,
-        index: core.ModelIndex,
+        index: IndexLike,
     ):
         colors = self.colors_for(option.palette)
         rect = option.rect

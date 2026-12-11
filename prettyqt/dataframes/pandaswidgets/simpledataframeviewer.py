@@ -10,6 +10,7 @@ from cutepandas.pandasmodels import DataFrameHolder
 from cutepandas.pandaswidgets import _viewer_style
 from cutepandas.pandaswidgets.sortcontroller import SortableViewerMixin, SortController
 from cutepandas.utils import helpers
+from cutepandas.utils.qttypes import source_model
 
 
 if TYPE_CHECKING:
@@ -30,8 +31,8 @@ class SimpleDataFrameViewer(SortableViewerMixin, widgets.TableView):
     `"permutation"` sort modes with native sort indicators.
     """
 
-    sort_requested = core.Signal(int, object)  # ty: ignore[missing-argument]
-    sorting_changed = core.Signal(bool)  # ty: ignore[missing-argument]
+    sort_requested = core.Signal(int, object)
+    sorting_changed = core.Signal(bool)
 
     def __init__(
         self,
@@ -194,7 +195,7 @@ class SimpleDataFrameViewer(SortableViewerMixin, widgets.TableView):
     def copy(self):
         """Copy the bounding box of the selected cells as tab-separated text."""
         indexes = self.selectionModel().selection().indexes()
-        model = self.get_model(skip_proxies=True)
+        model = source_model(self, pandasmodels.DataFrameModel)
         if not indexes or model.source is None:
             return
         rows = [ix.row() for ix in indexes]

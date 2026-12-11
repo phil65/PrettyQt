@@ -10,6 +10,7 @@ from cutepandas.pandasmodels import DataFrameHolder
 from cutepandas.pandaswidgets import _viewer_style
 from cutepandas.pandaswidgets.sortcontroller import SortableViewerMixin, SortController
 from cutepandas.utils import helpers
+from cutepandas.utils.qttypes import source_model
 
 
 if TYPE_CHECKING:
@@ -93,19 +94,23 @@ class DataTableView(widgets.TableView):
         self.set_size_policy("expanding", "expanding")
         self.set_model(pandasmodels.DataFrameModel(df, parent=self))
 
+    def frame_model(self) -> pandasmodels.DataFrameModel:
+        """The `DataFrameModel` below any proxy models."""
+        return source_model(self, pandasmodels.DataFrameModel)
+
     def set_df(self, df: Any):
-        self.get_model(skip_proxies=True).holder.df = df
+        self.frame_model().holder.df = df
 
     def copy(self):
         """Copy the bounding box of the selected cells as tab-separated text."""
         indexes = self.selectionModel().selection().indexes()
-        if not indexes or self.get_model(skip_proxies=True).source is None:
+        model = self.frame_model()
+        if not indexes or model.source is None:
             return
         rows = [ix.row() for ix in indexes]
         cols = range(
             min(ix.column() for ix in indexes), max(ix.column() for ix in indexes) + 1
         )
-        model = self.get_model(skip_proxies=True)
         chunks = model.fetch_window(min(rows), max(rows) + 1, cols)
         lines = [
             "\t".join(
@@ -140,7 +145,7 @@ class DataTableView(widgets.TableView):
             super().keyPressEvent(event)
 
     def sizeHint(self):
-        if self.get_model(skip_proxies=True).df is None:
+        if self.frame_model().df is None:
             return core.Size(0, 0)
         width = 2 * self.frameWidth()  # Account for border & padding
         # width += self.v_scrollbar.width()
@@ -176,8 +181,8 @@ class DataFrameViewer(SortableViewerMixin, widgets.Widget):
     See `DataFrameModel`.
     """
 
-    sort_requested = core.Signal(int, object)  # ty: ignore[missing-argument]
-    sorting_changed = core.Signal(bool)  # ty: ignore[missing-argument]
+    sort_requested = core.Signal(int, object)
+    sorting_changed = core.Signal(bool)
 
     def __init__(
         self,
@@ -202,7 +207,7 @@ class DataFrameViewer(SortableViewerMixin, widgets.Widget):
             self.holder = DataFrameHolder(df, parent=self)
         # Set up DataFrame TableView and Model
         self.table_data = DataTableView(self.holder, parent=self)
-        data_model = self.table_data.get_model(skip_proxies=True)
+        data_model = self.table_data.frame_model()
         data_model.set_sort_mode(sort_mode)
         self.sorter = SortController(data_model, sortable=sortable, parent=self)
         self._connect_sorter()
@@ -546,12 +551,9 @@ class DataFrameViewer(SortableViewerMixin, widgets.Widget):
 
     def data_changed(self):
         # Call dataChanged on all models for all data
-        for model in [
-            self.table_data.model(),
-            self.table_columns.model(),
-            self.table_index.model(),
-        ]:
-            model.update_all()
+        self.table_data.frame_model().update_all()
+        self.table_columns.header_model().update_all()
+        self.table_index.header_model().update_all()
 
 
 class HeaderView(custom_widgets.OrientedTableView):
@@ -566,11 +568,12 @@ class HeaderView(custom_widgets.OrientedTableView):
     ):
         super().__init__(orientation, parent=parent)
 
+        self._viewer = parent
         self.table = parent.table_data
         # These are used during column resizing
-        self._header_is_resizing = None
-        self.resize_start_pos: int | None = None
-        self.initial_header_size = None
+        self._header_is_resizing: int | None = None
+        self.resize_start_pos = 0
+        self.initial_header_size = 0
 
         # Handled by self.eventFilter()
         self.setMouseTracking(True)
@@ -585,7 +588,7 @@ class HeaderView(custom_widgets.OrientedTableView):
         self.set_margin(0)
 
         def _kind_for_col(col: int):
-            cols = self.table.get_model(skip_proxies=True).column_info
+            cols = self.table.frame_model().column_info
             return cols[col].kind if 0 <= col < len(cols) else None
 
         self.setItemDelegate(
@@ -616,10 +619,18 @@ class HeaderView(custom_widgets.OrientedTableView):
             model = pandasmodels.VerticalHeaderModel(parent.holder, parent=self)
         self.set_model(model)
 
+    def header_model(
+        self,
+    ) -> pandasmodels.HorizontalHeaderModel | pandasmodels.VerticalHeaderModel:
+        """The header model below any proxy models."""
+        if self.is_horizontal():
+            return source_model(self, pandasmodels.HorizontalHeaderModel)
+        return source_model(self, pandasmodels.VerticalHeaderModel)
+
     def refresh(self, set_spans: bool = True):
         """Rebuild spans and sizes after the frame changed."""
         self.clearSpans()  # spans of a previous frame
-        if set_spans and self.get_model(skip_proxies=True).df is not None:
+        if set_spans and self.header_model().df is not None:
             self.set_spans()
         self.init_size()
         # Set initial size
@@ -627,17 +638,18 @@ class HeaderView(custom_widgets.OrientedTableView):
 
     def get_higher_levels(self, levels: int | None = None) -> core.ItemSelection:
         model = self.model()
+        df = self.header_model().df
         if self.is_horizontal():
             # Get the header's selected columns
             # Removes the higher levels so that only the lowest level of the header
             # affects the data table selection
-            last_row_ix = _nlevels(model.df, horizontal=True) - 1
+            last_row_ix = _nlevels(df, horizontal=True) - 1
             last_col_ix = model.columnCount() - 1
             return core.ItemSelection(
                 model.index(0, 0), model.index(last_row_ix - 1, last_col_ix)
             )
         last_row_ix = model.rowCount() - 1
-        last_col_ix = _nlevels(model.df, horizontal=False) - 1
+        last_col_ix = _nlevels(df, horizontal=False) - 1
         return core.ItemSelection(
             model.index(0, 0), model.index(last_row_ix, last_col_ix - 1)
         )
@@ -646,7 +658,7 @@ class HeaderView(custom_widgets.OrientedTableView):
     # a selected cell is selected too This should happen after every selection change
     def selectionChanged(self, selected, deselected):
         super().selectionChanged(selected, deselected)  # repaints the selection
-        df = self.get_model(skip_proxies=True).df
+        df = self.header_model().df
         if df is None:
             return
         if self.is_horizontal():
@@ -682,7 +694,7 @@ class HeaderView(custom_widgets.OrientedTableView):
 
     def set_spans(self):
         """Merge adjacent equal header labels into one spanning cell per level."""
-        df = self.get_model(skip_proxies=True).df
+        df = self.header_model().df
         for level, start, length in axis_spans(df, self.is_horizontal()):
             self.set_section_span(level, start, length)
 
@@ -694,10 +706,10 @@ class HeaderView(custom_widgets.OrientedTableView):
         # If mouse is on an edge, start the drag resize process
         match event.type():
             case core.QEvent.Type.MouseButtonPress:
-                if self.over_header_edge(mouse_pos) is not None:
-                    self._header_is_resizing = self.over_header_edge(mouse_pos)
+                if (edge := self.over_header_edge(mouse_pos)) is not None:
+                    self._header_is_resizing = edge
                     self.resize_start_pos = mouse_pos
-                    self.initial_header_size = self.sectionWidth(self._header_is_resizing)
+                    self.initial_header_size = self.sectionWidth(edge)
                     return True
                 self._header_is_resizing = None
             # End the drag process
@@ -706,19 +718,19 @@ class HeaderView(custom_widgets.OrientedTableView):
 
             case core.QEvent.Type.MouseButtonDblClick if self.is_horizontal():
                 if (header_index := self.over_header_edge(mouse_pos)) is not None:
-                    self.parent().auto_size_column(header_index)
+                    self._viewer.auto_size_column(header_index)
                     return True
 
             case core.QEvent.Type.MouseButtonDblClick:
                 if (header_index := self.over_header_edge(mouse_pos)) is not None:
-                    self.parent().auto_size_row(header_index)
+                    self._viewer.auto_size_row(header_index)
                     return True
             case core.QEvent.Type.MouseMove:
                 # If this is None, there is no drag resize happening
                 if self._header_is_resizing is not None:
                     size = self.initial_header_size + mouse_pos - self.resize_start_pos
                     if size > MIN_SECTION_RESIZE:
-                        table_data = self.parent().table_data
+                        table_data = self.table
                         self.setSectionWidth(self._header_is_resizing, size)
                         if self.is_horizontal():
                             table_data.setColumnWidth(self._header_is_resizing, size)

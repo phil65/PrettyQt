@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from cutepandas.frames.formatters import Formatter
+    from cutepandas.utils.qttypes import IndexLike
 
 
 logger = logging.getLogger(__name__)
@@ -361,20 +362,20 @@ class DataFrameModel(DataFrameHolderMixin, core.AbstractTableModel):
 
     # --- Qt model API ---
 
-    def rowCount(self, parent: core.ModelIndex | None = None) -> int:
+    def rowCount(self, parent: IndexLike | None = None) -> int:
         if parent is not None and parent.isValid():
             return 0
         return self._state.row_count
 
-    def columnCount(self, parent: core.ModelIndex | None = None) -> int:
+    def columnCount(self, parent: IndexLike | None = None) -> int:
         if parent is not None and parent.isValid():
             return 0
         return len(self._state.columns)
 
     def data(
         self,
-        index: core.ModelIndex,
-        role: constants.ItemDataRole = constants.DISPLAY_ROLE,
+        index: IndexLike,
+        role: int = constants.DISPLAY_ROLE,
     ):
         if not index.isValid() or self._state.source is None:
             return None
@@ -415,7 +416,7 @@ class DataFrameModel(DataFrameHolderMixin, core.AbstractTableModel):
         self,
         section: int,
         orientation: constants.Orientation,
-        role: constants.ItemDataRole = constants.DISPLAY_ROLE,
+        role: int = constants.DISPLAY_ROLE,
     ):
         columns = self._state.columns
         if orientation == constants.VERTICAL:
@@ -450,7 +451,7 @@ class DataFrameModel(DataFrameHolderMixin, core.AbstractTableModel):
                 return info.name
         return None
 
-    def flags(self, index: core.ModelIndex) -> constants.ItemFlag:
+    def flags(self, index: IndexLike) -> constants.ItemFlag:
         if not index.isValid():
             return constants.NO_FLAGS
         return _EDITABLE_FLAGS if self.is_editable() else _READ_ONLY_FLAGS
@@ -460,9 +461,9 @@ class DataFrameModel(DataFrameHolderMixin, core.AbstractTableModel):
 
     def setData(
         self,
-        index: core.ModelIndex,
+        index: IndexLike,
         value: Any,
-        role: constants.ItemDataRole = constants.EDIT_ROLE,
+        role: int = constants.EDIT_ROLE,
     ) -> bool:
         source = self._state.source
         if not index.isValid() or not self.is_editable():
@@ -640,13 +641,13 @@ class VerticalHeaderModel(DataFrameHolderMixin, core.AbstractTableModel):
         df = self.df
         return df.index if isinstance(df, pd.DataFrame) else None
 
-    def columnCount(self, parent: core.ModelIndex | None = None) -> int:
+    def columnCount(self, parent: IndexLike | None = None) -> int:
         if self.df is None or (parent is not None and parent.isValid()):
             return 0
         index = self._index()
         return 1 if index is None else index.nlevels
 
-    def rowCount(self, parent: core.ModelIndex | None = None) -> int:
+    def rowCount(self, parent: IndexLike | None = None) -> int:
         if parent is not None and parent.isValid():
             return 0
         source = self.source
@@ -654,8 +655,8 @@ class VerticalHeaderModel(DataFrameHolderMixin, core.AbstractTableModel):
 
     def data(
         self,
-        index: core.ModelIndex,
-        role: constants.ItemDataRole = constants.DISPLAY_ROLE,
+        index: IndexLike,
+        role: int = constants.DISPLAY_ROLE,
     ):
         if self.df is None or not index.isValid():
             return None
@@ -675,7 +676,7 @@ class VerticalHeaderModel(DataFrameHolderMixin, core.AbstractTableModel):
         self,
         section: int,
         orientation: constants.Orientation,
-        role: constants.ItemDataRole = constants.DISPLAY_ROLE,
+        role: int = constants.DISPLAY_ROLE,
     ) -> str | None:
         match role, orientation:
             case constants.DISPLAY_ROLE | constants.TOOLTIP_ROLE, constants.HORIZONTAL:
@@ -700,13 +701,13 @@ class HorizontalHeaderModel(DataFrameHolderMixin, core.AbstractTableModel):
         df = self.df
         return df.columns if isinstance(df, pd.DataFrame) else None
 
-    def columnCount(self, parent: core.ModelIndex | None = None) -> int:
+    def columnCount(self, parent: IndexLike | None = None) -> int:
         if parent is not None and parent.isValid():
             return 0
         source = self.source
         return 0 if source is None else len(source.columns)
 
-    def rowCount(self, parent: core.ModelIndex | None = None) -> int:
+    def rowCount(self, parent: IndexLike | None = None) -> int:
         if self.df is None or (parent is not None and parent.isValid()):
             return 0
         pd_columns = self._pd_columns()
@@ -714,8 +715,8 @@ class HorizontalHeaderModel(DataFrameHolderMixin, core.AbstractTableModel):
 
     def data(
         self,
-        index: core.ModelIndex,
-        role: constants.ItemDataRole = constants.DISPLAY_ROLE,
+        index: IndexLike,
+        role: int = constants.DISPLAY_ROLE,
     ):
         source = self.source
         if source is None or not index.isValid():
@@ -734,7 +735,7 @@ class HorizontalHeaderModel(DataFrameHolderMixin, core.AbstractTableModel):
         self,
         section: int,
         orientation: constants.Orientation,
-        role: constants.ItemDataRole = constants.DISPLAY_ROLE,
+        role: int = constants.DISPLAY_ROLE,
     ):
         match role, orientation:
             case constants.DISPLAY_ROLE | constants.TOOLTIP_ROLE, constants.VERTICAL:

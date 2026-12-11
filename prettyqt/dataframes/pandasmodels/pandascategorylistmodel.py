@@ -10,6 +10,7 @@ from cutepandas.pandasmodels.categorymodel import CategoryModel
 
 if TYPE_CHECKING:
     from cutepandas.pandasmodels.dataframeholder import DataFrameHolder
+    from cutepandas.utils.qttypes import IndexLike
 
 
 logger = logging.getLogger(__name__)
@@ -49,9 +50,9 @@ class PandasCategoryListModel(CategoryModel):
 
     def setData(
         self,
-        index: core.ModelIndex,
+        index: IndexLike,
         value: Any,
-        role: constants.ItemDataRole = constants.EDIT_ROLE,
+        role: int = constants.EDIT_ROLE,
     ) -> bool:
         if not index.isValid():
             return False
@@ -65,15 +66,15 @@ class PandasCategoryListModel(CategoryModel):
             return True
         return False
 
-    def flags(self, index: core.ModelIndex) -> constants.ItemFlag:
+    def flags(self, index: IndexLike) -> constants.ItemFlag:
         if not index.isValid():
             return constants.DROP_ENABLED
         return self.DEFAULT_FLAGS | constants.IS_EDITABLE
 
     def data(
         self,
-        index: core.ModelIndex,
-        role: constants.ItemDataRole = constants.DISPLAY_ROLE,
+        index: IndexLike,
+        role: int = constants.DISPLAY_ROLE,
     ):
         if role == constants.USER_ROLE and index.isValid():
             category = self.categories[index.row()]
@@ -102,7 +103,7 @@ class PandasCategoryListModel(CategoryModel):
             return False
         return None
 
-    def sort(self, ncol, order):
+    def sort(self, ncol: int, order: constants.SortOrder = constants.ASCENDING):
         if ncol != 0:
             return
         is_descending = order == constants.DESCENDING

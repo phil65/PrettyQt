@@ -5,7 +5,7 @@ from prettyqt import core
 
 
 class Signals(core.Object):
-    changed = core.Signal(object)  # ty: ignore[missing-argument]
+    changed = core.Signal(object)
 
 
 TO_DECORATE = [

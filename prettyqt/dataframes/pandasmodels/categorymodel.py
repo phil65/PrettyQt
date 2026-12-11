@@ -12,9 +12,12 @@ from cutepandas.utils.i18n import N_, TranslatableHeaderMixin
 
 if TYPE_CHECKING:
     from cutepandas.utils.i18n import Translate
+    from cutepandas.utils.qttypes import IndexLike
 
 
-class CategoryModel(
+# prettyqt's `ModelMixin.flags` annotates `index` as QModelIndex only (Qt also
+# passes QPersistentModelIndex); the runtime behaviour is the same.
+class CategoryModel(  # ty: ignore[incompatible-method-override]
     TranslatableHeaderMixin,
     DataFrameHolderMixin,
     itemmodels.ModelMixin,
@@ -80,20 +83,20 @@ class CategoryModel(
         _ = self.categories
         return self._counts.get(category, 0)
 
-    def rowCount(self, parent: core.ModelIndex | None = None) -> int:
+    def rowCount(self, parent: IndexLike | None = None) -> int:
         if parent is not None and parent.isValid():
             return 0
         return len(self.categories)
 
-    def columnCount(self, parent: core.ModelIndex | None = None) -> int:
+    def columnCount(self, parent: IndexLike | None = None) -> int:
         if parent is not None and parent.isValid():
             return 0
         return len(self.HEADER)
 
     def data(
         self,
-        index: core.ModelIndex,
-        role: constants.ItemDataRole = constants.DISPLAY_ROLE,
+        index: IndexLike,
+        role: int = constants.DISPLAY_ROLE,
     ):
         if not index.isValid() or index.row() >= len(self.categories):
             return None

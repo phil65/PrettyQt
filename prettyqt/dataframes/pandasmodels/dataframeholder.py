@@ -26,10 +26,10 @@ class DataFrameHolder(core.Object):
     Replacing the frame clears it.
     """
 
-    about_to_change = core.Signal(object)  # ty: ignore[missing-argument]
-    changed = core.Signal(object)  # ty: ignore[missing-argument]
-    row_order_about_to_change = core.Signal(object)  # ty: ignore[missing-argument]
-    row_order_changed = core.Signal(object)  # ty: ignore[missing-argument]
+    about_to_change = core.Signal(object)
+    changed = core.Signal(object)
+    row_order_about_to_change = core.Signal(object)
+    row_order_changed = core.Signal(object)
 
     def __init__(self, df: Any = None, **kwargs):
         super().__init__(**kwargs)
