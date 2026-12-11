@@ -30,6 +30,15 @@ def escaped(text: str, entity_type: str | None = None) -> str:
 
 logger = logging.getLogger(__name__)
 
+# roles which end up in the markdown text (or have no markdown equivalent):
+# None for them inside the slice, every other role passes through.
+FOLDED_ROLES = frozenset({
+    constants.FONT_ROLE,
+    constants.FOREGROUND_ROLE,
+    constants.BACKGROUND_ROLE,
+    constants.CHECKSTATE_ROLE,
+})
+
 # HTML <h{i}> to font px size map
 FONT_SIZE_MAP = {1: 34, 2: 30, 3: 24, 4: 20, 5: 18, 6: 16}
 
@@ -38,7 +47,9 @@ class SliceToMarkdownProxyModel(itemmodels.SliceIdentityProxyModel):
     """Proxy model which transforms cell contents to markdown.
 
     Mainly used for documentation files.
-    Text is formatted based on FontRole, Checkstate role, etc.
+    Inside the slice, the display text is formatted based on the font, foreground
+    and check state roles; those roles and the background role return None there.
+    All other roles (edit, tooltip, user roles, ...) pass through.
     """
 
     ID = "to_markdown"
@@ -51,11 +62,10 @@ class SliceToMarkdownProxyModel(itemmodels.SliceIdentityProxyModel):
     ):
         if not self.indexer_contains(index):
             return super().data(index, role)
+        if role in FOLDED_ROLES:
+            return None  # part of the markdown text
         if role != constants.DISPLAY_ROLE:
-            return None
-        # self.strip_styling = True
-        # if role != constants.DISPLAY_ROLE and self.strip_styling:
-        #     return None
+            return super().data(index, role)
         label = super().data(index, constants.DISPLAY_ROLE)
         checkstate = super().data(index, constants.CHECKSTATE_ROLE)
         # if not label and checkstate is None:
