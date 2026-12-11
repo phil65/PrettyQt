@@ -1,5 +1,6 @@
 """`ColumnProfileWidget`: basic statistics and top values of one column."""
 
+import functools
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from prettyqt import constants, core, widgets
@@ -10,6 +11,10 @@ from prettyqt.dataframes.frames import (
     FrameSource,
     as_source,
     format_name,
+)
+from prettyqt.dataframes.pandasmodels.backgroundscans import (
+    SYNC_SCAN_ROWS,
+    BackgroundScans,
 )
 from prettyqt.dataframes.pandasmodels.dataframeholder import DataFrameHolder
 from prettyqt.dataframes.pandasmodels.dataframemodel import DataFrameModel
@@ -87,14 +92,19 @@ class ColumnProfileWidget(TranslateMixin, widgets.Widget):
     Shows dtype, row / null / unique counts, min / max / mean / std and the top values
     with a share bar.
 
-    `set_column()` computes the statistics right away (`FrameSource.describe`, a full
-    column scan). For large frames compute them in a worker thread and pass the
-    result to `set_stats()`, which must run on the GUI thread.
+    `set_column()` computes the statistics (`FrameSource.describe`, a full column
+    scan): right away for frames up to `sync_scan_rows` rows, else in a worker thread
+    (the values show "…" until `stats_ready` is emitted; selecting another column
+    drops the pending result). An application with its own workers can compute them
+    there and pass the result to `set_stats()`, which must run on the GUI thread.
 
     The field labels (`FIELDS`) and the top values header go through `translate`
     (`str -> str`, e.g. gettext); `set_translate()` / `retranslate()` switch the
     language at runtime (see `prettyqt.dataframes.utils.i18n`).
     """
+
+    stats_ready = core.Signal(object, object)
+    """(ColumnInfo, ColumnStats) shown after a background `set_column()`."""
 
     FIELDS: ClassVar = (
         N_("Rows"),
@@ -118,6 +128,11 @@ class ColumnProfileWidget(TranslateMixin, widgets.Widget):
         super().__init__(**kwargs)
         self._translate = translate
         self.top = top
+        self.sync_scan_rows = SYNC_SCAN_ROWS
+        """Frames with more rows are profiled in a worker thread."""
+        self._scans = BackgroundScans(parent=self)
+        self._scans.ready.connect(self._on_stats_ready)
+        self._pending_info: ColumnInfo | None = None
         layout = self.set_layout("vertical", margin=4)
         self.title = widgets.Label()
         self.title.setTextFormat(constants.TextFormat.RichText)
@@ -149,12 +164,11 @@ class ColumnProfileWidget(TranslateMixin, widgets.Widget):
             model.set_translate(self._translate)
 
     def clear(self):
+        self._scans.reset()
         self.title.set_text("")
         for label in self.value_labels.values():
             label.set_text("")
-        self.top_table.set_model(
-            TopValuesModel(translate=self._translate, parent=self.top_table)
-        )
+        self._set_top_model(TopValuesModel(translate=self._translate, parent=self))
 
     def set_column(self, df: Any, column: Any):
         """Profile a column (position or label) of a frame, source or holder."""
@@ -163,7 +177,42 @@ class ColumnProfileWidget(TranslateMixin, widgets.Widget):
             self.clear()
             return
         pos = self._position(source, column)
-        self.set_stats(source.columns[pos], source.describe(pos, top=self.top))
+        info = source.columns[pos]
+        self._scans.reset()  # drop the result for a previous column
+        if source.row_count <= self.sync_scan_rows:
+            self.set_stats(info, source.describe(pos, top=self.top))
+            return
+        self._show_pending(info)
+        self._pending_info = info
+        self._scans.get(pos, functools.partial(source.describe, pos, top=self.top))
+
+    def is_scanning(self) -> bool:
+        """True while `set_column()` computes the statistics in a worker."""
+        return self._scans.is_pending()
+
+    def _show_pending(self, info: ColumnInfo):
+        self._show_title(info)
+        for label in self.value_labels.values():
+            label.set_text("…")
+        self._set_top_model(TopValuesModel(translate=self._translate, parent=self))
+
+    def _on_stats_ready(self, _pos: int, stats: ColumnStats | None):
+        info = self._pending_info
+        if stats is None or info is None:  # describe failed (logged by the worker)
+            self.clear()
+            return
+        self.set_stats(info, stats)
+        self.stats_ready.emit(info, stats)
+
+    def _set_top_model(self, model: TopValuesModel):
+        old = self.top_table.model()
+        self.top_table.set_model(model)
+        if old is not None:
+            old.deleteLater()
+
+    def _show_title(self, info: ColumnInfo):
+        self.title.set_text(f"<b>{info.label}</b> &nbsp; {info.dtype}")
+        self.setWindowIcon(icons.icon_for_kind(info.kind))
 
     @staticmethod
     def _position(source: FrameSource, column: Any) -> int:
@@ -177,8 +226,7 @@ class ColumnProfileWidget(TranslateMixin, widgets.Widget):
 
     def set_stats(self, info: ColumnInfo, stats: ColumnStats):
         """Show precomputed statistics (GUI thread)."""
-        self.title.set_text(f"<b>{info.label}</b> &nbsp; {info.dtype}")
-        self.setWindowIcon(icons.icon_for_kind(info.kind))
+        self._show_title(info)
         share = f" ({stats.null_count / stats.count:.1%})" if stats.count else ""
         values = {
             "Rows": str(stats.count),
@@ -191,9 +239,6 @@ class ColumnProfileWidget(TranslateMixin, widgets.Widget):
         }
         for name, text in values.items():
             self.value_labels[name].set_text(text)
-        old = self.top_table.model()
-        self.top_table.set_model(
+        self._set_top_model(
             TopValuesModel(stats.top, stats.count, translate=self._translate, parent=self)
         )
-        if old is not None:
-            old.deleteLater()

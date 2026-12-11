@@ -69,6 +69,12 @@ on `copier update` (flat layout, both Qt bindings in CI, ty overrides, gh-pages 
     display-only (`holder.row_marks`). GUI thread for Qt methods, holder and widgets;
     `prefetch`, `compute_sort_permutation`, `ChunkCache` and `FrameSource` reads on any
     thread. New fixed English labels: `N_` and `self._tr(...)`.
+  - Showing a frame must not scan whole columns on the GUI thread: above
+    `SYNC_SCAN_ROWS` (`pandasmodels/backgroundscans.py`, `BackgroundScans`: one worker,
+    results as `ready(key, value)`, `reset()` drops stale ones) value ranges, schema
+    null counts and column profiles run in the worker (tests set `sync_scan_rows = 0`
+    to exercise it). Scans that hold the GIL (object columns) run in steps
+    (`pandassource._GIL_STEP`), or the GUI waits for the worker.
   - Tests: `tests/dataframes/` (skipped without pandas / pyarrow); `test_frames.py`
     and `test_dataframemodel.py` run every test per backend (`BACKENDS`).
 - `prettyqt/__init__.py`: `import_all()` imports every subpackage in `__all__`, logging
