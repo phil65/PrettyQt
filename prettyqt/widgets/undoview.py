@@ -12,11 +12,13 @@ class UndoView(widgets.ListViewMixin, widgets.QUndoView):
 
     def __getitem__(self, index: int) -> gui.QUndoCommand:
         """Return the command at index of the shown stack (negative: from the end)."""
-        if (stack := self.stack()) is None:  # no stack, or a group without active one
-            raise KeyError(index)
-        cmd = stack.command(index + stack.count() if index < 0 else index)
+        # no stack, or a group without active one: nothing to index
+        count = 0 if (stack := self.stack()) is None else stack.count()
+        if not -count <= index < count:
+            raise IndexError(index)
+        cmd = stack.command(index + count if index < 0 else index)
         if cmd is None:
-            raise KeyError(index)
+            raise IndexError(index)
         return cmd
 
     def set_clean_icon(self, icon: datatypes.IconType):

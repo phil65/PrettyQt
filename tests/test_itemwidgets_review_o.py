@@ -257,17 +257,17 @@ def test_selection_range_equals_qt_range(qapp):
 def test_undoview_getitem(qtbot):
     view = widgets.UndoView()
     qtbot.addWidget(view)
-    with pytest.raises(KeyError):
+    with pytest.raises(IndexError):
         view[0]  # no stack
     stack = gui.UndoStack()
     view.set_value(stack)
-    with pytest.raises(KeyError):
+    with pytest.raises(IndexError):
         view[0]  # empty stack
     first = stack.add_command("first", redo=lambda: None, undo=lambda: None)
     second = stack.add_command("second", redo=lambda: None, undo=lambda: None)
     assert view[0] is first
     assert view[-1] is second
-    with pytest.raises(KeyError):
+    with pytest.raises(IndexError):
         view[2]
 
 
@@ -284,7 +284,7 @@ def test_undoview_follows_group(qtbot):
     stack_a.add_command("a1", redo=lambda: None, undo=lambda: None)
     stack_b.add_command("b1", redo=lambda: None, undo=lambda: None)
     view.set_value(group)
-    with pytest.raises(KeyError):
+    with pytest.raises(IndexError):
         view[0]  # no active stack yet
     group.setActiveStack(stack_a)
     assert view[0].text() == "a1"
