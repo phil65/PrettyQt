@@ -328,3 +328,43 @@ def test_nestedmodel_mime_data_ignores_children(qapp):
     model.dropMimeData(mime, constants.MOVE_ACTION, -1, 0, parent)
     assert [i.name for i in model.items] == ["a", "b"]
     assert [i.name for i in model.items[0].children] == ["a1"]
+
+
+# ModelMixin / get_model typing: Qt passes QModelIndex or QPersistentModelIndex
+
+
+def test_modelmixin_index_annotations_take_persistent_indexes():
+    """Subclasses mixing ModelMixin with a Qt model type-check without ignores."""
+    import annotationlib
+
+    for method in (itemmodels.ModelMixin.flags, itemmodels.ModelMixin.data):
+        hints = annotationlib.get_annotations(method, format=annotationlib.Format.STRING)
+        assert hints["index"] == "core.QModelIndex | core.QPersistentModelIndex"
+
+
+def test_modelmixin_flags_and_data_with_persistent_index(qapp):
+    model = Flat(items=[Item("a")])
+    persistent = core.QPersistentModelIndex(model.index(0, 0))
+    assert model.flags(persistent) == model.flags(model.index(0, 0))
+    assert model.flags(persistent) & constants.IS_EDITABLE
+    assert model.data(persistent) == "a"
+
+
+def test_get_model_with_model_type(qtbot):
+    from typing import assert_type
+
+    from prettyqt import widgets
+
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    with pytest.raises(TypeError, match="got NoneType"):
+        view.get_model(model_type=Flat)
+    model = Flat(items=[Item("a")])
+    view.set_model(model)
+    view.proxifier.transpose()
+    found = view.get_model(skip_proxies=True, model_type=Flat)
+    assert_type(found, Flat)
+    assert found is model
+    assert_type(view.get_model(), core.QAbstractItemModel)
+    with pytest.raises(TypeError, match="Expected a Flat model, got TransposeProxyModel"):
+        view.get_model(model_type=Flat)

@@ -12,7 +12,9 @@ if TYPE_CHECKING:
 
     # prettyqt item models: AbstractItemModel helpers plus data_by_index()
     class _ModelBase(_core.AbstractItemModel):
-        def data_by_index(self, index: _core.ModelIndex) -> Any: ...
+        def data_by_index(
+            self, index: _core.QModelIndex | _core.QPersistentModelIndex
+        ) -> Any: ...
 
 else:
     _ModelBase = object
@@ -44,7 +46,9 @@ class ModelMixin(_ModelBase):
     def columnCount(self, parent=None):
         return len(self.HEADER)
 
-    def flags(self, index: core.ModelIndex) -> constants.ItemFlag:
+    def flags(
+        self, index: core.QModelIndex | core.QPersistentModelIndex
+    ) -> constants.ItemFlag:
         """Override for AbstractitemModel base method.
 
         returns corresponding flags for cell of supplied index
@@ -57,8 +61,8 @@ class ModelMixin(_ModelBase):
 
     def data(  # noqa: PLR0911
         self,
-        index: core.ModelIndex,
-        role: constants.ItemDataRole = constants.DISPLAY_ROLE,
+        index: core.QModelIndex | core.QPersistentModelIndex,
+        role: int = constants.DISPLAY_ROLE,
     ):
         if not index.isValid():
             return None

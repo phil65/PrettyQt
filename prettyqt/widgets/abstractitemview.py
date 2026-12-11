@@ -2,7 +2,7 @@ from collections.abc import Callable, Sequence
 import functools
 import logging
 import sys
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, overload
 
 from prettyqt import constants, core, qt, widgets
 from prettyqt.utils import bidict, classhelpers, datatypes, listdelegators
@@ -362,16 +362,34 @@ class AbstractItemViewMixin(widgets.AbstractScrollAreaMixin, _AbstractItemViewBa
         self._own_model(model)
         self.set_model(model)
 
-    def get_model(self, skip_proxies: bool = False) -> core.QAbstractItemModel:
+    @overload
+    def get_model(self, skip_proxies: bool = False) -> core.QAbstractItemModel: ...
+
+    @overload
+    def get_model[M: core.QAbstractItemModel](
+        self, skip_proxies: bool = False, *, model_type: type[M]
+    ) -> M: ...
+
+    def get_model(
+        self,
+        skip_proxies: bool = False,
+        *,
+        model_type: type[core.QAbstractItemModel] | None = None,
+    ) -> core.QAbstractItemModel:
         """Get current model of the ItemView.
 
         Arguments:
             skip_proxies: Whether to get current model or the non-proxy sourceModel.
+            model_type: The class the model must have: the return value is typed
+                as it, a model of another class (or no model) raises TypeError.
         """
         model = self.model()
         if skip_proxies:
             while isinstance(model, core.QAbstractProxyModel):
                 model = model.sourceModel()
+        if model_type is not None and not isinstance(model, model_type):
+            msg = f"Expected a {model_type.__name__} model, got {type(model).__name__}"
+            raise TypeError(msg)
         return model
 
     def get_models(
