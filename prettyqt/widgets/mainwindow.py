@@ -100,7 +100,7 @@ class MainWindow(widgets.WidgetMixin, widgets.QMainWindow):
     def set_widget(self, widget: widgets.QWidget | None) -> widgets.QWidget | None:
         """Set widget and return previous one if existing."""
         previous = self.takeCentralWidget()
-        if widget:
+        if widget is not None:
             self.setCentralWidget(widget)
         return previous
 

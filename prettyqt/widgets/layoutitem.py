@@ -34,11 +34,12 @@ class LayoutItemMixin(_LayoutItemBase):
     def get_item(
         self,
     ) -> widgets.QWidget | widgets.QLayout | widgets.QSpacerItem | None:
-        if content := self.widget():
+        # "is not None": an empty layout or a spacer item would be falsy
+        if (content := self.widget()) is not None:
             return content
-        if content := self.layout():
+        if (content := self.layout()) is not None:
             return content
-        return content if (content := self.spacerItem()) else None
+        return self.spacerItem()
 
     def get_control_types(self) -> list[widgets.sizepolicy.ControlTypeStr]:
         return widgets.sizepolicy.CONTROL_TYPE.get_list(self.controlTypes())

@@ -101,6 +101,15 @@ class ObjectMixin(_ObjectBase):
                     new[k] = v
         super().__init__(*args, **new)
 
+    def __bool__(self) -> bool:
+        """Every QObject wrapper is truthy.
+
+        Many wrappers define `__len__` (views, layouts, menus, ...), which would make
+        empty ones falsy. Subclasses with a meaningful truth value (buttons: checked
+        state) override this.
+        """
+        return True
+
     def _get_map(self):
         """Can be implemented by subclasses to support str -> Enum conversion.
 

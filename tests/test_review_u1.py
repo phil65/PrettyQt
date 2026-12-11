@@ -189,3 +189,48 @@ def test_proxifier_color_values_passes_scale(qtbot):
     table.set_model(numbers([1, 2]))
     proxy = table.proxifier[:, :].color_values(scale="magnitude")
     assert proxy.get_scale() == proxy.ColorScale.Magnitude
+
+
+# ObjectMixin: every QObject wrapper is truthy
+
+
+def test_empty_qobject_wrappers_are_truthy(qtbot):
+    from prettyqt import core
+
+    table = widgets.TableView()
+    qtbot.add_widget(table)
+    combo = widgets.ComboBox()
+    qtbot.add_widget(combo)
+    tabs = widgets.TabWidget()
+    qtbot.add_widget(tabs)
+    layout = widgets.HBoxLayout()
+    menu = widgets.Menu()
+    splitter = widgets.Splitter()
+    qtbot.add_widget(splitter)
+    model = gui.StandardItemModel()
+    for obj in (table, combo, tabs, layout, menu, splitter, model, core.Object()):
+        assert bool(obj) is True, type(obj).__name__
+
+
+def test_button_truth_value_is_still_its_check_state(qtbot):
+    button = widgets.CheckBox()
+    qtbot.add_widget(button)
+    assert not button
+    button.setChecked(True)
+    assert button
+
+
+def test_layout_item_get_item_returns_empty_layouts():
+    outer = widgets.VBoxLayout()
+    inner = widgets.HBoxLayout()
+    outer.addLayout(inner)
+    item = outer.itemAt(0)
+    assert item.get_item() is inner
+
+
+def test_main_window_set_widget_accepts_empty_views(qtbot):
+    window = widgets.MainWindow()
+    qtbot.add_widget(window)
+    view = widgets.ListView()
+    window.set_widget(view)
+    assert window.centralWidget() is view
