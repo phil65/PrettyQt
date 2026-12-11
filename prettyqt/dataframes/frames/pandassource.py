@@ -2,6 +2,7 @@
 
 from functools import cached_property
 import math
+import time
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -47,8 +48,23 @@ def kind_for_pandas_dtype(dtype: Any) -> Kind:
     return Kind.OBJECT
 
 
-_GIL_STEP = 1 << 16
-"""Rows per step of scans that hold the GIL (about 5-10 ms each)."""
+_GIL_STEP = 1 << 14
+"""Rows per step of scans that hold the GIL (well below a millisecond each)."""
+
+
+def _object_null_count(values: np.ndarray) -> int:
+    """Missing values of an object array, yielding the GIL between steps.
+
+    isna of Python objects holds the GIL for its whole loop, and a thread waiting
+    for the GIL gets it only after the 5 ms switch interval: a GUI thread would wait
+    that long for each call into Python while this runs in a worker. Steps with a
+    `sleep(0)` in between hand the GIL over right away.
+    """
+    count = 0
+    for start in range(0, len(values), _GIL_STEP):
+        count += int(pd.isna(values[start : start + _GIL_STEP]).sum())
+        time.sleep(0)
+    return count
 
 
 def _is_arrow_backed(dtype: Any) -> bool:
@@ -175,13 +191,7 @@ class PandasSource:
         if (data := _arrow_data(series)) is not None:
             return data.null_count  # Arrow keeps it per chunk: no scan
         if series.dtype == object:
-            # isna of Python objects holds the GIL for the whole loop: in steps, so
-            # other threads (the GUI, while this runs in a worker) get it in between.
-            values = series.to_numpy()
-            return sum(
-                int(pd.isna(values[start : start + _GIL_STEP]).sum())
-                for start in range(0, len(values), _GIL_STEP)
-            )
+            return _object_null_count(series.to_numpy())
         return int(series.isna().sum())
 
     def nbytes(self, column: int) -> int:
