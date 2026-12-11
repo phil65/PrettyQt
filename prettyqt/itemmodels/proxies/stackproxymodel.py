@@ -255,7 +255,11 @@ class StackProxyModel(FlatProxyModel):
         role: constants.ItemDataRole = constants.DISPLAY_ROLE,
     ) -> Any:
         """Return header data."""
-        if orientation != constants.HORIZONTAL or not 0 <= section < self.columnCount():
+        if orientation != constants.HORIZONTAL:
+            # number the rows from 1, like Qt does
+            in_range = 0 <= section < self.rowCount()
+            return section + 1 if in_range and role == constants.DISPLAY_ROLE else None
+        if not 0 <= section < self.columnCount():
             return None
         if section == 0:
             return "Variable" if role == constants.DISPLAY_ROLE else None

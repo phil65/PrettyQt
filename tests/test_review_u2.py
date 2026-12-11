@@ -283,3 +283,25 @@ def test_proxifier_stack_level(qtbot):
     proxy = table.proxifier.stack(level=0)
     assert proxy.get_level() == 0
     assert headers(proxy) == ["Variable", "2020", "2021"]
+
+
+# 3. Melt and Stack number their rows from 1, like Qt
+
+
+@pytest.mark.parametrize(
+    "proxy",
+    [
+        pytest.param(lambda: itemmodels.MeltProxyModel([0]), id="melt"),
+        pytest.param(StackProxyModel, id="stack"),
+    ],
+)
+def test_reshaped_rows_are_numbered_from_one(proxy):
+    model = proxy()
+    model.setSourceModel(make_table(2, 3))
+    count = model.rowCount()
+    assert count > 0
+    numbers = [model.headerData(i, constants.VERTICAL) for i in range(count)]
+    assert numbers == list(range(1, count + 1))
+    assert model.headerData(count, constants.VERTICAL) is None
+    assert model.headerData(-1, constants.VERTICAL) is None
+    assert model.headerData(0, constants.VERTICAL, constants.TOOLTIP_ROLE) is None

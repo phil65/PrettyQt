@@ -179,7 +179,8 @@ class MeltProxyModel(FlatProxyModel):
         if role != constants.DISPLAY_ROLE or (source := self.sourceModel()) is None:
             return None
         if orientation != constants.HORIZONTAL:
-            return str(section) if 0 <= section < self.rowCount() else None
+            # number the rows from 1, like Qt does (source row numbers repeat)
+            return section + 1 if 0 <= section < self.rowCount() else None
         if self.is_variable_column(section):
             return self._var_name or "Variable"
         if self.is_value_column(section):
