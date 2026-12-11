@@ -192,8 +192,8 @@ class Sliced:
         Wraps current model with a SliceDisplayTextProxyModel.
 
         Arguments:
-            int_format: Format to use for int values
-            float_format: Format to use for float values
+            int_format: Format to use for int values (default "{:d}")
+            float_format: Format to use for float values (default "{:.4f}")
             datetime_format: Format to use for QDateTime / datetime.datetime objects.
             date_format: Format to use for QDate / datetime.date objects
             time_format: Format to use for QTime / datetime.time objects.
@@ -201,7 +201,7 @@ class Sliced:
         from prettyqt import itemmodels
 
         proxy = itemmodels.SliceDisplayTextProxyModel(
-            int_format=int_format or "{:.4f}",
+            int_format=int_format or "{:d}",
             float_format=float_format or "{:.4f}",
             datetime_format=datetime_format or "%m/%d/%Y, %H:%M:%S",
             date_format=date_format or "%m/%d/%Y",

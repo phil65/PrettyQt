@@ -14,6 +14,8 @@ class SliceDisplayTextProxyModel(itemmodels.SliceIdentityProxyModel):
     By moving the formatting into a proxy layer instead, we can keep the ItemDelegate
     spot free for other stuff.
 
+    Defaults: ints as "{:d}" (1 -> "1"), floats as "{:.4f}" (1.5 -> "1.5000").
+
     Information about string formatting:
 
     https://docs.python.org/3/library/string.html#format-specification-mini-language
@@ -24,7 +26,7 @@ class SliceDisplayTextProxyModel(itemmodels.SliceIdentityProxyModel):
     model = MyModel()
     table = widgets.TableView()
     table.set_model(model)
-    table[:, :3].proxify.format_text(int_format="{:0>2d}")
+    table.proxifier[:, :3].set_format(int_format="{:0>2d}")
     table.show()
     # or
     indexer = (slice(None), slice(None, 3))
@@ -36,7 +38,7 @@ class SliceDisplayTextProxyModel(itemmodels.SliceIdentityProxyModel):
     """
 
     def __init__(self, *args, **kwargs):
-        self._int_format = "{:.4f}"
+        self._int_format = "{:d}"
         self._float_format = "{:.4f}"
         self._datetime_format = "%m/%d/%Y, %H:%M:%S"
         self._date_format = "%m/%d/%Y"

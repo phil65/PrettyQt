@@ -149,7 +149,7 @@ def test_display_text_bad_format_returns_raw_value():
     proxy = itemmodels.SliceDisplayTextProxyModel(float_format="{:d}")
     proxy.setSourceModel(source)
     assert proxy.index(0, 0).data() == 1.5  # noqa: PLR2004
-    assert proxy.index(0, 1).data() == "1.0000"
+    assert proxy.index(0, 1).data() == "1"
 
 
 def test_display_text_format_setters_emit_data_changed():
