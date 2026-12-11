@@ -2,7 +2,7 @@ import logging
 from typing import Any
 
 from prettyqt import constants, core
-from prettyqt.itemmodels.proxies.flatproxymodel import FlatProxyModel
+from prettyqt.itemmodels.proxies.flatproxymodel import FlatProxyModel, hashable_key
 
 
 logger = logging.getLogger(__name__)
@@ -11,7 +11,11 @@ logger = logging.getLogger(__name__)
 class UnmeltProxyModel(FlatProxyModel):
     """Proxy model to pivot a table from long format to wide format.
 
-    Reverses the MeltProxyModel operation.
+    Reverses the MeltProxyModel operation. Each distinct combination of the id
+    columns gives a row, each distinct variable a column. Id values which can't be
+    hashed (lists, ...) get compared by their repr. If an (id, variable) pair occurs
+    in several source rows, the last one is shown (like a dict update, where
+    pandas.pivot raises); the earlier rows map to no proxy cell.
 
     === "Without proxy"
 
@@ -67,19 +71,23 @@ class UnmeltProxyModel(FlatProxyModel):
         self._variable_column = variable_column
         self._value_column = value_column
         self._unique_vars: list[str] = []
+        # id keys (see _get_ids), in order of first appearance
         self._unique_ids: list[tuple] = []
-        # (id tuple, variable name) -> source row
+        # (id key, variable name) -> (last) source row
         self._lookup: dict[tuple[tuple, str], int] = {}
-        # id tuple -> first source row with these ids
+        # id key -> first source row with these ids
         self._id_rows: dict[tuple, int] = {}
-        # id tuple -> proxy row, variable name -> proxy column
+        # id key -> proxy row, variable name -> proxy column
         self._id_positions: dict[tuple, int] = {}
         self._var_positions: dict[str, int] = {}
         super().__init__(**kwargs)
 
     def _get_ids(self, source_row: int) -> tuple:
+        """Return the id values of given source row as a (hashable) dict key."""
         source = self.sourceModel()
-        return tuple(source.index(source_row, col).data() for col in self._id_columns)
+        return tuple(
+            hashable_key(source.index(source_row, col).data()) for col in self._id_columns
+        )
 
     def _update_cache(self):
         """Update internal cache of unique variables and IDs."""
@@ -97,7 +105,7 @@ class UnmeltProxyModel(FlatProxyModel):
             ids = self._get_ids(row)
             variables[var] = None
             self._id_rows.setdefault(ids, row)
-            self._lookup.setdefault((ids, var), row)
+            self._lookup[ids, var] = row  # duplicates: the last row wins
         self._unique_vars = sorted(variables)
         # keep order of first appearance (ids may not be sortable)
         self._unique_ids = list(self._id_rows)
@@ -212,6 +220,8 @@ class UnmeltProxyModel(FlatProxyModel):
         if source_col != self._value_column:
             return core.ModelIndex()
         var = str(self.sourceModel().index(source_row, self._variable_column).data())
+        if self._lookup.get((ids, var)) != source_row:  # shadowed by a duplicate
+            return core.ModelIndex()
         proxy_col = self._var_positions.get(var, -1)  # invalid index if unknown
         return self.index(proxy_row, proxy_col)
 

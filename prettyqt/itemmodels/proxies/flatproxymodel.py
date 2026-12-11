@@ -1,5 +1,6 @@
 import contextlib
-from typing import TYPE_CHECKING
+import dataclasses
+from typing import TYPE_CHECKING, Any
 
 from prettyqt import core
 
@@ -8,6 +9,23 @@ if TYPE_CHECKING:
     _Base = core.AbstractProxyModel
 else:
     _Base = object
+
+
+@dataclasses.dataclass(frozen=True)
+class _Unhashable:
+    """Dict key standing in for an unhashable value (equal reprs: same key)."""
+
+    type: type
+    repr: str
+
+
+def hashable_key(value: Any) -> Any:
+    """Return given value as a dict key (unhashable values by their repr)."""
+    try:
+        hash(value)
+    except TypeError:
+        return _Unhashable(type(value), repr(value))
+    return value
 
 
 class FlatProxyMixin(_Base):

@@ -2,19 +2,10 @@ import logging
 from typing import Any
 
 from prettyqt import constants, core
-from prettyqt.itemmodels.proxies.flatproxymodel import FlatProxyModel
+from prettyqt.itemmodels.proxies.flatproxymodel import FlatProxyModel, hashable_key
 
 
 logger = logging.getLogger(__name__)
-
-
-def _key(value: Any) -> Any:
-    """Return a dict key for given header value (repr for unhashable ones)."""
-    try:
-        hash(value)
-    except TypeError:
-        return ("unhashable", type(value), repr(value))
-    return value
 
 
 class StackProxyModel(FlatProxyModel):
@@ -174,10 +165,10 @@ class StackProxyModel(FlatProxyModel):
         for col in range(source.columnCount()):
             levels = self._header_levels(source, col)
             label, rest = levels[level], levels[:level] + levels[level + 1 :]
-            if (i := labels.get(label_key := _key(label))) is None:
+            if (i := labels.get(label_key := hashable_key(label))) is None:
                 i = labels[label_key] = len(self._labels)
                 self._labels.append(None if label is None else str(label))
-            if (j := value_columns.get(rest_key := _key(rest))) is None:
+            if (j := value_columns.get(rest_key := hashable_key(rest))) is None:
                 j = value_columns[rest_key] = len(self._value_columns)
                 self._value_columns.append(rest)
             # duplicate headers: the first column wins

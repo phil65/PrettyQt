@@ -305,3 +305,53 @@ def test_reshaped_rows_are_numbered_from_one(proxy):
     assert model.headerData(count, constants.VERTICAL) is None
     assert model.headerData(-1, constants.VERTICAL) is None
     assert model.headerData(0, constants.VERTICAL, constants.TOOLTIP_ROLE) is None
+
+
+# 2. UnmeltProxyModel: unhashable ids, duplicate (id, variable) pairs
+
+
+def make_long_rows(rows) -> gui.StandardItemModel:
+    model = gui.StandardItemModel()
+    for values in rows:
+        items = []
+        for value in values:
+            item = gui.StandardItem()
+            item.setData(value, constants.DISPLAY_ROLE)
+            items.append(item)
+        model.appendRow(items)
+    model.setHorizontalHeaderLabels(["ID", "Variable", "Value"])
+    return model
+
+
+def test_unmelt_unhashable_ids():
+    # (lists as display data: not a model for qtmodeltester)
+    from prettyqt.itemmodels.proxies.unmeltproxymodel import UnmeltProxyModel
+
+    source = make_long_rows([
+        (["a", 1], "h", "5"),
+        (["a", 1], "w", "130"),
+        (["b"], "h", "6"),
+    ])
+    proxy = UnmeltProxyModel([0], 1, 2, source_model=source)
+    assert headers(proxy) == ["ID", "h", "w"]
+    assert rows(proxy) == [[["a", 1], "5", "130"], [["b"], "6", None]]
+    assert proxy.mapFromSource(source.index(1, 2)) == proxy.index(0, 2)
+    assert proxy.mapFromSource(source.index(2, 0)) == proxy.index(1, 0)
+
+
+def test_unmelt_duplicate_pair_shows_the_last_value(qtmodeltester):
+    from prettyqt.itemmodels.proxies.unmeltproxymodel import UnmeltProxyModel
+
+    source = make_long_rows([("A", "h", "5"), ("A", "w", "130"), ("A", "h", "7")])
+    proxy = UnmeltProxyModel([0], 1, 2, source_model=source)
+    qtmodeltester.check(proxy, force_py=True)
+    assert rows(proxy) == [["A", "7", "130"]]
+    assert proxy.mapToSource(proxy.index(0, 1)) == source.index(2, 2)
+    # the shadowed row maps nowhere, its edits are not signalled
+    assert not proxy.mapFromSource(source.index(0, 2)).isValid()
+    spy = Recorder(proxy.dataChanged)
+    source.setData(source.index(0, 2), "x")
+    assert spy == []
+    source.setData(source.index(2, 2), "y")
+    assert changed_cells(spy) == {(0, 1)}
+    assert rows(proxy) == [["A", "y", "130"]]
