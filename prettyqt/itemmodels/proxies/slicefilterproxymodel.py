@@ -37,6 +37,11 @@ class SliceFilterProxyModel(FlatProxyMixin, itemmodels.SliceIdentityProxyModel):
     looping through rows or columns. Thus, this should perform much better than a
     SortFilterProxyModel with a column filter. (O(1) instead of O(n))
 
+    Data and header changes of the source get forwarded; structural changes (rows
+    or columns inserted, removed or moved, layout changes) reset the proxy, since
+    they can shift which source items the slice shows. Inserts, removals, moves
+    and drops on the proxy go to the source items shown at the given positions.
+
     ### Example
 
     To filter out every second row, and cut off the the first two columns:
@@ -259,23 +264,145 @@ class SliceFilterProxyModel(FlatProxyMixin, itemmodels.SliceIdentityProxyModel):
         results = [remove(a, b - a + 1) for a, b in _blocks(rng[first : first + count])]
         return all(results)
 
-    def _insert(self, first: int, count: int, parent: core.ModelIndex | None, *, rows):
+    def _source_position(self, position: int, *, rows: bool) -> int | None:
+        """Map a proxy insert position (0..count) to a source position.
+
+        In front of the source row / column shown at that position, or behind the
+        last shown one. None for slices with a negative step (no clear "in front").
+        """
         source = self.sourceModel()
         rng = self.get_row_range() if rows else self.get_column_range()
-        parent = parent or core.ModelIndex()
-        if source is None or parent.isValid() or count < 1 or rng.step < 0:
-            return False
-        if not 0 <= first <= len(rng):
-            return False
+        if source is None or rng.step < 0 or not 0 <= position <= len(rng):
+            return None
+        if position < len(rng):  # in front of the source item shown at that position
+            return rng[position]
+        if rng:  # behind the last shown source item
+            return rng[-1] + 1
         source_count = source.rowCount() if rows else source.columnCount()
-        if first < len(rng):  # in front of the source item shown at that position
-            source_pos = rng[first]
-        elif rng:  # behind the last shown source item
-            source_pos = rng[-1] + 1
-        else:
-            source_pos = min(max(rng.start, 0), source_count)
+        return min(max(rng.start, 0), source_count)
+
+    def _insert(self, first: int, count: int, parent: core.ModelIndex | None, *, rows):
+        source = self.sourceModel()
+        parent = parent or core.ModelIndex()
+        if source is None or parent.isValid() or count < 1:
+            return False
+        if (source_pos := self._source_position(first, rows=rows)) is None:
+            return False
         insert = source.insertRows if rows else source.insertColumns
         return insert(source_pos, count)
+
+    def _move(
+        self,
+        parent: core.ModelIndex,
+        first: int,
+        count: int,
+        destination_parent: core.ModelIndex,
+        destination: int,
+        *,
+        rows: bool,
+    ) -> bool:
+        source = self.sourceModel()
+        rng = self.get_row_range() if rows else self.get_column_range()
+        if source is None or parent.isValid() or destination_parent.isValid():
+            return False
+        if count < 1 or first < 0 or first + count > len(rng):
+            return False
+        shown = rng[first : first + count]
+        if shown.step != 1 and count > 1:  # not one block of source items
+            return False
+        if (source_dest := self._source_position(destination, rows=rows)) is None:
+            return False
+        move = source.moveRows if rows else source.moveColumns
+        return move(core.ModelIndex(), shown[0], count, core.ModelIndex(), source_dest)
+
+    def moveRows(
+        self,
+        source_parent: core.ModelIndex,
+        source_row: int,
+        count: int,
+        destination_parent: core.ModelIndex,
+        destination_child: int,
+    ) -> bool:
+        """Move the source rows shown at the given proxy rows.
+
+        They go in front of the source row shown at destination_child (behind the
+        last shown one for rowCount()). Several rows only if they are one block in
+        the source; not supported for slices with a negative step.
+        """
+        return self._move(
+            source_parent,
+            source_row,
+            count,
+            destination_parent,
+            destination_child,
+            rows=True,
+        )
+
+    def moveColumns(
+        self,
+        source_parent: core.ModelIndex,
+        source_column: int,
+        count: int,
+        destination_parent: core.ModelIndex,
+        destination_child: int,
+    ) -> bool:
+        """Move the source columns shown at the given proxy columns (see moveRows)."""
+        return self._move(
+            source_parent,
+            source_column,
+            count,
+            destination_parent,
+            destination_child,
+            rows=False,
+        )
+
+    def _map_drop(
+        self, row: int, column: int, parent: core.ModelIndex
+    ) -> tuple[int, int, core.ModelIndex] | None:
+        """Map drop coordinates to the source (None: can't drop there).
+
+        A drop onto an item goes onto its source item. A drop between rows goes in
+        front of the source row shown at that row; row -1 (onto the empty area)
+        behind the last shown row. Columns get mapped the same way.
+        """
+        if parent.isValid():  # onto an item, the proxy has no child levels
+            if row != -1 or column != -1:
+                return None
+            return -1, -1, self.mapToSource(parent)
+        source_row = self._source_position(
+            self.rowCount() if row == -1 else row, rows=True
+        )
+        source_column = -1 if column == -1 else self._source_position(column, rows=False)
+        if source_row is None or source_column is None:
+            return None
+        return source_row, source_column, core.ModelIndex()
+
+    def canDropMimeData(
+        self,
+        data: core.QMimeData,
+        action: constants.DropAction,
+        row: int,
+        column: int,
+        parent: core.ModelIndex,
+    ) -> bool:
+        source = self.sourceModel()
+        if source is None or (mapped := self._map_drop(row, column, parent)) is None:
+            return False
+        return source.canDropMimeData(data, action, *mapped)
+
+    def dropMimeData(
+        self,
+        data: core.QMimeData,
+        action: constants.DropAction,
+        row: int,
+        column: int,
+        parent: core.ModelIndex,
+    ) -> bool:
+        """Drop onto the source, at the source position of the proxy position."""
+        source = self.sourceModel()
+        if source is None or (mapped := self._map_drop(row, column, parent)) is None:
+            return False
+        return source.dropMimeData(data, action, *mapped)
 
     def removeRows(
         self, row: int, count: int, parent: core.ModelIndex | None = None

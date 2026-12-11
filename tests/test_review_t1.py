@@ -377,3 +377,85 @@ def test_highlight_current_does_not_keep_the_view_alive(qapp):
     assert ref() is None
     proxy.highlight_index(proxy.index(1, 1))  # still usable
     assert highlight_state(proxy) == (1, 1)
+
+
+# SliceFilterProxyModel: moves and drops
+
+
+def make_letters() -> core.StringListModel:
+    return core.StringListModel(list("abcdef"))
+
+
+def letters(model) -> str:
+    return "".join(model.index(row, 0).data() for row in range(model.rowCount()))
+
+
+def test_slice_filter_follows_source_row_moves(qtmodeltester):
+    source = make_letters()
+    proxy = itemmodels.SliceFilterProxyModel(indexer=(slice(1, None), slice(None)))
+    proxy.setSourceModel(source)
+    qtmodeltester.check(proxy, force_py=True)
+    resets = []
+    proxy.modelReset.connect(lambda: resets.append(True))
+    assert source.moveRows(core.ModelIndex(), 0, 1, core.ModelIndex(), 4)
+    assert letters(source) == "bcdaef"
+    assert letters(proxy) == "cdaef"
+    assert resets  # moves reset the proxy, like inserts and removals
+
+
+def test_slice_filter_move_rows_moves_the_shown_source_rows():
+    source = make_letters()
+    proxy = itemmodels.SliceFilterProxyModel(indexer=(slice(1, None), slice(None)))
+    proxy.setSourceModel(source)
+    root = core.ModelIndex()
+    # proxy rows 0-1 (b, c) in front of proxy row 3 (e)
+    assert proxy.moveRows(root, 0, 2, root, 3)
+    assert letters(source) == "adbcef"
+    assert letters(proxy) == "dbcef"
+    # behind the last shown row
+    assert proxy.moveRows(root, 0, 1, root, proxy.rowCount())
+    assert letters(source) == "abcefd"
+    # out of range / onto itself / into children
+    assert not proxy.moveRows(root, 4, 2, root, 0)
+    assert not proxy.moveRows(root, 0, 1, root, 6)
+    assert not proxy.moveRows(root, 0, 1, proxy.index(1, 0), 0)
+
+
+def test_slice_filter_move_rows_with_step():
+    source = make_letters()
+    proxy = itemmodels.SliceFilterProxyModel(indexer=(slice(None, None, 2), slice(None)))
+    proxy.setSourceModel(source)
+    root = core.ModelIndex()
+    assert letters(proxy) == "ace"
+    # proxy rows 0 and 1 are source rows 0 and 2: not one block of source rows
+    assert not proxy.moveRows(root, 0, 2, root, 3)
+    assert letters(source) == "abcdef"
+    # a single row goes in front of the source row shown at the destination
+    assert proxy.moveRows(root, 2, 1, root, 0)
+    assert letters(source) == "eabcdf"
+    reverse = itemmodels.SliceFilterProxyModel(
+        indexer=(slice(None, None, -1), slice(None))
+    )
+    reverse.setSourceModel(source)
+    assert not reverse.moveRows(root, 0, 1, root, 3)
+
+
+def test_slice_filter_drop_goes_to_the_shown_source_row():
+    source = gui.StandardItemModel()
+    for text in "abcdef":
+        source.appendRow(gui.StandardItem(text))
+    proxy = itemmodels.SliceFilterProxyModel(indexer=(slice(1, None), slice(None)))
+    proxy.setSourceModel(source)
+    copy = constants.DropAction.CopyAction
+    root = core.ModelIndex()
+    mime = proxy.mimeData([proxy.index(0, 0)])  # "b"
+    # proxy row 2 shows source row 3 ("d"): the drop goes in front of it
+    assert proxy.canDropMimeData(mime, copy, 2, 0, root)
+    assert proxy.dropMimeData(mime, copy, 2, 0, root)
+    assert letters(source) == "abcbdef"
+    assert letters(proxy) == "bcbdef"
+    # row -1 on the root: behind the last shown row
+    stop = itemmodels.SliceFilterProxyModel(indexer=(slice(0, 2), slice(None)))
+    stop.setSourceModel(source)
+    assert stop.dropMimeData(stop.mimeData([stop.index(0, 0)]), copy, -1, -1, root)
+    assert letters(source) == "abacbdef"
