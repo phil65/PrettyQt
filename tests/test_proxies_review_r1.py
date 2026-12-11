@@ -7,6 +7,8 @@ and FlattenTreeProxyModel.
 import pytest
 
 from prettyqt import constants, core, gui, itemmodels
+from prettyqt.itemmodels.proxies.stackproxymodel import StackProxyModel
+from prettyqt.itemmodels.proxies.unmeltproxymodel import UnmeltProxyModel
 
 
 def make_table(rows: int = 3, cols: int = 3) -> gui.StandardItemModel:
@@ -184,6 +186,29 @@ def test_flatten_tree_without_source_has_no_columns():
     proxy.setSourceModel(None)
     assert proxy.rowCount() == 0
     assert proxy.columnCount() == 0
+
+
+# reshaping flat proxies (FlatProxyModel based)
+
+FLAT_PROXIES = {
+    "melt": lambda: itemmodels.MeltProxyModel([0]),
+    "unmelt": lambda: UnmeltProxyModel([0], 1, 2),
+    "stack": StackProxyModel,
+}
+
+
+@pytest.mark.parametrize("name", list(FLAT_PROXIES))
+def test_flat_proxy_resets_when_the_source_gets_deleted(name, qapp):
+    proxy = FLAT_PROXIES[name]()
+    source = make_long()
+    proxy.setSourceModel(source)
+    assert proxy.rowCount() > 0
+    spy = Recorder(proxy.modelReset)
+    source.deleteLater()
+    qapp.sendPostedEvents(None, core.QEvent.Type.DeferredDelete)
+    assert len(spy) == 1
+    assert proxy.rowCount() == 0
+    proxy.setSourceModel(make_long())  # no stale disconnects
 
 
 def test_flatten_tree_resets_when_the_source_gets_deleted(qapp):

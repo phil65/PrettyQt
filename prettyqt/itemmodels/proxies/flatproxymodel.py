@@ -20,24 +20,35 @@ class FlatProxyMixin(_Base):
     Subclasses need to implement rowCount, columnCount, data, mapToSource
     and mapFromSource.
     The `_update_cache` hook gets called on every reset, subclasses can use it to
-    recompute cached mappings.
+    recompute cached mappings. Subclasses which can forward some source signals
+    (like dataChanged) override `_structure_signals` / `_source_connections`.
     """
 
     def setSourceModel(self, model: core.QAbstractItemModel):
         if (old := self.sourceModel()) is not None:
-            for signal in self._structure_signals(old):
-                signal.disconnect(self._on_source_changed)
+            for signal, slot in self._source_connections(old):
+                signal.disconnect(slot)
         with self.reset_model():
             # Explicitly use the QAbstractProxyModel implementation, this way
             # QIdentityProxyModel does not connect its signal forwarding.
             core.QAbstractProxyModel.setSourceModel(self, model)
             self._update_cache()
         if model is not None:
-            for signal in self._structure_signals(model):
-                signal.connect(self._on_source_changed)
+            for signal, slot in self._source_connections(model):
+                signal.connect(slot)
+
+    def _source_connections(self, model: core.QAbstractItemModel) -> list:
+        """Return the (signal, slot) pairs to connect to the source model.
+
+        By default every signal of `_structure_signals` resets the proxy. A deleted
+        source model also resets it (Qt silently swaps in an empty model).
+        """
+        signals = [*self._structure_signals(model), model.destroyed]
+        return [(signal, self._on_source_changed) for signal in signals]
 
     @staticmethod
-    def _structure_signals(model: core.QAbstractItemModel):
+    def _shape_signals(model: core.QAbstractItemModel):
+        """Return the source signals which can change the shape of every reshape."""
         return [
             model.rowsInserted,
             model.rowsRemoved,
@@ -48,9 +59,12 @@ class FlatProxyMixin(_Base):
             model.modelReset,
             model.layoutChanged,
             model.headerDataChanged,
-            # values can affect the shape (for example for unmelt), so we reset.
-            model.dataChanged,
         ]
+
+    @staticmethod
+    def _structure_signals(model: core.QAbstractItemModel):
+        # values can affect the shape (for example for unmelt), so we reset.
+        return [*FlatProxyMixin._shape_signals(model), model.dataChanged]
 
     def _update_cache(self):
         """Hook to recompute cached data, called on every source change."""
