@@ -144,6 +144,9 @@ class StackProxyModel(FlatProxyModel):
             return core.ModelIndex()
         return self.sourceModel().index(*cell)
 
+    def sort(self, column: int, order: constants.SortOrder = constants.ASCENDING):
+        """Do nothing: stacked rows can not get sorted by sorting the source."""
+
     def flags(self, index: core.ModelIndex) -> constants.ItemFlag:
         if index.isValid() and index.column() == 0:
             return constants.IS_SELECTABLE | constants.IS_ENABLED

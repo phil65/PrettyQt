@@ -215,6 +215,13 @@ class UnmeltProxyModel(FlatProxyModel):
         proxy_col = self._var_positions.get(var, -1)  # invalid index if unknown
         return self.index(proxy_row, proxy_col)
 
+    def sort(self, column: int, order: constants.SortOrder = constants.ASCENDING):
+        """Sort the source by an id column (other columns can not get sorted)."""
+        if (source := self.sourceModel()) is not None and (
+            0 <= column < len(self._id_columns)
+        ):
+            source.sort(self._id_columns[column], order)
+
     def flags(self, index: core.ModelIndex) -> constants.ItemFlag:
         source_index = self.mapToSource(index)
         if not source_index.isValid():

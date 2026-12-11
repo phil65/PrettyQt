@@ -316,3 +316,35 @@ def test_unmelt_value_edit_signals_the_cell_without_reset(qtmodeltester):
         "height",
         "weight",
     ]
+
+
+def test_sort_sorts_the_source_by_the_mapped_column():
+    source = make_table(3, 3)
+    for row, value in enumerate(["b", "c", "a"]):
+        source.setData(source.index(row, 2), value)
+    melt = itemmodels.MeltProxyModel([2])
+    melt.setSourceModel(source)
+    melt.sort(0)  # id column 0 shows source column 2
+    assert column(melt)[:3] == ["a", "b", "c"]
+    melt.sort(1, constants.DESCENDING)  # variable column: nothing to sort
+    assert column(melt)[:3] == ["a", "b", "c"]
+    melt.setSourceModel(None)
+    unmelt = UnmeltProxyModel([2], 0, 1)
+    unmelt.setSourceModel(source)
+    unmelt.sort(0, constants.DESCENDING)
+    assert column(unmelt) == ["c", "b", "a"]
+    unmelt.sort(1)
+    assert column(unmelt) == ["c", "b", "a"]
+    unmelt.setSourceModel(None)
+    stack = StackProxyModel()
+    stack.setSourceModel(source)
+    before = column(stack, 1)
+    stack.sort(1)
+    assert column(stack, 1) == before
+    stack.setSourceModel(None)
+    tree = make_tree()
+    flat = itemmodels.FlattenTreeProxyModel()
+    flat.setSourceModel(tree)
+    flat.set_source_column(1)
+    flat.sort(0, constants.DESCENDING)
+    assert column(flat)[0] == "pv1"

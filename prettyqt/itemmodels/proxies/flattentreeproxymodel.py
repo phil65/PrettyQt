@@ -214,6 +214,10 @@ class FlattenTreeProxyModel(core.AbstractProxyModel):
         # source row numbers would repeat, so number the flattened rows.
         return core.QAbstractItemModel.headerData(self, section, orientation, role)
 
+    def sort(self, column: int, order: constants.SortOrder = constants.ASCENDING):
+        if (source := self.sourceModel()) is not None and column == 0:
+            source.sort(self._source_column, order)
+
     def flags(self, index: core.ModelIndex) -> constants.ItemFlag:
         return super().flags(index)
         # this would disable non-leave items

@@ -226,6 +226,11 @@ class MeltProxyModel(FlatProxyModel):
             return self.index(proxy_row, self.columnCount() - 1)
         return core.ModelIndex()
 
+    def sort(self, column: int, order: constants.SortOrder = constants.ASCENDING):
+        """Sort the source by an id column (other columns can not get sorted)."""
+        if (source := self.sourceModel()) is not None and self.is_source_column(column):
+            source.sort(self.get_source_column_for_proxy_column(column), order)
+
     def flags(self, index: core.ModelIndex) -> constants.ItemFlag:
         if index.isValid() and self.is_variable_column(index.column()):
             return constants.IS_SELECTABLE | constants.IS_ENABLED
