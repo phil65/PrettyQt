@@ -92,7 +92,7 @@ class Sliced:
             source_model=self._widget.model(),
         )
         _install(self._widget, proxy)
-        self._widget.selectionModel().currentChanged.connect(proxy.highlight_index)
+        proxy.follow_view(self._widget)
         return proxy
 
     def modify(

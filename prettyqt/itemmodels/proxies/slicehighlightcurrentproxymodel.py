@@ -1,11 +1,14 @@
+import contextlib
 from typing import TYPE_CHECKING, Literal
+import weakref
 
-from prettyqt import constants, core, itemmodels
+from prettyqt import constants, core, debugging, itemmodels
 from prettyqt.qt import QtGui
 from prettyqt.utils import colors
 
 
 if TYPE_CHECKING:
+    from prettyqt import widgets
     from prettyqt.utils import datatypes
 
 
@@ -118,7 +121,7 @@ class SliceHighlightCurrentProxyModel(itemmodels.SliceIdentityProxyModel):
     proxy = itemmodels.SliceHighlightCurrentProxyModel(indexer=indexer, mode="all")
     proxy.set_source_model(model)
     table.set_model(proxy)
-    table.selectionModel().currentChanged.connect(proxy.highlight_index)
+    proxy.follow_view(table)
     table.show()
     ```
 
@@ -143,6 +146,8 @@ class SliceHighlightCurrentProxyModel(itemmodels.SliceIdentityProxyModel):
         self._current_column = None
         self._current_row = None
         self._highlight_color = colors.get_color(highlight_color).as_qt()
+        self._followed_view: weakref.ref[widgets.AbstractItemViewMixin] | None = None
+        self._followed_selection: core.QItemSelectionModel | None = None
         super().__init__(**kwargs)
 
     def _slice_roles(self) -> list[int]:
@@ -225,6 +230,57 @@ class SliceHighlightCurrentProxyModel(itemmodels.SliceIdentityProxyModel):
             self._current_row = None
             self._current_column = None
         self._refresh()
+
+    def follow_view(self, view: widgets.AbstractItemViewMixin):
+        """Highlight the current index of given view.
+
+        `set_model` gives the view a new selection model (also when another proxy
+        gets stacked on top of this one): the proxy then follows the new one.
+        It stops following when the view shows a model chain without this proxy.
+        Only a weak reference to the view is kept.
+        """
+        self._unfollow_view()
+        self._followed_view = weakref.ref(view)
+        view.model_changed.connect(self._on_view_model_changed)
+        self._follow_selection(view.selectionModel())
+
+    def _follow_selection(self, selection: core.QItemSelectionModel | None):
+        old = self._followed_selection
+        if old is not None and not debugging.is_deleted(old):
+            with contextlib.suppress(TypeError, RuntimeError):
+                old.currentChanged.disconnect(self.highlight_index)
+        self._followed_selection = selection
+        if selection is not None:
+            selection.currentChanged.connect(self.highlight_index)
+
+    def _get_followed_view(self) -> widgets.AbstractItemViewMixin | None:
+        if self._followed_view is None:
+            return None
+        view = self._followed_view()
+        return None if view is None or debugging.is_deleted(view) else view
+
+    def _unfollow_view(self):
+        if (view := self._get_followed_view()) is not None:
+            with contextlib.suppress(TypeError, RuntimeError):
+                view.model_changed.disconnect(self._on_view_model_changed)
+        self._followed_view = None
+        self._follow_selection(None)
+
+    def _on_view_model_changed(self, model: core.QAbstractItemModel | None):
+        if (view := self._get_followed_view()) is None:
+            self._unfollow_view()
+            return
+        while model is not None and model is not self:  # walk down the chain
+            is_proxy = isinstance(model, core.QAbstractProxyModel)
+            model = model.sourceModel() if is_proxy else None
+        if model is None:  # not shown by the view anymore
+            self._unfollow_view()
+            return
+        selection = view.selectionModel()
+        self._follow_selection(selection)
+        self.highlight_index(
+            core.ModelIndex() if selection is None else selection.currentIndex()
+        )
 
     def _is_highlighted(self, index: core.ModelIndex) -> bool:
         match self._highlight_mode:

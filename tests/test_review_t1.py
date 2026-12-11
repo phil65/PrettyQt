@@ -1,10 +1,12 @@
 """Review T1: fuzzy highlight escaping, highlight proxy, slice proxies, filters, undo."""
 
+import gc
 import logging
+import weakref
 
 import pytest
 
-from prettyqt import constants, gui, itemmodels, qt
+from prettyqt import constants, core, gui, itemmodels, qt, widgets
 from prettyqt.utils import fuzzy
 
 
@@ -313,3 +315,65 @@ def test_slice_proxy_refresh_with_empty_slice_emits_nothing():
     calls = record_changes(proxy)
     proxy.set_background("red")
     assert calls == []
+
+
+# SliceHighlightCurrentProxyModel follows the view
+
+
+def highlight_state(proxy) -> tuple:
+    return (proxy.get_highlight_row(), proxy.get_highlight_column())
+
+
+def test_highlight_current_follows_the_view_after_stacking(qtbot):
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    source = make_grid()
+    view.set_model(source)
+    # a selection model somebody else owns survives the next set_model
+    owner = core.Object()
+    view.setSelectionModel(core.ItemSelectionModel(view.model(), owner))
+    proxy = view.proxifier[:, :].highlight_current(mode="all")
+    old_selection = view.selectionModel()
+    view.setCurrentIndex(view.model().index(0, 0))
+    assert highlight_state(proxy) == (0, 0)
+    # a proxy on top: set_model gives the view a new selection model
+    view.proxifier[:, :].style(foreground="red")
+    assert view.selectionModel() is not old_selection
+    view.setCurrentIndex(view.model().index(2, 1))
+    assert highlight_state(proxy) == (2, 1)
+    # the old selection model is not connected anymore
+    old_selection.setCurrentIndex(
+        proxy.index(3, 3), core.ItemSelectionModel.SelectionFlag.NoUpdate
+    )
+    assert highlight_state(proxy) == (2, 1)
+
+
+def test_highlight_current_stops_following_when_removed_from_the_view(qtbot):
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    source = make_grid()
+    view.set_model(source)
+    proxy = view.proxifier[:, :].highlight_current(mode="all")
+    proxy.setParent(None)  # keep it alive after the swap
+    other = make_grid()
+    other.setParent(view)
+    view.set_model(other)
+    view.setCurrentIndex(view.model().index(1, 1))
+    assert highlight_state(proxy) == (None, None)
+    del proxy
+
+
+def test_highlight_current_does_not_keep_the_view_alive(qapp):
+    proxy = itemmodels.SliceHighlightCurrentProxyModel(mode="all")
+    source = make_grid()
+    proxy.setSourceModel(source)
+    view = widgets.TableView()
+    view.set_model(proxy)
+    proxy.setParent(None)
+    proxy.follow_view(view)
+    ref = weakref.ref(view)
+    del view
+    gc.collect()
+    assert ref() is None
+    proxy.highlight_index(proxy.index(1, 1))  # still usable
+    assert highlight_state(proxy) == (1, 1)
