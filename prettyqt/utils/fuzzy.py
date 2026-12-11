@@ -1,4 +1,5 @@
 import functools
+import html
 
 
 def bold(text: str) -> str:
@@ -11,7 +12,11 @@ def colored(text: str, color: str) -> str:
 
 @functools.cache
 def color_text(input_text: str, text: str, color: str, case_sensitive: bool = False):
-    """Color first occurences of input_text chars in text with given color."""
+    """Color first occurences of input_text chars in text with given color.
+
+    Returns rich text: the parts of text get HTML-escaped, so `<` or `&` in the
+    text show up as they are.
+    """
 
     def converter(x):
         return x if case_sensitive else x.lower()
@@ -25,11 +30,11 @@ def color_text(input_text: str, text: str, color: str, case_sensitive: bool = Fa
             input_text = input_text[1:]
         else:
             if to_color:
-                output_text += bold(colored(to_color, color))
+                output_text += bold(colored(html.escape(to_color, quote=False), color))
                 to_color = ""
-            output_text += char
+            output_text += html.escape(char, quote=False)
     if to_color:
-        output_text += bold(colored(to_color, color))
+        output_text += bold(colored(html.escape(to_color, quote=False), color))
     return output_text
 
 
