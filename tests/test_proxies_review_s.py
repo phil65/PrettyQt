@@ -315,9 +315,9 @@ def make_hover_table(qtbot, mode="row", rows=3):
 
 
 def hover(view, index: core.ModelIndex):
-    from prettyqt.qt import QtTest
-
-    QtTest.QTest.mouseMove(view.viewport(), view.visualRect(index).center())
+    # what the view emits for a mouse move over a cell; QTest.mouseMove moves the real
+    # cursor on macOS / Windows and the view doesn't see it there
+    view.entered.emit(index)
 
 
 def highlighted(proxy) -> set[tuple[int, int]]:
@@ -348,13 +348,11 @@ def test_highlight_hover_signals_only_the_rows_with_the_role(qtbot):
 
 
 def test_highlight_cleared_over_empty_area_and_on_leave(qtbot):
-    from prettyqt.qt import QtTest
-
     table, proxy = make_hover_table(qtbot, mode="single")
     hover(table, proxy.index(1, 1))
     assert highlighted(proxy) == {(1, 1)}
     viewport = table.viewport()
-    QtTest.QTest.mouseMove(viewport, core.QPoint(5, viewport.height() - 5))
+    table.viewportEntered.emit()  # the mouse moved over the empty area
     assert highlighted(proxy) == set()
     hover(table, proxy.index(1, 1))
     assert highlighted(proxy) == {(1, 1)}
