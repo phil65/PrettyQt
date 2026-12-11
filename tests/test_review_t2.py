@@ -11,6 +11,7 @@ import pytest
 from prettyqt import constants, core, gui, itemmodels
 from prettyqt.itemmodels.proxies.binsproxymodel import BinsProxyModel
 from prettyqt.itemmodels.proxies.rankproxymodel import RankProxyModel
+from prettyqt.itemmodels.proxies.unmeltproxymodel import UnmeltProxyModel
 
 
 def make_numbers(values) -> gui.StandardItemModel:
@@ -233,3 +234,23 @@ def test_joined_cells_layout_signals_get_forwarded():
     proxy.layoutChanged.connect(lambda *_: events.append(column(proxy, 2)))
     source.sort(0)
     assert events == ["about", ["a-1", "b-2", "c-3"]]
+
+
+# 4. UnmeltProxyModel: cells of missing id / variable combinations are selectable
+
+
+def test_unmelt_missing_cell_is_selectable(qtmodeltester):
+    source = gui.StandardItemModel()
+    for row in [("A", "height", "5"), ("A", "weight", "130"), ("B", "height", "6")]:
+        source.appendRow([gui.StandardItem(i) for i in row])
+    proxy = UnmeltProxyModel(id_columns=[0], variable_column=1, value_column=2)
+    proxy.setSourceModel(source)
+    qtmodeltester.check(proxy, force_py=True)
+    missing = proxy.index(1, 2)  # B / weight
+    assert missing.isValid()
+    assert missing.data() is None
+    assert proxy.flags(missing) == constants.IS_SELECTABLE | constants.IS_ENABLED
+    selection = core.QItemSelectionModel(proxy)
+    selection.select(missing, core.QItemSelectionModel.SelectionFlag.Select)
+    assert selection.isSelected(missing)
+    assert proxy.flags(proxy.index(-1, -1)) == source.flags(source.index(-1, -1))

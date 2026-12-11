@@ -223,9 +223,13 @@ class UnmeltProxyModel(FlatProxyModel):
             source.sort(self._id_columns[column], order)
 
     def flags(self, index: core.ModelIndex) -> constants.ItemFlag:
+        if not index.isValid():
+            return super().flags(index)
         source_index = self.mapToSource(index)
         if not source_index.isValid():
-            return constants.NO_FLAGS if index.isValid() else super().flags(index)
+            # missing id / variable combination: an empty cell, selectable like the
+            # others (like the variable column of MeltProxyModel)
+            return constants.IS_SELECTABLE | constants.IS_ENABLED
         return self.sourceModel().flags(source_index)
 
 
