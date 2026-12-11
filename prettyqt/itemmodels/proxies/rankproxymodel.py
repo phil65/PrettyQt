@@ -1,5 +1,6 @@
 import logging
-from typing import Any, Literal
+import math
+from typing import Any, Literal, get_args
 
 from prettyqt import constants, core
 
@@ -8,10 +9,16 @@ logger = logging.getLogger(__name__)
 
 
 RankMethod = Literal["average", "min", "max", "dense", "ordinal"]
+NaOption = Literal["keep", "top", "bottom"]
 
 
 class RankProxyModel(core.IdentityProxyModel):
     """Proxy model to compute numerical ranks for values.
+
+    Ranks are computed per parent (like pandas.Series.rank()) and cached until the
+    source changes. Values which are no numbers (and NaN) count as NA.
+    The display role shows the rank as text, the edit role as number (None for NA).
+    The ranked column is read-only.
 
     === "Without proxy"
 
@@ -57,7 +64,7 @@ class RankProxyModel(core.IdentityProxyModel):
         column: int,
         method: RankMethod = "average",
         ascending: bool = True,
-        na_option: Literal["keep", "top", "bottom"] = "keep",
+        na_option: NaOption = "keep",
         **kwargs,
     ):
         """Initialize RankProxyModel.
@@ -77,6 +84,9 @@ class RankProxyModel(core.IdentityProxyModel):
                 'bottom': assign highest rank to NA
             kwargs: Additional keyword arguments
         """
+        self._check_method(method)
+        if na_option not in get_args(NaOption):
+            raise ValueError(na_option)
         # attributes need to exist before super().__init__, since a source_model kwarg
         # calls setSourceModel during init.
         self._column = column
@@ -87,30 +97,75 @@ class RankProxyModel(core.IdentityProxyModel):
         self._ranks: dict[tuple, dict[int, float | None]] = {}
         super().__init__(**kwargs)
 
+    @staticmethod
+    def _check_method(method: str):
+        if method not in get_args(RankMethod):
+            raise ValueError(method)
+
     def _clear_cache(self, *_args):
         self._ranks.clear()
 
     def setSourceModel(self, model: core.QAbstractItemModel | None) -> None:
         """Set source model and clear cache."""
         if (old := self.sourceModel()) is not None:
-            for signal in self._cache_signals(old):
-                signal.disconnect(self._clear_cache)
+            for signal, slot in [
+                *self._cache_connections(old),
+                *self._row_connections(old),
+            ]:
+                signal.disconnect(slot)
+        # Connected before QIdentityProxyModel forwards the source signals, so the
+        # cache is up to date when the proxy signals arrive.
+        if model is not None:
+            for signal, slot in self._cache_connections(model):
+                signal.connect(slot)
         super().setSourceModel(model)  # ty: ignore[invalid-argument-type]  # None unsets
         self._clear_cache()
+        # Connected after the forwarding: the proxy has the new rows by then.
         if model is not None:
-            for signal in self._cache_signals(model):
-                signal.connect(self._clear_cache)
+            for signal, slot in self._row_connections(model):
+                signal.connect(slot)
 
-    @staticmethod
-    def _cache_signals(model: core.QAbstractItemModel):
+    def _cache_connections(self, model: core.QAbstractItemModel) -> list[tuple]:
         return [
-            model.dataChanged,
-            model.rowsInserted,
-            model.rowsRemoved,
-            model.rowsMoved,
-            model.modelReset,
-            model.layoutChanged,
+            (model.dataChanged, self._on_source_data_changed),
+            (model.rowsInserted, self._clear_cache),
+            (model.rowsRemoved, self._clear_cache),
+            (model.rowsMoved, self._clear_cache),
+            (model.columnsInserted, self._clear_cache),
+            (model.columnsRemoved, self._clear_cache),
+            (model.columnsMoved, self._clear_cache),
+            (model.modelReset, self._clear_cache),
+            (model.layoutChanged, self._clear_cache),
         ]
+
+    def _row_connections(self, model: core.QAbstractItemModel) -> list[tuple]:
+        return [
+            (model.rowsInserted, self._on_source_rows_changed),
+            (model.rowsRemoved, self._on_source_rows_changed),
+        ]
+
+    def _on_source_data_changed(
+        self, top_left: core.ModelIndex, bottom_right: core.ModelIndex, *_args
+    ):
+        if not top_left.column() <= self._column <= bottom_right.column():
+            return  # values of other columns do not affect the ranks
+        self._clear_cache()
+        # a changed value can change the rank of every row below the same parent
+        self._emit_column_changed(top_left.parent())
+
+    def _on_source_rows_changed(self, parent: core.ModelIndex, *_args):
+        self._emit_column_changed(parent)
+
+    def _emit_column_changed(self, source_parent: core.ModelIndex):
+        parent = self.mapFromSource(source_parent)
+        rows = self.rowCount(parent)
+        if rows == 0 or not 0 <= self._column < self.columnCount(parent):
+            return
+        self.dataChanged.emit(
+            self.index(0, self._column, parent),
+            self.index(rows - 1, self._column, parent),
+            [],
+        )
 
     def _calculate_ranks(self, parent: core.ModelIndex) -> dict[int, float | None]:
         """Calculate ranks for the rows below given source parent."""
@@ -120,9 +175,14 @@ class RankProxyModel(core.IdentityProxyModel):
         for row in range(source.rowCount(parent)):
             val = source.index(row, self._column, parent).data(constants.EDIT_ROLE)
             try:
-                values[row] = float(val)
-            except ValueError, TypeError:
+                value = float(val)
+            except ValueError, TypeError, OverflowError:
                 na_rows.append(row)
+                continue
+            if math.isnan(value):
+                na_rows.append(row)
+            else:
+                values[row] = value
         ranks: dict[int, float | None] = {}
         rows = sorted(values, key=values.__getitem__, reverse=not self._ascending)
         position = 0
@@ -191,6 +251,27 @@ class RankProxyModel(core.IdentityProxyModel):
             return ""
         return str(int(rank)) if float(rank).is_integer() else str(rank)
 
+    def flags(self, index: core.ModelIndex) -> constants.ItemFlag:
+        flags = super().flags(index)
+        if index.isValid() and index.column() == self._column:
+            # the edit role holds the rank: an editor would write it back
+            return flags & ~constants.IS_EDITABLE
+        return flags
+
+    def setData(
+        self,
+        index: core.ModelIndex,
+        value: Any,
+        role: constants.ItemDataRole = constants.EDIT_ROLE,
+    ) -> bool:
+        if (
+            index.isValid()
+            and index.column() == self._column
+            and role in (constants.DISPLAY_ROLE, constants.EDIT_ROLE)
+        ):
+            return False
+        return super().setData(index, value, role)
+
     def get_column(self) -> int:
         """Get column to rank."""
         return self._column
@@ -207,6 +288,7 @@ class RankProxyModel(core.IdentityProxyModel):
 
     def set_method(self, method: RankMethod):
         """Set ranking method."""
+        self._check_method(method)
         with self.reset_model():
             self._method = method
             self._clear_cache()

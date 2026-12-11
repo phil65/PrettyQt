@@ -10,9 +10,13 @@ PyQt6.
 
 from fractions import Fraction
 import math
+from unittest import mock
+
+import pytest
 
 from prettyqt import constants, core, gui, itemmodels
 from prettyqt.itemmodels.proxies.binsproxymodel import BinsProxyModel
+from prettyqt.itemmodels.proxies.rankproxymodel import RankProxyModel
 
 
 def make_table(rows: int = 3, columns: int = 3) -> gui.StandardItemModel:
@@ -362,7 +366,7 @@ def test_to_list_source_structure_changes(qtmodeltester):
     assert proxy.data(proxy.index(0, 0)) is None
 
 
-# BinsProxyModel
+# BinsProxyModel / RankProxyModel
 
 
 def make_numbers(values) -> gui.StandardItemModel:
@@ -401,3 +405,122 @@ def test_bins_column_is_read_only(qtmodeltester):
     assert proxy.setData(proxy.index(0, 0), "x")
     set_value(source, 0, 12)
     assert column(proxy, 1) == ["high", "high"]
+
+
+def make_rank(values, **kwargs) -> tuple[gui.StandardItemModel, RankProxyModel]:
+    source = make_numbers(values)
+    proxy = RankProxyModel(1, **kwargs)
+    proxy.setSourceModel(source)
+    return source, proxy
+
+
+def test_rank_nan_and_unconvertible_values_are_na():
+    _, proxy = make_rank([3, math.nan, 1, Fraction(10**400), 2])
+    assert column(proxy, 1) == ["3", "", "1", "", "2"]
+    _, proxy = make_rank([3, math.nan, 1], na_option="bottom")
+    assert column(proxy, 1) == ["2", "3", "1"]
+
+
+def test_rank_ties():
+    values = [2, 1, 2, 3]
+    expected = {
+        "average": ["2.5", "1", "2.5", "4"],
+        "min": ["2", "1", "2", "4"],
+        "max": ["3", "1", "3", "4"],
+        "dense": ["2", "1", "2", "3"],
+        "ordinal": ["2", "1", "3", "4"],
+    }
+    for method, ranks in expected.items():
+        _, proxy = make_rank(values, method=method)
+        assert column(proxy, 1) == ranks, method
+
+
+def test_rank_invalid_method_raises_early():
+    with pytest.raises(ValueError, match="nope"):
+        RankProxyModel(1, method="nope")  # ty: ignore[invalid-argument-type]
+    _, proxy = make_rank([1])
+    with pytest.raises(ValueError, match="nope"):
+        proxy.set_method("nope")  # ty: ignore[invalid-argument-type]
+    assert proxy.get_method() == "average"
+
+
+def test_rank_value_change_updates_other_rows(qtmodeltester):
+    source, proxy = make_rank([3, 1, 2])
+    qtmodeltester.check(proxy, force_py=True)
+    seen = []
+    calls = record_data_changed(proxy)
+
+    def on_changed(top_left, bottom_right, roles=()):
+        if top_left.column() <= 1 <= bottom_right.column():
+            seen.append(proxy.data(proxy.index(0, 1)))
+
+    proxy.dataChanged.connect(on_changed)
+    set_value(source, 1, 5)
+    assert column(proxy, 1) == ["2", "3", "1"]
+    # the other rows changed rank too
+    assert (None, 0, 1, 2, 1) in calls
+    # listeners of the proxy see the new ranks right away
+    assert seen
+    assert set(seen) == {"2"}
+
+
+def test_rank_row_inserts_and_removes_update_other_rows(qtmodeltester):
+    source, proxy = make_rank([3, 1, 2])
+    qtmodeltester.check(proxy, force_py=True)
+    calls = record_data_changed(proxy)
+    item = gui.StandardItem()
+    item.setData(0, constants.EDIT_ROLE)
+    source.insertRow(0, [gui.StandardItem("new"), item])
+    assert column(proxy, 1) == ["1", "4", "2", "3"]
+    assert (None, 0, 1, 3, 1) in calls
+    calls.clear()
+    source.removeRow(0)
+    assert column(proxy, 1) == ["3", "1", "2"]
+    assert (None, 0, 1, 2, 1) in calls
+
+
+def test_rank_cache_follows_source_columns(qtmodeltester):
+    source, proxy = make_rank([3, 1, 2])
+    qtmodeltester.check(proxy, force_py=True)
+    assert column(proxy, 1) == ["3", "1", "2"]
+    source.insertColumn(0)
+    # column 1 now holds the names: nothing to rank
+    assert column(proxy, 1) == ["", "", ""]
+
+
+def test_rank_other_column_changes_keep_the_cache():
+    source, proxy = make_rank([3, 1, 2])
+    assert column(proxy, 1) == ["3", "1", "2"]
+    with mock.patch.object(
+        proxy, "_calculate_ranks", wraps=proxy._calculate_ranks
+    ) as calculate:
+        source.setData(source.index(0, 0), "renamed")
+        assert column(proxy, 1) == ["3", "1", "2"]
+        assert calculate.call_count == 0
+        set_value(source, 0, 0)
+        assert column(proxy, 1) == ["1", "2", "3"]
+        assert calculate.call_count == 1
+
+
+def test_rank_column_is_read_only():
+    source, proxy = make_rank([3, 1])
+    index = proxy.index(0, 1)
+    assert not proxy.flags(index) & constants.IS_EDITABLE
+    assert not proxy.setData(index, proxy.data(index, constants.EDIT_ROLE))
+    assert source.data(source.index(0, 1), constants.EDIT_ROLE) == 3  # noqa: PLR2004
+
+
+def test_rank_tree_ranks_per_parent(qtmodeltester):
+    source = make_tree()
+    for row in range(2):
+        parent = source.item(row)
+        for child in range(2):
+            parent.child(child, 1).setData(str(10 - child - row), constants.EDIT_ROLE)
+    proxy = RankProxyModel(1, ascending=False)
+    proxy.setSourceModel(source)
+    qtmodeltester.check(proxy, force_py=True)
+    assert column(proxy, 1, proxy.index(0, 0)) == ["1", "2"]
+    calls = record_data_changed(proxy)
+    source.item(0).child(1, 1).setData("11", constants.EDIT_ROLE)
+    assert column(proxy, 1, proxy.index(0, 0)) == ["2", "1"]
+    assert ("p0", 0, 1, 1, 1) in calls
