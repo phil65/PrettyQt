@@ -8,7 +8,11 @@ Exceptions in data() are tested by calling `proxy.data()` from Python: through
 PyQt6.
 """
 
+from fractions import Fraction
+import math
+
 from prettyqt import constants, core, gui, itemmodels
+from prettyqt.itemmodels.proxies.binsproxymodel import BinsProxyModel
 
 
 def make_table(rows: int = 3, columns: int = 3) -> gui.StandardItemModel:
@@ -356,3 +360,44 @@ def test_to_list_source_structure_changes(qtmodeltester):
     proxy.setSourceModel(None)
     assert proxy.rowCount() == 0
     assert proxy.data(proxy.index(0, 0)) is None
+
+
+# BinsProxyModel
+
+
+def make_numbers(values) -> gui.StandardItemModel:
+    """Column 0: names, column 1: given values (as edit role)."""
+    model = gui.StandardItemModel()
+    for i, value in enumerate(values):
+        item = gui.StandardItem()
+        item.setData(value, constants.EDIT_ROLE)
+        model.appendRow([gui.StandardItem(f"n{i}"), item])
+    return model
+
+
+def set_value(model, row: int, value):
+    model.setData(model.index(row, 1), value, constants.EDIT_ROLE)
+
+
+def test_bins_unconvertible_values_do_not_raise():
+    source = make_numbers([Fraction(10**400), 5, None, "abc", math.nan])
+    proxy = BinsProxyModel(1, [0, 10], labels=["low"])
+    proxy.setSourceModel(source)
+    # values which are no floats are shown as they are
+    assert column(proxy, 1) == [Fraction(10**400), "low", None, "abc", ""]
+
+
+def test_bins_column_is_read_only(qtmodeltester):
+    source = make_numbers([1, 15])
+    proxy = BinsProxyModel(1, [0, 10, 20], labels=["low", "high"])
+    proxy.setSourceModel(source)
+    qtmodeltester.check(proxy, force_py=True)
+    index = proxy.index(0, 1)
+    assert not proxy.flags(index) & constants.IS_EDITABLE
+    # the editor would get the bin number and write it back as value
+    assert not proxy.setData(index, proxy.data(index, constants.EDIT_ROLE))
+    assert source.data(source.index(0, 1), constants.EDIT_ROLE) == 1
+    assert proxy.flags(proxy.index(0, 0)) & constants.IS_EDITABLE
+    assert proxy.setData(proxy.index(0, 0), "x")
+    set_value(source, 0, 12)
+    assert column(proxy, 1) == ["high", "high"]

@@ -15,6 +15,10 @@ logger = logging.getLogger(__name__)
 class BinsProxyModel(core.IdentityProxyModel):
     """Proxy model to convert continuous data into categorical bins.
 
+    The display role of the binned column shows the bin label, the edit role the bin
+    number (None outside of the bins). Values which are no numbers are shown as they
+    are. The binned column is read-only.
+
     === "Without proxy"
 
         ```py
@@ -116,12 +120,33 @@ class BinsProxyModel(core.IdentityProxyModel):
         source_data = super().data(index, constants.EDIT_ROLE)
         try:
             value = float(source_data)
-        except ValueError, TypeError:
+        except ValueError, TypeError, OverflowError:
             return super().data(index, role)
         bin_idx = self._get_bin(value)
         if role == constants.DISPLAY_ROLE:
             return self._get_bin_label(bin_idx)
         return bin_idx
+
+    def flags(self, index: core.ModelIndex) -> constants.ItemFlag:
+        flags = super().flags(index)
+        if index.isValid() and index.column() == self._column:
+            # the edit role holds the bin number: an editor would write it back
+            return flags & ~constants.IS_EDITABLE
+        return flags
+
+    def setData(
+        self,
+        index: core.ModelIndex,
+        value: Any,
+        role: constants.ItemDataRole = constants.EDIT_ROLE,
+    ) -> bool:
+        if (
+            index.isValid()
+            and index.column() == self._column
+            and role in (constants.DISPLAY_ROLE, constants.EDIT_ROLE)
+        ):
+            return False
+        return super().setData(index, value, role)
 
     def get_column(self) -> int:
         """Get column to bin."""
