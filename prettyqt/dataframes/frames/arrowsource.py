@@ -17,6 +17,29 @@ if TYPE_CHECKING:
 pc: Any = _pc
 
 
+def value_counts(col: pa.ChunkedArray | pa.Array) -> pa.StructArray:
+    """Counts of the distinct non-null values (`values` / `counts`), first-seen order."""
+    if col.null_count:
+        col = col.drop_null()
+    if not len(col):
+        return pa.array([], pa.struct([("values", col.type), ("counts", pa.int64())]))
+    return pc.value_counts(col)
+
+
+def top_counts(counts: pa.StructArray, limit: int | None = None) -> list[tuple[Any, int]]:
+    """The most frequent values (ties: first seen first) as Python pairs.
+
+    A stable sort in Arrow, and only the top `limit` pairs become Python objects.
+    """
+    order = pc.array_sort_indices(counts.field("counts"), order="descending")
+    if limit is not None:
+        order = order[:limit]
+    counts = counts.take(order)
+    return list(
+        zip(counts.field("values").to_pylist(), counts.field("counts").to_pylist())
+    )
+
+
 def kind_for_arrow_type(typ: pa.DataType) -> Kind:
     """Map an Arrow type to a `Kind`."""
     t = pa.types
@@ -151,16 +174,7 @@ class ArrowSource:
     def value_counts(
         self, column: int, limit: int | None = None
     ) -> list[tuple[Any, int]]:
-        col = self._table.column(column)
-        if col.null_count:
-            col = col.drop_null()
-        if not len(col):
-            return []
-        counts = pc.value_counts(col)
-        values = counts.field("values").to_pylist()
-        numbers = counts.field("counts").to_pylist()
-        pairs = sorted(zip(values, numbers), key=lambda p: -p[1])
-        return pairs if limit is None else pairs[:limit]
+        return top_counts(value_counts(self._table.column(column)), limit)
 
     def categories(self, column: int) -> list[Any] | None:
         col = self._table.column(column)

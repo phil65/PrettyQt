@@ -137,6 +137,45 @@ def test_describe(source):
     assert (text.min, text.max, text.mean) == ("x", "z", None)
 
 
+def test_describe_top_values_and_counts_on_arrow_data():
+    values = ["b", "a", "c", "a", "b", "d", None, "e"]  # a, b: 2 each (b seen first)
+    df = pd.DataFrame({"s": values, "f": [2.0, np.nan, 1.0, 5.0, 2.0, 1.0, None, 0.5]})
+    for frame in (df, df.convert_dtypes(dtype_backend="pyarrow"), pa.table(df)):
+        src = frames.as_source(frame)
+        stats = src.describe(0, top=3)
+        assert stats.unique == 5
+        assert stats.null_count == 1
+        assert stats.top == [("b", 2), ("a", 2), ("c", 1)]
+        assert (stats.min, stats.max) == ("a", "e")
+        assert src.value_counts(0, limit=2) == [("b", 2), ("a", 2)]
+
+
+def test_describe_categorical_counts_observed_values_only():
+    cat = pd.Series(pd.Categorical(["a", "a", None], categories=["a", "b", "c"]))
+    stats = frames.as_source(cat.to_frame("c")).describe(0)
+    assert stats.unique == 1
+    assert stats.top[0] == ("a", 2)
+
+
+def test_arrow_floats_with_nan_and_null():
+    data = pa.array([
+        1.0,
+        float("nan"),
+        None,
+        3.0,
+        3.0,
+    ])  # NaN is a value, null is missing
+    series = pd.Series(pd.arrays.ArrowExtensionArray(data), name="f")
+    src = frames.as_source(series.to_frame())
+    assert src.value_range(0) == (1.0, 3.0)  # NaN skipped, as by pandas
+    assert src.null_count(0) == int(series.isna().sum()) == 1
+    stats = src.describe(0)
+    assert (stats.min, stats.max) == (1.0, 3.0)
+    assert stats.unique == series.nunique() == 3
+    assert stats.top[0] == (3.0, 2)
+    assert sorted(stats.top[1:], key=str) == [(1.0, 1), (None, 1)]  # NaN shown as None
+
+
 @pytest.mark.parametrize("descending", [False, True])
 def test_sort_nulls_last(source, descending):
     assert isinstance(source, frames.SortableSource)

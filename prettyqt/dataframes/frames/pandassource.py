@@ -12,7 +12,10 @@ import pyarrow as pa
 from cutepandas.frames.arrowsource import (
     arrow_argsort,
     kind_for_arrow_type,
+    pc,
     take_rows,
+    top_counts,
+    value_counts,
 )
 from cutepandas.frames.source import ColumnChunk, ColumnInfo, ColumnStats, Kind
 
@@ -47,6 +50,27 @@ def kind_for_pandas_dtype(dtype: Any) -> Kind:
 def _is_arrow_backed(dtype: Any) -> bool:
     return isinstance(dtype, pd.ArrowDtype) or (
         isinstance(dtype, pd.StringDtype) and dtype.storage == "pyarrow"
+    )
+
+
+def _arrow_data(series: pd.Series) -> pa.ChunkedArray | None:
+    """The Arrow data of an Arrow-backed series (no copy), else None."""
+    if not _is_arrow_backed(series.dtype):
+        return None
+    data = getattr(series.array, "_pa_array", None)
+    return data if isinstance(data, pa.ChunkedArray) else None
+
+
+def _is_plain_arrow(data: pa.ChunkedArray) -> bool:
+    """Numbers, booleans, strings: Arrow's results equal pandas' (no timestamps)."""
+    typ = data.type
+    return (
+        pa.types.is_integer(typ)
+        or pa.types.is_floating(typ)
+        or pa.types.is_decimal(typ)
+        or pa.types.is_boolean(typ)
+        or pa.types.is_string(typ)
+        or pa.types.is_large_string(typ)
     )
 
 
@@ -143,7 +167,10 @@ class PandasSource:
         return pa.table(arrays, names=names)
 
     def null_count(self, column: int) -> int:
-        return int(self._column(column).isna().sum())
+        series = self._column(column)
+        if (data := _arrow_data(series)) is not None:
+            return data.null_count  # Arrow keeps it per chunk: no scan
+        return int(series.isna().sum())
 
     def nbytes(self, column: int) -> int:
         return int(self._column(column).nbytes)
@@ -156,7 +183,7 @@ class PandasSource:
         if ptypes.is_complex_dtype(series.dtype):
             series = series.abs()
         try:
-            lo, hi = _python(series.min()), _python(series.max())
+            lo, hi = self._min_max(series)
         except TypeError:
             return None
         if lo is None or hi is None:
@@ -181,6 +208,15 @@ class PandasSource:
             return _arrow_dictionary(self._column(column))
         return None
 
+    @staticmethod
+    def _min_max(series: pd.Series) -> tuple[Any, Any]:
+        """Smallest and largest value (one pass for Arrow numbers / strings)."""
+        data = _arrow_data(series)
+        if data is not None and _is_plain_arrow(data):
+            result = pc.min_max(data)  # like pandas: nulls and NaN skipped
+            return result["min"].as_py(), result["max"].as_py()
+        return _python(series.min()), _python(series.max())
+
     def describe(self, column: int, top: int = 10) -> ColumnStats:
         info = self.columns[column]
         series = self._column(column)
@@ -188,24 +224,35 @@ class PandasSource:
         orderable = info.kind.is_numeric or info.kind.is_temporal
         if orderable or info.kind == Kind.STRING:
             try:
-                lo, hi = _python(series.min()), _python(series.max())
+                lo, hi = self._min_max(series)
             except TypeError:
                 lo = hi = None
         if info.kind.is_numeric and not ptypes.is_complex_dtype(series.dtype):
             mean, std = _python(series.mean()), _python(series.std())
-        try:
-            unique = int(series.nunique(dropna=True))
-        except TypeError:  # unhashable objects
-            unique = None
+        # one hash pass for both the distinct count and the top values (no full sort)
+        data = _arrow_data(series)
+        if data is not None and _is_plain_arrow(data):
+            arrow_counts = value_counts(data)  # in Arrow: no pandas index of all values
+            unique: int | None = len(arrow_counts)
+            top_values = top_counts(arrow_counts, top)  # NaN: None (below)
+        else:
+            try:
+                counts = series.value_counts(dropna=True, sort=False)
+            except TypeError:  # unhashable objects
+                unique, top_values = None, []
+            else:
+                # categoricals list unused categories with count 0
+                unique = int((counts > 0).sum())
+                top_values = list(counts.nlargest(top, keep="first").items())
         return ColumnStats(
             count=len(series),
-            null_count=int(series.isna().sum()),
+            null_count=self.null_count(column),
             unique=unique,
             min=lo,
             max=hi,
             mean=None if mean is None else float(mean),
             std=None if std is None else float(std),
-            top=self.value_counts(column, limit=top) if unique is not None else [],
+            top=[(_python(k), int(v)) for k, v in top_values],
         )
 
     def argsort(self, column: int, descending: bool = False) -> np.ndarray:
