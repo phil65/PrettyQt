@@ -90,7 +90,9 @@ class ColumnProfileWidget(TranslateMixin, widgets.Widget):
     """Basic statistics and the most frequent values of one column of any frame.
 
     Shows dtype, row / null / unique counts, min / max / mean / std and the top values
-    with a share bar.
+    with a share bar. For a large column of mostly distinct values the unique count
+    is an estimate ("≈") and the top values come from a sample (`sample_note` says
+    so), see `ColumnStats.sample_size`.
 
     `set_column()` computes the statistics (`FrameSource.describe`, a full column
     scan): right away for frames up to `sync_scan_rows` rows, else in a worker thread
@@ -151,6 +153,11 @@ class ColumnProfileWidget(TranslateMixin, widgets.Widget):
         self.top_table.v_header.hide()
         self.top_table.set_delegate(ValueColorDelegate(mode="bar"), column=2)
         layout.add(self.top_table)
+        self.sample_note = widgets.Label()
+        self.sample_note.setWordWrap(True)
+        self.sample_note.hide()
+        layout.add(self.sample_note)
+        self._sample_size: int | None = None
         self.retranslate()
         self.clear()
         if df is not None and column is not None:
@@ -160,6 +167,7 @@ class ColumnProfileWidget(TranslateMixin, widgets.Widget):
         """Re-show the labels with the current `translate` callable."""
         for name, label in self.field_labels.items():
             label.set_text(f"{self._tr(name)}:")
+        self._show_sample_note()
         if isinstance(model := self.top_table.model(), TopValuesModel):
             model.set_translate(self._translate)
 
@@ -169,6 +177,21 @@ class ColumnProfileWidget(TranslateMixin, widgets.Widget):
         for label in self.value_labels.values():
             label.set_text("")
         self._set_top_model(TopValuesModel(translate=self._translate, parent=self))
+        self._sample_size = None
+        self._show_sample_note()
+
+    def _show_sample_note(self):
+        if self._sample_size is None:
+            self.sample_note.hide()
+            return
+        text = self._tr(
+            N_(
+                "Most values are distinct: top values counted in a random sample of"
+                " {rows} rows, unique count estimated."
+            )
+        )
+        self.sample_note.set_text(text.format(rows=f"{self._sample_size:,}"))
+        self.sample_note.show()
 
     def set_column(self, df: Any, column: Any):
         """Profile a column (position or label) of a frame, source or holder."""
@@ -195,6 +218,8 @@ class ColumnProfileWidget(TranslateMixin, widgets.Widget):
         for label in self.value_labels.values():
             label.set_text("…")
         self._set_top_model(TopValuesModel(translate=self._translate, parent=self))
+        self._sample_size = None
+        self._show_sample_note()
 
     def _on_stats_ready(self, _pos: int, stats: ColumnStats | None):
         info = self._pending_info
@@ -233,7 +258,9 @@ class ColumnProfileWidget(TranslateMixin, widgets.Widget):
         values = {
             "Rows": str(stats.count),
             "Nulls": f"{stats.null_count}{share}",
-            "Unique": _fmt(stats.unique),
+            "Unique": _fmt(stats.unique)
+            if stats.sample_size is None or stats.unique is None
+            else f"≈{_fmt(stats.unique)}",
             "Min": _fmt(stats.min),
             "Max": _fmt(stats.max),
             "Mean": _fmt(stats.mean),
@@ -241,6 +268,9 @@ class ColumnProfileWidget(TranslateMixin, widgets.Widget):
         }
         for name, text in values.items():
             self.value_labels[name].set_text(text)
+        total = stats.count if stats.sample_size is None else stats.sample_size
         self._set_top_model(
-            TopValuesModel(stats.top, stats.count, translate=self._translate, parent=self)
+            TopValuesModel(stats.top, total, translate=self._translate, parent=self)
         )
+        self._sample_size = stats.sample_size
+        self._show_sample_note()

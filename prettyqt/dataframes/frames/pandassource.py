@@ -10,6 +10,7 @@ import pandas as pd
 from pandas.api import types as ptypes
 import pyarrow as pa
 
+from prettyqt.dataframes.frames import sampling
 from prettyqt.dataframes.frames.arrowsource import (
     arrow_argsort,
     kind_for_arrow_type,
@@ -92,6 +93,28 @@ def _is_plain_arrow(data: pa.ChunkedArray) -> bool:
         or pa.types.is_string(typ)
         or pa.types.is_large_string(typ)
     )
+
+
+def _count_values(
+    series: pd.Series, top: int
+) -> tuple[np.ndarray, list[tuple[Any, Any]]] | None:
+    """Count of each distinct non-null value (first seen first) and the `top` ones.
+
+    One hash pass (no full sort), in Arrow for Arrow numbers and strings. None for
+    unhashable objects.
+    """
+    data = _arrow_data(series)
+    if data is not None and _is_plain_arrow(data):
+        arrow_counts = value_counts(data)  # in Arrow: no pandas index of all values
+        counts = arrow_counts.field("counts").to_numpy(zero_copy_only=False)
+        return counts, top_counts(arrow_counts, top)  # NaN: None (by `_python`)
+    try:
+        value_counts_ = series.value_counts(dropna=True, sort=False)
+    except TypeError:  # unhashable objects
+        return None
+    value_counts_ = value_counts_[value_counts_ > 0]  # unused categories: count 0
+    top_values = list(value_counts_.nlargest(top, keep="first").items())
+    return value_counts_.to_numpy(dtype=np.int64), top_values
 
 
 def numpy_argsort(values: np.ndarray, descending: bool = False) -> np.ndarray:
@@ -263,30 +286,29 @@ class PandasSource:
                 lo = hi = None
         if info.kind.is_numeric and not ptypes.is_complex_dtype(series.dtype):
             mean, std = _python(series.mean()), _python(series.std())
-        # one hash pass for both the distinct count and the top values (no full sort)
-        data = _arrow_data(series)
-        if data is not None and _is_plain_arrow(data):
-            arrow_counts = value_counts(data)  # in Arrow: no pandas index of all values
-            unique: int | None = len(arrow_counts)
-            top_values = top_counts(arrow_counts, top)  # NaN: None (below)
-        else:
-            try:
-                counts = series.value_counts(dropna=True, sort=False)
-            except TypeError:  # unhashable objects
-                unique, top_values = None, []
-            else:
-                # categoricals list unused categories with count 0
-                unique = int((counts > 0).sum())
-                top_values = list(counts.nlargest(top, keep="first").items())
+        null_count = self.null_count(column)
+        unique: int | None = None
+        top_values: list[tuple[Any, Any]] = []
+        sample_size = None
+        if len(series) >= sampling.SAMPLE_MIN_ROWS:
+            positions = sampling.sample_positions(len(series))
+            counted = _count_values(series.take(positions), top)
+            if counted is not None and sampling.is_near_unique(counted[0]):
+                valid = len(series) - null_count
+                unique = sampling.estimate_distinct(counted[0], valid)
+                top_values, sample_size = counted[1], len(positions)
+        if sample_size is None and (counted := _count_values(series, top)) is not None:
+            unique, top_values = len(counted[0]), counted[1]
         return ColumnStats(
             count=len(series),
-            null_count=self.null_count(column),
+            null_count=null_count,
             unique=unique,
             min=lo,
             max=hi,
             mean=None if mean is None else float(mean),
             std=None if std is None else float(std),
             top=[(_python(k), int(v)) for k, v in top_values],
+            sample_size=sample_size,
         )
 
     def argsort(self, column: int, descending: bool = False) -> np.ndarray:

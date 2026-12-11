@@ -7,6 +7,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.compute as _pc
 
+from prettyqt.dataframes.frames import sampling
 from prettyqt.dataframes.frames.source import ColumnChunk, ColumnInfo, ColumnStats, Kind
 
 
@@ -196,10 +197,24 @@ class ArrowSource:
             std = _scalar(pc.stddev(col, ddof=1))
         if pa.types.is_dictionary(col.type):
             col = col.cast(col.type.value_type)
+        unique: int | None = None
+        top_values: list[tuple[Any, int]] = []
+        sample_size = None
         try:
-            unique = pc.count_distinct(col, mode="only_valid").as_py()
+            if len(col) >= sampling.SAMPLE_MIN_ROWS:
+                positions = sampling.sample_positions(len(col))
+                sample_counts = value_counts(col.take(positions))
+                counts = sample_counts.field("counts").to_numpy(zero_copy_only=False)
+                if sampling.is_near_unique(counts):
+                    valid = len(col) - col.null_count
+                    unique = sampling.estimate_distinct(counts, valid)
+                    top_values = top_counts(sample_counts, top)
+                    sample_size = len(positions)
+            if sample_size is None:
+                all_counts = value_counts(col)  # one hash pass for both
+                unique, top_values = len(all_counts), top_counts(all_counts, top)
         except pa.ArrowNotImplementedError:  # e.g. nested types
-            unique = None
+            unique, top_values = None, []
         return ColumnStats(
             count=len(col),
             null_count=col.null_count,
@@ -208,7 +223,8 @@ class ArrowSource:
             max=hi,
             mean=None if mean is None else float(mean),
             std=None if std is None else float(std),
-            top=self.value_counts(column, limit=top) if unique is not None else [],
+            top=top_values,
+            sample_size=sample_size,
         )
 
     def argsort(self, column: int, descending: bool = False) -> np.ndarray:

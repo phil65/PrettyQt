@@ -96,6 +96,10 @@ class ColumnStats:
     std: float | None = None
     top: list[tuple[Any, int]] = field(default_factory=list)
     """Most frequent non-null values with their counts, most frequent first."""
+    sample_size: int | None = None
+    """Set if most values are distinct and the column is large (see
+    `prettyqt.dataframes.frames.sampling`): `top` was counted in a random sample of this
+    many rows and `unique` is an estimate. None: both are exact."""
 
 
 @runtime_checkable
@@ -147,7 +151,9 @@ class FrameSource(Protocol):
     def describe(self, column: int, top: int = 10) -> ColumnStats:
         """Basic statistics of one column.
 
-        Scans the whole column: call it off the GUI thread for large frames.
+        Scans the whole column: call it off the GUI thread for large frames. The
+        distinct count and the top values of a large, mostly distinct column may
+        come from a sample (`ColumnStats.sample_size`).
         """
         ...
 
