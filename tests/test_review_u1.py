@@ -1,6 +1,6 @@
 """Owner decisions of review batch U1 (item models, proxies, ObjectMixin)."""
 
-from prettyqt import constants, gui, itemmodels, widgets
+from prettyqt import constants, core, gui, itemmodels, widgets
 
 
 # SliceDisplayTextProxyModel: int default format
@@ -234,3 +234,174 @@ def test_main_window_set_widget_accepts_empty_views(qtbot):
     view = widgets.ListView()
     window.set_widget(view)
     assert window.centralWidget() is view
+
+
+# MultiColumnFilterProxyModel / FilterHeader: filters follow their column
+
+
+class ColumnsModel(core.AbstractTableModel):
+    """Table of named columns which supports moving columns."""
+
+    def __init__(self, columns: dict[str, list]):
+        super().__init__()
+        self.cols = list(columns.items())
+
+    def rowCount(self, parent=None):
+        if parent is not None and parent.isValid():
+            return 0
+        return len(self.cols[0][1]) if self.cols else 0
+
+    def columnCount(self, parent=None):
+        return 0 if parent is not None and parent.isValid() else len(self.cols)
+
+    def data(self, index, role=constants.DISPLAY_ROLE):
+        if role in (constants.DISPLAY_ROLE, constants.EDIT_ROLE):
+            return self.cols[index.column()][1][index.row()]
+        return None
+
+    def headerData(self, section, orientation, role=constants.DISPLAY_ROLE):
+        if orientation == constants.HORIZONTAL and role == constants.DISPLAY_ROLE:
+            return self.cols[section][0]
+        return None
+
+    def insert_column(self, position: int, name: str, values: list):
+        self.beginInsertColumns(core.ModelIndex(), position, position)
+        self.cols.insert(position, (name, values))
+        self.endInsertColumns()
+
+    def remove_column(self, position: int):
+        self.beginRemoveColumns(core.ModelIndex(), position, position)
+        del self.cols[position]
+        self.endRemoveColumns()
+
+    def moveColumns(self, source_parent, start, count, dest_parent, dest):
+        end = start + count - 1
+        if not self.beginMoveColumns(source_parent, start, end, dest_parent, dest):
+            return False
+        block = self.cols[start : end + 1]
+        del self.cols[start : end + 1]
+        at = dest if dest < start else dest - count
+        self.cols[at:at] = block
+        self.endMoveColumns()
+        return True
+
+
+def make_columns() -> ColumnsModel:
+    return ColumnsModel(
+        dict(
+            name=["apple", "banana", "cherry"],
+            kind=["fruit", "fruit", "berry"],
+            note=["x", "y", "z"],
+        )
+    )
+
+
+def proxy_rows(proxy) -> list[str]:
+    source = proxy.sourceModel()
+    name_col = next(i for i, c in enumerate(source.cols) if c[0] == "name")
+    return [proxy.index(r, name_col).data() for r in range(proxy.rowCount())]
+
+
+def test_multi_column_filter_follows_inserted_columns(qtmodeltester):
+    source = make_columns()
+    proxy = itemmodels.MultiColumnFilterProxyModel()
+    proxy.setSourceModel(source)
+    proxy.set_filter_value(1, "berry")
+    assert proxy_rows(proxy) == ["cherry"]
+    source.insert_column(0, "id", ["1", "2", "3"])
+    assert list(proxy._filters) == [2]
+    assert proxy._filters[2].column == 2  # noqa: PLR2004
+    assert proxy_rows(proxy) == ["cherry"]
+    source.insert_column(3, "after", ["a", "b", "c"])  # behind the filter column
+    assert list(proxy._filters) == [2]
+    qtmodeltester.check(proxy)
+
+
+def test_multi_column_filter_drops_filter_of_removed_column():
+    source = make_columns()
+    proxy = itemmodels.MultiColumnFilterProxyModel()
+    proxy.setSourceModel(source)
+    proxy.set_filter_value(1, "berry")
+    proxy.set_filter_value(2, "z")
+    source.remove_column(1)
+    assert list(proxy._filters) == [1]  # "note" moved left
+    assert proxy_rows(proxy) == ["cherry"]
+    source.remove_column(1)
+    assert proxy._filters == {}
+    assert proxy_rows(proxy) == ["apple", "banana", "cherry"]  # re-filtered
+
+
+def test_multi_column_filter_follows_moved_columns():
+    source = make_columns()
+    proxy = itemmodels.MultiColumnFilterProxyModel()
+    proxy.setSourceModel(source)
+    proxy.set_filter_value(1, "fruit")
+    proxy.set_filter_value(2, "y")
+    remapped = []
+    proxy.columns_remapped.connect(remapped.append)
+    assert source.moveColumn(core.ModelIndex(), 1, core.ModelIndex(), 0)
+    # kind, name, note
+    assert sorted(proxy._filters) == [0, 2]
+    assert proxy._filters[0].value == "fruit"
+    assert remapped == [{0: 1, 1: 0, 2: 2}]
+    assert proxy_rows(proxy) == ["banana"]
+    assert source.moveColumn(core.ModelIndex(), 0, core.ModelIndex(), 3)
+    # name, note, kind
+    assert proxy._filters[2].value == "fruit"
+    assert proxy._filters[1].value == "y"
+    assert proxy_rows(proxy) == ["banana"]
+
+
+def test_multi_column_filter_ignores_old_source_models():
+    old, new = make_columns(), make_columns()
+    proxy = itemmodels.MultiColumnFilterProxyModel()
+    proxy.setSourceModel(old)
+    proxy.setSourceModel(new)
+    proxy.set_filter_value(1, "berry")
+    old.insert_column(0, "id", ["1", "2", "3"])
+    assert list(proxy._filters) == [1]
+
+
+def make_filter_header(qtbot, model):
+    from prettyqt import custom_widgets
+
+    view = widgets.TableView()
+    qtbot.add_widget(view)
+    view.set_model(model)
+    header = custom_widgets.FilterHeader(parent=view)
+    view.setHorizontalHeader(header)
+    return view, header
+
+
+def test_filter_header_editors_follow_inserted_columns(qtbot):
+    source = make_columns()
+    view, header = make_filter_header(qtbot, source)
+    editor = header._editors[1]
+    editor.set_value("berry")
+    assert view.model().rowCount() == 1
+    source.insert_column(0, "id", ["1", "2", "3"])
+    assert len(header._editors) == 4  # noqa: PLR2004
+    assert header._editors[2] is editor
+    assert editor.get_value() == "berry"
+    assert view.model().rowCount() == 1
+    assert header._editors[0] is not None
+    # the moved editor filters its new column
+    editor.set_value("fruit")
+    assert view.model().rowCount() == 2  # noqa: PLR2004
+    assert list(header._proxy._filters) == [2]
+
+
+def test_filter_header_editors_follow_removed_and_moved_columns(qtbot):
+    source = make_columns()
+    view, header = make_filter_header(qtbot, source)
+    kind_editor, note_editor = header._editors[1], header._editors[2]
+    kind_editor.set_value("fruit")
+    source.remove_column(0)
+    assert header._editors == [kind_editor, note_editor]
+    assert kind_editor.get_value() == "fruit"
+    assert view.model().rowCount() == 2  # noqa: PLR2004
+    assert source.moveColumn(core.ModelIndex(), 0, core.ModelIndex(), 2)
+    assert header._editors == [note_editor, kind_editor]
+    note_editor.set_value("y")
+    assert view.model().rowCount() == 1
+    assert sorted(header._proxy._filters) == [0, 1]

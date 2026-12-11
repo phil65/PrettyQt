@@ -74,6 +74,10 @@ class FilterHeader(widgets.HeaderView):
         Since the FilterHeader will infer the column content type based on the first few
         rows, it will only work correctly for tables with homogenous data.
 
+    When columns of the model get inserted, removed or moved, the editors (and their
+    filters) follow their column, as long as the filter proxy is the view's model.
+    With further proxies on top of it, the editors get rebuilt (filters cleared).
+
     <figure markdown>
       ![Image title](../../images/filterheader.png)
       <figcaption>FilterHeader widget</figcaption>
@@ -83,7 +87,9 @@ class FilterHeader(widgets.HeaderView):
 
     def __init__(self, parent: widgets.TableView | widgets.TreeView):
         self._editors_visible = False
-        self._editors = []
+        # one per column of the view's model; None: column just inserted, its
+        # editor gets made once the view's model shows the column.
+        self._editors: list[widgets.QWidget | None] = []
         # editors made while the model had no rows (no column types to guess yet)
         self._untyped = False
         from prettyqt import itemmodels
@@ -109,8 +115,12 @@ class FilterHeader(widgets.HeaderView):
         # once rows arrive, the editors of an empty model get their types
         self._retype_timer = core.Timer(self, single_shot=True, interval=0)
         self._retype_timer.timeout.connect(self._retype)
+        # editors out of step with the columns during a column change: rebuild after
+        self._rebuild_timer = core.Timer(self, single_shot=True, interval=0)
+        self._rebuild_timer.timeout.connect(self._update_filter_boxes)
         self._proxy.rowsInserted.connect(self._on_rows_changed)
         self._proxy.modelReset.connect(self._on_rows_changed)
+        self._proxy.columns_remapped.connect(self._on_columns_remapped)
         parent.h_scrollbar.valueChanged.connect(self._adjust_positions)
         parent.add_model_wrapper(self, self._wrap_model)
         parent.set_model(parent.model())  # put the filter proxy on top
@@ -147,7 +157,7 @@ class FilterHeader(widgets.HeaderView):
     ) -> core.QAbstractItemModel | None:
         """Put the filter proxy on top of a model the view gets (set_model hook)."""
         if model is None:
-            self._proxy.setSourceModel(None)  # ty: ignore[invalid-argument-type]
+            self._proxy.setSourceModel(None)
             return None
         if self._is_filtering(model):
             return model
@@ -163,8 +173,53 @@ class FilterHeader(widgets.HeaderView):
         self._position_timer.start()
 
     def _on_section_count_changed(self, old: int, new: int):
-        if new != len(self._editors):
+        view = self.parent()
+        following = (
+            self._proxy.is_changing_columns()
+            and isinstance(view, widgets.QAbstractItemView)
+            and view.model() is self._proxy
+        )
+        if new == len(self._editors):
+            if None in self._editors:  # columns inserted: their editors are due
+                self._create_missing_editors()
+        elif not following:  # else the editors follow in _on_columns_remapped
             self._update_filter_boxes()
+
+    def _on_columns_remapped(self, mapping: dict[int, int | None]):
+        """Let the editors follow their columns (the proxy moved its filters too).
+
+        Called before the change reaches the view; editors of inserted columns get
+        made in _create_missing_editors once the view's model has them.
+        """
+        view = self.parent()
+        if not isinstance(view, widgets.QAbstractItemView):
+            return
+        if view.model() is not self._proxy:
+            return  # columns differ from the proxy's: rebuilt on sectionCountChanged
+        if len(self._editors) != len(mapping):  # out of step already
+            self._rebuild_timer.start()
+            return
+        source = self._proxy.sourceModel()
+        editors: list[widgets.QWidget | None] = [None] * source.columnCount()
+        for old, editor in enumerate(self._editors):
+            new = mapping[old]
+            if new is not None and new < len(editors):
+                editors[new] = editor
+            elif editor is not None:
+                editor.hide()
+                editor.deleteLater()
+        self._editors = editors
+        self._schedule_positions()
+
+    def _create_missing_editors(self):
+        view = self.parent()
+        if not isinstance(view, widgets.QAbstractItemView) or view.model() is None:
+            return
+        model = cast("core.AbstractItemModel", view.model())
+        for i, editor in enumerate(self._editors):
+            if editor is None:
+                self._editors[i] = self._create_editor(model, i)
+        self.updateGeometries()
 
     def _on_rows_changed(self, *_):
         if self._untyped:
@@ -175,12 +230,10 @@ class FilterHeader(widgets.HeaderView):
             self._update_filter_boxes()
 
     def _update_filter_boxes(self):
-        # TODO: deal with column changes by connecting to Model signals.
-        # That way we wouldnt have to update all editors on change.
         while self._editors:
-            editor = self._editors.pop()
-            editor.hide()
-            editor.deleteLater()
+            if (editor := self._editors.pop()) is not None:
+                editor.hide()
+                editor.deleteLater()
         self.create_editors()
         self.updateGeometries()
 
@@ -197,50 +250,62 @@ class FilterHeader(widgets.HeaderView):
         model = cast("core.AbstractItemModel", raw_model)
         self._untyped = model.rowCount() == 0
         for i in range(model.columnCount()):
-            column = self._filter_column(model, i)
-            typ = model.get_column_type(i)
-            if typ is bool:
-                # bools shown as text compare in the display role, else check states
-                role = (
-                    constants.DISPLAY_ROLE
-                    if isinstance(model.index(0, i).data(), bool)
-                    else constants.CHECKSTATE_ROLE
+            self._editors.append(self._create_editor(model, i))
+
+    def _create_editor(self, model: core.AbstractItemModel, i: int) -> widgets.QWidget:
+        typ = model.get_column_type(i)
+        title = model.headerData(i, constants.HORIZONTAL, constants.DISPLAY_ROLE)
+        widget: widgets.QWidget
+        if typ is bool:
+            # bools shown as text compare in the display role, else check states
+            role = (
+                constants.DISPLAY_ROLE
+                if isinstance(model.index(0, i).data(), bool)
+                else constants.CHECKSTATE_ROLE
+            )
+            widget = widgets.ComboBox(
+                margin=0, object_name=f"filter_combo_{i}", parent=self
+            )
+            widget.add_items(BOOL_ITEMS)
+            widget.value_changed.connect(
+                lambda val, w=widget, role=role: self._set_filter(
+                    w, None if val is None else _check_state_matcher(val), role
                 )
+            )
+        elif typ in [int, float]:
+            widget = custom_widgets.NumFilterWidget(
+                margin=0, object_name=f"filter_numwidget_{i}", parent=self
+            )
+            widget.filter_changed.connect(
+                lambda val, w=widget: self._set_filter(w, _tolerant(val))
+            )
+            widget.lineedit.setPlaceholderText(f"Filter {title}...")
+        elif typ is str:
+            widget = widgets.LineEdit(
+                margin=0, object_name=f"filter_lineedit_{i}", parent=self
+            )
+            widget.value_changed.connect(lambda val, w=widget: self._set_filter(w, val))
+            widget.setPlaceholderText(f"Filter {title}...")
+        else:
+            widget = widgets.Widget(parent=self)
+        widget.setVisible(False)  # shown by _adjust_positions
+        return widget
 
-                def set_filter(val, i=column, role=role):
-                    value = None if val is None else _check_state_matcher(val)
-                    self._proxy.set_filter_value(i, value, role)  # ty: ignore[invalid-argument-type]
-
-                name = f"filter_combo_{i}"
-                widget = widgets.ComboBox(margin=0, object_name=name, parent=self)
-                widget.add_items(BOOL_ITEMS)
-                widget.value_changed.connect(set_filter)
-            elif typ in [int, float]:
-
-                def set_filter(val, i=column):
-                    self._proxy.set_filter_value(i, _tolerant(val))  # ty: ignore[invalid-argument-type]
-
-                name = f"filter_numwidget_{i}"
-                widget = custom_widgets.NumFilterWidget(
-                    margin=0, object_name=name, parent=self
-                )
-                widget.filter_changed.connect(set_filter)
-                title = model.headerData(i, constants.HORIZONTAL, constants.DISPLAY_ROLE)
-                widget.lineedit.setPlaceholderText(f"Filter {title}...")
-            elif typ is str:
-
-                def set_filter(val, i=column):
-                    self._proxy.set_filter_value(i, val)
-
-                name = f"filter_lineedit_{i}"
-                widget = widgets.LineEdit(margin=0, object_name=name, parent=self)
-                widget.value_changed.connect(set_filter)
-                title = model.headerData(i, constants.HORIZONTAL, constants.DISPLAY_ROLE)
-                widget.setPlaceholderText(f"Filter {title}...")
-            else:
-                widget = widgets.Widget(parent=self)
-            widget.setVisible(False)  # shown by _adjust_positions
-            self._editors.append(widget)
+    def _set_filter(
+        self,
+        editor: widgets.QWidget,
+        value: Any,
+        role: constants.ItemDataRole = constants.DISPLAY_ROLE,
+    ):
+        """Set the filter of the column the editor sits in (looked up now)."""
+        view = self.parent()
+        if editor not in self._editors or not isinstance(view, widgets.QAbstractItemView):
+            return
+        model = view.model()
+        if model is None:
+            return
+        column = self._filter_column(model, self._editors.index(editor))
+        self._proxy.set_filter_value(column, value, role)
 
     def _filter_column(self, model: core.QAbstractItemModel, column: int) -> int:
         """Map a column of the view's model to the filter proxy's column.
@@ -257,9 +322,10 @@ class FilterHeader(widgets.HeaderView):
         return index.column() if index.isValid() else column
 
     def _editor_height(self) -> int:
-        if not self._editors_visible or not self._editors:
+        editor = next((e for e in self._editors if e is not None), None)
+        if not self._editors_visible or editor is None:
             return 0
-        return self._editors[0].sizeHint().height()
+        return editor.sizeHint().height()
 
     def sizeHint(self) -> core.QSize:
         size = super().sizeHint()
@@ -279,6 +345,8 @@ class FilterHeader(widgets.HeaderView):
         # the editors sit in the bottom margin, below the sections
         top = self.viewport().geometry().bottom() + 1 + self._padding // 2
         for index, editor in enumerate(self._editors):
+            if editor is None:
+                continue
             visible = self._editors_visible and not self.isSectionHidden(index)
             editor.setVisible(visible)
             if not visible:
