@@ -56,3 +56,136 @@ def test_markdown_passes_unfolded_roles_through():
     ):
         assert index.data(role) is None
     assert index.data() == '☑ <span style="color:#ff0000">edit</span>'
+
+
+# SliceColorValuesProxyModel: scale and range
+
+
+def numbers(values: list) -> gui.StandardItemModel:
+    model = gui.StandardItemModel()
+    for value in values:
+        item = gui.StandardItem()
+        item.setData(value, constants.EDIT_ROLE)
+        model.appendRow([item])
+    return model
+
+
+def colors_of(proxy) -> list:
+    return [
+        proxy.index(row, 0).data(constants.BACKGROUND_ROLE)
+        for row in range(proxy.rowCount())
+    ]
+
+
+def test_color_values_minmax_is_the_default_scale():
+    proxy = itemmodels.SliceColorValuesProxyModel(mode="all")
+    source = numbers([10, 20, 30])
+    proxy.setSourceModel(source)
+    assert proxy.get_scale() == proxy.ColorScale.MinMax
+    low, high = proxy.get_low_color(), proxy.get_high_color()
+    assert colors_of(proxy) == [low, proxy.get_color_for_value(0.5), high]
+
+
+def test_color_values_minmax_keeps_signs():
+    proxy = itemmodels.SliceColorValuesProxyModel(mode="all", scale="minmax")
+    source = numbers([-30, 0, 30])
+    proxy.setSourceModel(source)
+    low, high = proxy.get_low_color(), proxy.get_high_color()
+    assert colors_of(proxy) == [low, proxy.get_color_for_value(0.5), high]
+
+
+def test_color_values_magnitude_scale():
+    proxy = itemmodels.SliceColorValuesProxyModel(mode="all", scale="magnitude")
+    source = numbers([-30, -15, 0])
+    proxy.setSourceModel(source)
+    low, high = proxy.get_low_color(), proxy.get_high_color()
+    assert colors_of(proxy) == [high, proxy.get_color_for_value(0.5), low]
+
+
+def test_color_values_minmax_equal_values_get_the_middle_color():
+    for mode in ("all", "seen", "visible"):
+        proxy = itemmodels.SliceColorValuesProxyModel(mode=mode)
+        source = numbers([5, 5])
+        proxy.setSourceModel(source)
+        assert colors_of(proxy) == [proxy.get_color_for_value(0.5)] * 2, mode
+
+
+def test_color_values_seen_mode_tracks_min_and_max():
+    proxy = itemmodels.SliceColorValuesProxyModel(mode="seen")
+    source = numbers([10, 20, 30, 0])
+    proxy.setSourceModel(source)
+    changed = []
+    proxy.dataChanged.connect(lambda *args: changed.append(args))
+    mid = proxy.get_color_for_value(0.5)
+    assert proxy.index(0, 0).data(constants.BACKGROUND_ROLE) == mid  # only 10 seen
+    assert proxy.index(1, 0).data(constants.BACKGROUND_ROLE) == proxy.get_high_color()
+    assert proxy.index(0, 0).data(constants.BACKGROUND_ROLE) == proxy.get_low_color()
+    changed.clear()
+    proxy.index(3, 0).data(constants.BACKGROUND_ROLE)  # new minimum
+    assert changed  # the others got relatively higher
+    assert proxy.index(0, 0).data(constants.BACKGROUND_ROLE) == (
+        proxy.get_color_for_value(0.5)
+    )
+
+
+def test_color_values_all_mode_cache_follows_source_changes():
+    source = numbers([10, 20, 30])
+    proxy = itemmodels.SliceColorValuesProxyModel(mode="all")
+    proxy.setSourceModel(source)
+    assert colors_of(proxy)[0] == proxy.get_low_color()
+    source.setData(source.index(2, 0), 0, constants.EDIT_ROLE)  # new min 0, max 20
+    assert colors_of(proxy) == [
+        proxy.get_color_for_value(0.5),
+        proxy.get_high_color(),
+        proxy.get_low_color(),
+    ]
+
+
+def test_color_values_set_scale_signals(qtbot):
+    proxy = itemmodels.SliceColorValuesProxyModel(mode="all")
+    source = numbers([-30, 0, 30])
+    proxy.setSourceModel(source)
+    notified = []
+    proxy.scale_changed.connect(notified.append)
+    with qtbot.wait_signal(proxy.dataChanged):
+        proxy.set_scale("magnitude")
+    proxy.set_scale("magnitude")  # unchanged: no signal
+    assert notified == [proxy.ColorScale.Magnitude]
+    high = proxy.get_high_color()
+    assert colors_of(proxy) == [high, proxy.get_low_color(), high]
+    assert proxy.property("scale") == proxy.ColorScale.Magnitude
+    meta = proxy.metaObject()
+    assert meta.property(meta.indexOfProperty("scale")).hasNotifySignal()
+
+
+def test_color_values_range_mode_clamps_to_the_range():
+    proxy = itemmodels.SliceColorValuesProxyModel(mode="range")
+    source = numbers([-10, 0, 50, 100, 200])
+    proxy.setSourceModel(source)
+    assert proxy.get_range() is None
+    assert colors_of(proxy) == [None] * 5  # no range set yet
+    proxy.set_range(0, 100)
+    assert proxy.get_range() == (0.0, 100.0)
+    low, high = proxy.get_low_color(), proxy.get_high_color()
+    mid = proxy.get_color_for_value(0.5)
+    assert colors_of(proxy) == [low, low, mid, high, high]
+    proxy.set_scale("magnitude")  # -10 -> 10
+    assert colors_of(proxy)[0] == proxy.get_color_for_value(0.1)
+
+
+def test_color_values_set_range_validates():
+    import pytest
+
+    proxy = itemmodels.SliceColorValuesProxyModel()
+    with pytest.raises(ValueError, match="low"):
+        proxy.set_range(5, 5)
+    proxy = itemmodels.SliceColorValuesProxyModel(mode="range", value_range=(1, 3))
+    assert proxy.get_range() == (1.0, 3.0)
+
+
+def test_proxifier_color_values_passes_scale(qtbot):
+    table = widgets.TableView()
+    qtbot.add_widget(table)
+    table.set_model(numbers([1, 2]))
+    proxy = table.proxifier[:, :].color_values(scale="magnitude")
+    assert proxy.get_scale() == proxy.ColorScale.Magnitude

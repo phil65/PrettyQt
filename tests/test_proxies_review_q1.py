@@ -431,7 +431,9 @@ def make_numbers(values: list, other: Any = 1000) -> gui.StandardItemModel:
 
 def test_color_values_all_mode_colors_by_the_slice_max():
     source = make_numbers([30, 0, 15])
-    proxy = itemmodels.SliceColorValuesProxyModel(indexer=1, mode="all")
+    proxy = itemmodels.SliceColorValuesProxyModel(
+        indexer=1, mode="all", scale="magnitude"
+    )
     proxy.setSourceModel(source)
     assert proxy.get_color_mode() == proxy.ColorMode.All
     # the big numbers in column 0 lie outside the slice: they don't set the max
@@ -445,7 +447,9 @@ def test_color_values_all_mode_colors_by_the_slice_max():
 
 def test_color_values_negative_values_count_by_their_magnitude():
     source = make_numbers([-30, -15, 0])
-    proxy = itemmodels.SliceColorValuesProxyModel(indexer=1, mode="all")
+    proxy = itemmodels.SliceColorValuesProxyModel(
+        indexer=1, mode="all", scale="magnitude"
+    )
     proxy.setSourceModel(source)
     assert backgrounds(proxy, 1) == [HIGH, proxy.get_color_for_value(0.5), LOW]
 
@@ -463,6 +467,8 @@ def test_color_values_never_raise_for_odd_values():
     source = make_numbers([0, 0])
     proxy = itemmodels.SliceColorValuesProxyModel(indexer=1, mode="all")
     proxy.setSourceModel(source)
+    assert backgrounds(proxy, 1) == [proxy.get_color_for_value(0.5)] * 2
+    proxy.set_scale("magnitude")
     assert backgrounds(proxy, 1) == [LOW, LOW]
 
 

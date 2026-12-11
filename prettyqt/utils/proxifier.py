@@ -329,6 +329,7 @@ class Sliced:
         self,
         low_color: datatypes.ColorType = "green",
         high_color: datatypes.ColorType = "red",
+        scale: Literal["minmax", "magnitude"] = "minmax",
     ) -> itemmodels.SliceColorValuesProxyModel:
         """Color numerical values.
 
@@ -337,11 +338,16 @@ class Sliced:
         Arguments:
             low_color: color to use for "low" values
             high_color: color to use for "high" values
+            scale: "minmax" spreads the colors from the smallest to the largest value,
+                   "magnitude" from 0 to the largest absolute value.
         """
         from prettyqt import itemmodels
 
         proxy = itemmodels.SliceColorValuesProxyModel(
-            indexer=self._indexer, parent=self._widget, source_model=self._widget.model()
+            indexer=self._indexer,
+            parent=self._widget,
+            source_model=self._widget.model(),
+            scale=scale,
         )
         proxy.set_low_color(low_color)
         proxy.set_high_color(high_color)

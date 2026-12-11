@@ -33,18 +33,49 @@ COLOR_MODE = bidict(
     range=ColorMode.Range,
 )
 
+ColorScaleStr = Literal["minmax", "magnitude"]
+
+
+class ColorScale(enum.IntEnum):
+    MinMax = 1
+    Magnitude = 2
+
+
+COLOR_SCALE = bidict(minmax=ColorScale.MinMax, magnitude=ColorScale.Magnitude)
+
+# smallest and largest value of the reference cells (None: no number among them)
+Bounds = tuple[float, float] | None
+
+
+def _merge(bounds: Bounds, value: float) -> tuple[float, float]:
+    if bounds is None:
+        return (value, value)
+    return (min(bounds[0], value), max(bounds[1], value))
+
 
 class SliceColorValuesProxyModel(itemmodels.SliceIdentityProxyModel):
     """Model to color cells of a numerical table based on their value.
 
-    By default, "high" numbers are colored red, "low" are colored green. A cell's
-    color is its magnitude relative to the largest magnitude of the reference cells:
+    By default, "high" numbers are colored red, "low" are colored green. The color
+    mode chooses the reference the cells are compared to:
 
     * All: all cells of the slice (computed once, again after source changes).
     * Visible (default): the slice's cells visible in the view which is the proxy's
       parent and shows it; without such a view the same as "all".
     * Seen: all cells requested so far (the reference grows while scrolling).
-    * Range: not implemented yet, cells stay uncolored.
+    * Range: a fixed range set with `set_range(low, high)`; values outside of it
+      get the color of the nearest end. Without a range, cells stay uncolored.
+
+    The scale chooses how a value becomes a position between low and high color:
+
+    * MinMax (default): `(value - min) / (max - min)` over the reference cells,
+      signs kept (the smallest value is low, the largest high). When all reference
+      values are equal, the cells get the color in the middle.
+    * Magnitude: `abs(value) / max(abs(reference values))` (0 is low, the largest
+      magnitude high, -5 colors like 5). All zeros get the low color.
+
+    In range mode, the range replaces min and max (scale "magnitude" compares
+    `abs(value)` with it).
 
     Only finite int / float values get colored.
 
@@ -108,19 +139,33 @@ class SliceColorValuesProxyModel(itemmodels.SliceIdentityProxyModel):
     ICON = "mdi.palette-outline"
     ColorMode = ColorMode
     core.Enum(ColorMode)
+    ColorScale = ColorScale
+    core.Enum(ColorScale)
 
     color_mode_changed = core.Signal(ColorMode)
+    scale_changed = core.Signal(ColorScale)
     low_color_changed = core.Signal(gui.QColor)
     high_color_changed = core.Signal(gui.QColor)
 
     def __init__(
-        self, *args, mode: ColorMode | ColorModeStr = ColorMode.Visible, **kwargs
+        self,
+        *args,
+        mode: ColorMode | ColorModeStr = ColorMode.Visible,
+        scale: ColorScale | ColorScaleStr = ColorScale.MinMax,
+        value_range: tuple[float, float] | None = None,
+        **kwargs,
     ):
         self._mode = COLOR_MODE.get_enum_value(mode)
+        self._scale = COLOR_SCALE.get_enum_value(scale)
+        self._range: tuple[float, float] | None = None
+        if value_range is not None:
+            self._range = self._check_range(*value_range)
         self._low_color = gui.QColor("green")
         self._high_color = gui.QColor("red")
-        self._max = 0.0  # largest magnitude seen (mode "seen")
-        self._all_max: float | None = None  # cache for mode "all"
+        # min / max of the values seen (mode "seen") or visible (mode "visible")
+        self._bounds: Bounds = None
+        self._all_bounds: Bounds = None  # cache for mode "all"
+        self._all_valid = False
         self._role = constants.EDIT_ROLE
         self._last_span = ((-1, -1), (-1, -1))
         super().__init__(*args, **kwargs)
@@ -139,12 +184,13 @@ class SliceColorValuesProxyModel(itemmodels.SliceIdentityProxyModel):
 
     def _get_map(self):
         maps = super()._get_map()
-        maps |= {"colorMode": COLOR_MODE}
+        maps |= {"colorMode": COLOR_MODE, "scale": COLOR_SCALE}
         return maps
 
     def _invalidate(self, *_args):
         """Forget the cached reference values (the source changed)."""
-        self._all_max = None
+        self._all_bounds = None
+        self._all_valid = False
         self._last_span = ((-1, -1), (-1, -1))
 
     def _on_data_changed(self, top_left, bottom_right, roles: Any = ()):
@@ -154,28 +200,28 @@ class SliceColorValuesProxyModel(itemmodels.SliceIdentityProxyModel):
         self._invalidate()
 
     def _on_reset(self):
-        self._max = 0.0
+        self._bounds = None
         self._invalidate()
 
     @staticmethod
-    def _magnitude(value: Any) -> float | None:
-        """Return abs(value) for finite numbers, else None (cell stays uncolored)."""
+    def _number(value: Any) -> float | None:
+        """Return value as float for finite numbers, else None (stays uncolored)."""
         if not isinstance(value, int | float):
             return None
-        magnitude = abs(float(value))
-        return magnitude if math.isfinite(magnitude) else None
+        number = float(value)
+        return number if math.isfinite(number) else None
 
-    def _magnitude_at(self, index: core.ModelIndex) -> float | None:
-        return self._magnitude(super().data(index, self._role))
+    def _number_at(self, index: core.ModelIndex) -> float | None:
+        return self._number(super().data(index, self._role))
 
-    def _max_magnitude(self, rows: Sequence[int], columns: Sequence[int]) -> float:
-        """Largest magnitude of the given (top level) cells."""
-        magnitudes = (
-            self._magnitude_at(self.index(row, column))
-            for row in rows
-            for column in columns
-        )
-        return max((m for m in magnitudes if m is not None), default=0.0)
+    def _get_bounds(self, rows: Sequence[int], columns: Sequence[int]) -> Bounds:
+        """Smallest and largest value of the given (top level) cells."""
+        bounds: Bounds = None
+        for row in rows:
+            for column in columns:
+                if (value := self._number_at(self.index(row, column))) is not None:
+                    bounds = _merge(bounds, value)
+        return bounds
 
     def _emit_changed(self, rows: Sequence[int], columns: Sequence[int]):
         if not rows or not columns:
@@ -200,49 +246,66 @@ class SliceColorValuesProxyModel(itemmodels.SliceIdentityProxyModel):
 
     def get_color_for_index(self, index: core.ModelIndex) -> gui.QColor | None:
         """Return the color for given index (None if it holds no finite number)."""
-        if (value := self._magnitude_at(index)) is None:
+        if (value := self._number_at(index)) is None:
             return None
         match self._mode:
             case ColorMode.Seen:
-                if value > self._max:
-                    self._max = value
-                    self._emit_slice_changed()  # the others get relatively lower
-                max_ = self._max
+                bounds = _merge(self._bounds, value)
+                if bounds != self._bounds:
+                    self._bounds = bounds
+                    self._emit_slice_changed()  # the others move relatively
             case ColorMode.Visible:
-                max_ = self._get_visible_max()
+                bounds = self._get_visible_bounds()
             case ColorMode.All:
-                max_ = self._get_all_max()
-            case _:  # Range: no way to set a range yet
-                return None
-        ratio = 0.0 if max_ == 0 else min(value / max_, 1.0)
-        return self.get_color_for_value(ratio)
+                bounds = self._get_all_bounds()
+            case _:  # Range
+                if self._range is None:
+                    return None
+                bounds = self._range
+        return self.get_color_for_value(self._get_ratio(value, bounds))
 
-    def _get_all_max(self) -> float:
-        if self._all_max is None:
+    def _get_ratio(self, value: float, bounds: Bounds) -> float:
+        """Position of value between the reference bounds (0.0 - 1.0)."""
+        if bounds is None:  # the value lies outside of the reference cells
+            bounds = (value, value)
+        if self._scale == ColorScale.Magnitude:
+            value = abs(value)
+            if self._mode != ColorMode.Range:
+                bounds = (0.0, max(abs(bounds[0]), abs(bounds[1])))
+            if bounds[1] == bounds[0]:  # all zeros
+                return 0.0
+        elif bounds[1] == bounds[0]:  # all values are equal
+            return 0.5
+        low, high = bounds
+        return (min(max(value, low), high) - low) / (high - low)
+
+    def _get_all_bounds(self) -> Bounds:
+        if not self._all_valid:
             rows, columns = self.get_row_range(), self.get_column_range()
-            self._all_max = self._max_magnitude(rows, columns)
-        return self._all_max
+            self._all_bounds = self._get_bounds(rows, columns)
+            self._all_valid = True
+        return self._all_bounds
 
-    def _get_visible_max(self) -> float:
+    def _get_visible_bounds(self) -> Bounds:
         # only a view showing this proxy tells which of our cells are visible
         if not hasattr(self.parent(), "get_visible_section_span"):
-            return self._get_all_max()
+            return self._get_all_bounds()
         view = cast("widgets.AbstractItemViewMixin", self.parent())
         if view.model() is not self:
-            return self._get_all_max()
+            return self._get_all_bounds()
         h_span = view.get_visible_section_span("horizontal")
         v_span = view.get_visible_section_span("vertical")
         # the spans end exclusive, like range()
         if v_span[1] <= v_span[0] or h_span[1] <= h_span[0]:
-            return self._get_all_max()  # nothing visible (yet)
+            return self._get_all_bounds()  # nothing visible (yet)
         if (span := (h_span, v_span)) != self._last_span:
             self._last_span = span
             row_range, column_range = self.get_row_range(), self.get_column_range()
             rows = [row for row in range(*v_span) if row in row_range]
             columns = [column for column in range(*h_span) if column in column_range]
-            self._max = self._max_magnitude(rows, columns)
+            self._bounds = self._get_bounds(rows, columns)
             self._emit_changed(rows, columns)
-        return self._max
+        return self._bounds
 
     def get_color_for_value(self, value: float) -> gui.QColor:
         col = helpers.get_color_percentage(
@@ -286,12 +349,52 @@ class SliceColorValuesProxyModel(itemmodels.SliceIdentityProxyModel):
     def get_color_mode(self) -> SliceColorValuesProxyModel.ColorMode:
         return self._mode
 
+    def set_scale(self, scale: SliceColorValuesProxyModel.ColorScale | ColorScaleStr):
+        """Set how values map to colors ("minmax" or "magnitude")."""
+        scale = COLOR_SCALE.get_enum_value(scale)
+        if scale == self._scale:
+            return
+        self._scale = scale
+        self._emit_slice_changed()
+        self.scale_changed.emit(scale)
+
+    def get_scale(self) -> SliceColorValuesProxyModel.ColorScale:
+        return self._scale
+
+    @staticmethod
+    def _check_range(low: float, high: float) -> tuple[float, float]:
+        low, high = float(low), float(high)
+        if not (math.isfinite(low) and math.isfinite(high)) or low >= high:
+            msg = f"Need finite low < high, got low={low}, high={high}"
+            raise ValueError(msg)
+        return (low, high)
+
+    def set_range(self, low: float, high: float):
+        """Set the value range for color mode "range" (values clamp to it)."""
+        value_range = self._check_range(low, high)
+        if value_range == self._range:
+            return
+        self._range = value_range
+        if self._mode == ColorMode.Range:
+            self._emit_slice_changed()
+
+    def get_range(self) -> tuple[float, float] | None:
+        """Return the range of color mode "range" (None: not set)."""
+        return self._range
+
     color_mode = core.Property(
         ColorMode,
         get_color_mode,
         set_color_mode,
         notify=color_mode_changed,
         doc="Mode to use for coloring",
+    )
+    scale = core.Property(
+        ColorScale,
+        get_scale,
+        set_scale,
+        notify=scale_changed,
+        doc="How values map to colors (min-max or magnitude)",
     )
     low_color = core.Property(
         gui.QColor,
