@@ -355,3 +355,123 @@ def test_unmelt_duplicate_pair_shows_the_last_value(qtmodeltester):
     source.setData(source.index(2, 2), "y")
     assert changed_cells(spy) == {(0, 1)}
     assert rows(proxy) == [["A", "y", "130"]]
+
+
+# 4. FlattenTreeProxyModel: lazy sources, removed root
+
+FETCHED = constants.USER_ROLE + 1
+
+
+class LazyTree(gui.StandardItemModel):
+    """Infinite tree: every node gets two children once they are fetched."""
+
+    def __init__(self):
+        super().__init__()
+        self.fetched: list[str] = []
+        self.appendRow(gui.StandardItem("a"))
+        self.appendRow(gui.StandardItem("b"))
+
+    def canFetchMore(self, parent):
+        return parent.isValid() and not parent.data(FETCHED)
+
+    def hasChildren(self, parent=None):
+        parent = parent or core.ModelIndex()
+        return self.canFetchMore(parent) or super().hasChildren(parent)
+
+    def fetchMore(self, parent):
+        if not self.canFetchMore(parent):
+            return
+        item = self.itemFromIndex(parent)
+        item.setData(True, FETCHED)
+        self.fetched.append(item.text())
+        item.appendRows([gui.StandardItem(f"{item.text()}{i}") for i in range(2)])
+
+
+def test_flatten_tree_fetches_lazy_source_nodes_one_at_a_time(qtmodeltester):
+    source = LazyTree()
+    proxy = itemmodels.FlattenTreeProxyModel(source_model=source)
+    assert column(proxy) == ["a", "b"]
+    assert proxy.canFetchMore(core.ModelIndex())
+    proxy.fetchMore(core.ModelIndex())
+    # the first node waiting for its children (in proxy order) gets them
+    assert source.fetched == ["a"]
+    assert column(proxy) == ["a", "a0", "a1", "b"]
+    proxy.fetchMore(core.ModelIndex())
+    assert source.fetched == ["a", "a0"]
+    assert column(proxy) == ["a", "a0", "a00", "a01", "a1", "b"]
+    # only the proxy root can fetch
+    assert not proxy.canFetchMore(proxy.index(0, 0))
+    proxy.fetchMore(proxy.index(0, 0))
+    assert source.fetched == ["a", "a0"]
+    qtmodeltester.check(proxy, force_py=True)
+
+
+class FileLikeLazyTree(LazyTree):
+    """Like QFileSystemModel: "file" nodes can fetch more but have no children."""
+
+    def hasChildren(self, parent=None):
+        parent = parent or core.ModelIndex()
+        if parent.isValid() and parent.data().startswith("file"):
+            return False
+        return super().hasChildren(parent)
+
+
+def test_flatten_tree_leaves_only_skips_nodes_waiting_for_children():
+    source = FileLikeLazyTree()
+    source.appendRow(gui.StandardItem("c"))
+    source.item(2).setData(True, FETCHED)  # c: fetched, without children: a leaf
+    source.appendRow(gui.StandardItem("file"))  # can fetch, has no children: a leaf
+    proxy = itemmodels.FlattenTreeProxyModel(source_model=source, leaves_only=True)
+    assert column(proxy) == ["c", "file"]
+    assert proxy.canFetchMore(core.ModelIndex())
+    proxy.fetchMore(core.ModelIndex())
+    assert source.fetched == ["a"]  # not "file"
+
+
+def test_flatten_tree_without_lazy_nodes_can_not_fetch():
+    proxy = itemmodels.FlattenTreeProxyModel(source_model=make_tree())
+    assert not proxy.canFetchMore(core.ModelIndex())
+    proxy.fetchMore(core.ModelIndex())
+    assert proxy.rowCount() == 6  # noqa: PLR2004
+
+
+def test_flatten_tree_view_fetches_until_the_viewport_is_full(qtbot):
+    source = LazyTree()
+    proxy = itemmodels.FlattenTreeProxyModel(source_model=source)
+    view = widgets.ListView()
+    qtbot.add_widget(view)
+    view.resize(200, 200)
+    view.setModel(proxy)
+    view.show()
+    qtbot.waitUntil(lambda: proxy.rowCount() > 2)  # noqa: PLR2004
+    qtbot.wait(50)
+    # an infinite tree: only what fits (and a bit) gets loaded
+    assert proxy.rowCount() < 100  # noqa: PLR2004
+
+
+def test_flatten_tree_removed_root_shows_nothing(qtmodeltester):
+    source = make_tree()
+    proxy = itemmodels.FlattenTreeProxyModel(source_model=source)
+    proxy.set_root_index(source.index(1, 0))
+    assert column(proxy) == ["c10", "c11"]
+    source.removeRow(1)
+    assert proxy.rowCount() == 0
+    assert not proxy.mapFromSource(source.index(0, 0)).isValid()
+    qtmodeltester.check(proxy, force_py=True)
+    # source changes elsewhere keep it empty
+    source.appendRow(gui.StandardItem("new"))
+    assert proxy.rowCount() == 0
+    # an invalid root index shows the whole tree again
+    proxy.set_root_index(core.ModelIndex())
+    assert column(proxy) == ["p0", "c00", "c01", "new"]
+
+
+def test_flatten_tree_removed_root_parent_shows_nothing():
+    source = make_tree()
+    proxy = itemmodels.FlattenTreeProxyModel(source_model=source)
+    proxy.set_root_index(source.index(0, 0, source.index(1, 0)))
+    source.removeRow(1)
+    assert proxy.rowCount() == 0
+    # a new source shows its whole tree
+    proxy.setSourceModel(make_tree())
+    assert proxy.rowCount() == 6  # noqa: PLR2004

@@ -57,6 +57,13 @@ class FlattenTreeProxyModel(FlatProxyMixin, core.AbstractProxyModel):
           ![Image title](../../images/flattentreeproxymodel_leaves_only.png)
         </figure>
 
+    Lazy source models (canFetchMore / fetchMore, like QFileSystemModel) get loaded
+    as needed: the proxy can fetch more as long as a shown source node can, and
+    each fetchMore() fetches the children of the first such node, so views load
+    the tree while it gets scrolled (in leaves-only mode, nodes still waiting for
+    their children are no leaves yet).
+    When the root index gets removed from the source, the proxy is empty.
+
     ```py
     table.proxifier.flatten()
     # or
@@ -74,6 +81,10 @@ class FlattenTreeProxyModel(FlatProxyMixin, core.AbstractProxyModel):
         self._source_column = 0
         self.PATH_SEPARATOR = " / "
         self._source_root_index = core.QPersistentModelIndex()
+        # whether a root index was set (when it gets removed, nothing is shown)
+        self._has_root = False
+        # row paths of the source nodes which can fetch more, in proxy order
+        self._fetchable: list[tuple[int, ...]] = []
         # proxy row -> row path below the root index
         self._source_key: list[tuple[int, ...]] = []
         # row path below the root index -> proxy row
@@ -105,6 +116,7 @@ class FlattenTreeProxyModel(FlatProxyMixin, core.AbstractProxyModel):
         # the root index is reset within the reset of the source switch
         self._begin_reset()
         self._source_root_index = core.QPersistentModelIndex()
+        self._has_root = False
         super().setSourceModel(model)
 
     def _update_cache(self):
@@ -118,9 +130,14 @@ class FlattenTreeProxyModel(FlatProxyMixin, core.AbstractProxyModel):
         return self._source_column
 
     def set_root_index(self, root_index: core.ModelIndex):
-        """Only show the descendants of given source index."""
+        """Only show the descendants of given source index.
+
+        An invalid index shows the whole tree. Once the root index gets removed
+        from the source, the proxy shows nothing.
+        """
         with self.reset_model():
             self._source_root_index = core.QPersistentModelIndex(root_index)
+            self._has_root = root_index.isValid()
 
     def get_root_index(self) -> core.ModelIndex:
         return core.ModelIndex(
@@ -149,6 +166,8 @@ class FlattenTreeProxyModel(FlatProxyMixin, core.AbstractProxyModel):
         Returns None if the index is not a descendant of the root index.
         """
         root = self.get_root_index()
+        if self._has_root and not root.isValid():  # the root got removed
+            return None
         key: list[int] = []
         while source_index.isValid():
             if source_index == root:
@@ -168,17 +187,45 @@ class FlattenTreeProxyModel(FlatProxyMixin, core.AbstractProxyModel):
             return core.ModelIndex()
         return self.index(row, 0)
 
-    def mapToSource(self, index: core.ModelIndex) -> core.ModelIndex:
+    def _source_index_for_key(
+        self, key: tuple[int, ...], column: int = 0
+    ) -> core.ModelIndex:
+        """Return the source index for given row path below the root index."""
         model = self.sourceModel()
-        if model is None or not index.isValid():
+        source_index = self.get_root_index()
+        if model is None or not key:
+            return source_index
+        *parent_rows, last_row = key
+        for source_row in parent_rows:
+            source_index = model.index(source_row, 0, source_index)
+        return model.index(last_row, column, source_index)
+
+    def mapToSource(self, index: core.ModelIndex) -> core.ModelIndex:
+        if self.sourceModel() is None or not index.isValid():
             return core.ModelIndex()
         if not 0 <= (row := index.row()) < len(self._source_key):
             return core.ModelIndex()
-        source_index = self.get_root_index()
-        *parent_rows, last_row = self._source_key[row]
-        for source_row in parent_rows:
-            source_index = model.index(source_row, 0, source_index)
-        return model.index(last_row, self._source_column, source_index)
+        return self._source_index_for_key(self._source_key[row], self._source_column)
+
+    def _next_fetchable(self) -> core.ModelIndex | None:
+        """Return the first shown source node which can fetch more children."""
+        if (model := self.sourceModel()) is None:
+            return None
+        for key in self._fetchable:
+            source_index = self._source_index_for_key(key)
+            if (source_index.isValid() or not key) and model.canFetchMore(source_index):
+                return source_index
+        return None
+
+    def canFetchMore(self, parent: core.ModelIndex | None = None) -> bool:
+        parent = parent or core.ModelIndex()
+        return not parent.isValid() and self._next_fetchable() is not None
+
+    def fetchMore(self, parent: core.ModelIndex | None = None):
+        """Fetch the children of the first shown source node waiting for them."""
+        parent = parent or core.ModelIndex()
+        if not parent.isValid() and (source_index := self._next_fetchable()) is not None:
+            self.sourceModel().fetchMore(source_index)
 
     def index(
         self, row: int, column: int = 0, parent: core.ModelIndex | None = None
@@ -244,16 +291,23 @@ class FlattenTreeProxyModel(FlatProxyMixin, core.AbstractProxyModel):
     def _update_mapping(self):
         self._source_key = []
         self._source_offset = {}
+        self._fetchable = []
         if (model := self.sourceModel()) is None:
             return
+        root = self.get_root_index()
+        if self._has_root and not root.isValid():  # the root got removed
+            return
         # iterative depth-first walk, parents before their children.
-        stack: list[tuple[core.ModelIndex, tuple[int, ...]]] = [
-            (self.get_root_index(), ())
-        ]
+        stack: list[tuple[core.ModelIndex, tuple[int, ...]]] = [(root, ())]
         while stack:
             parent, parent_key = stack.pop()
             rowcount = model.rowCount(parent)
-            if parent_key and (rowcount == 0 or not self._leaves_only):
+            # (QFileSystemModel can "fetch more" for files, which have no children)
+            if waiting := model.canFetchMore(parent) and model.hasChildren(parent):
+                self._fetchable.append(parent_key)
+            # a node waiting for its children is no leaf (yet)
+            is_leaf = rowcount == 0 and not waiting
+            if parent_key and (is_leaf or not self._leaves_only):
                 self._source_offset[parent_key] = len(self._source_key)
                 self._source_key.append(parent_key)
             stack.extend(
