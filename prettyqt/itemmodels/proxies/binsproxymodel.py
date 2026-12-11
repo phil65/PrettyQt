@@ -5,6 +5,7 @@ import numbers
 from typing import TYPE_CHECKING, Any
 
 from prettyqt import constants, core
+from prettyqt.itemmodels.proxies.sourcecolumnmixin import SourceColumnMixin
 
 
 if TYPE_CHECKING:
@@ -39,12 +40,13 @@ def _check_labels(labels: Sequence[str] | None, bins: Sequence[float | int]):
         raise ValueError(msg)
 
 
-class BinsProxyModel(core.IdentityProxyModel):
+class BinsProxyModel(SourceColumnMixin, core.IdentityProxyModel):
     """Proxy model to convert continuous data into categorical bins.
 
     The display role of the binned column shows the bin label, the edit role the bin
     number (None outside of the bins). Values which are no numbers are shown as they
-    are. The binned column is read-only.
+    are. The binned column is read-only. It follows source column inserts, removes and
+    moves; if it gets removed, no column gets binned anymore (column -1).
 
     === "Without proxy"
 

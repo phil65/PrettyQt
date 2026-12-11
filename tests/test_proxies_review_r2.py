@@ -510,8 +510,10 @@ def test_rank_cache_follows_source_columns(qtmodeltester):
     qtmodeltester.check(proxy, force_py=True)
     assert column(proxy, 1) == ["3", "1", "2"]
     source.insertColumn(0)
-    # column 1 now holds the names: nothing to rank
-    assert column(proxy, 1) == ["", "", ""]
+    # the ranked column follows its source column, column 1 now holds the names
+    assert proxy.get_column() == 2  # noqa: PLR2004
+    assert column(proxy, 1) == ["n0", "n1", "n2"]
+    assert column(proxy, 2) == ["3", "1", "2"]
 
 
 def test_rank_other_column_changes_keep_the_cache():

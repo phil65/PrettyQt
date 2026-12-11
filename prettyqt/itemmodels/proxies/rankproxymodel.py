@@ -3,6 +3,7 @@ import math
 from typing import Any, Literal, get_args
 
 from prettyqt import constants, core
+from prettyqt.itemmodels.proxies.sourcecolumnmixin import SourceColumnMixin
 
 
 logger = logging.getLogger(__name__)
@@ -12,13 +13,14 @@ RankMethod = Literal["average", "min", "max", "dense", "ordinal"]
 NaOption = Literal["keep", "top", "bottom"]
 
 
-class RankProxyModel(core.IdentityProxyModel):
+class RankProxyModel(SourceColumnMixin, core.IdentityProxyModel):
     """Proxy model to compute numerical ranks for values.
 
     Ranks are computed per parent (like pandas.Series.rank()) and cached until the
     source changes. Values which are no numbers (and NaN) count as NA.
     The display role shows the rank as text, the edit role as number (None for NA).
-    The ranked column is read-only.
+    The ranked column is read-only. It follows source column inserts, removes and moves;
+    if it gets removed, no column gets ranked anymore (column -1).
 
     === "Without proxy"
 
@@ -118,7 +120,7 @@ class RankProxyModel(core.IdentityProxyModel):
         if model is not None:
             for signal, slot in self._cache_connections(model):
                 signal.connect(slot)
-        super().setSourceModel(model)  # ty: ignore[invalid-argument-type]  # None unsets
+        super().setSourceModel(model)
         self._clear_cache()
         # Connected after the forwarding: the proxy has the new rows by then.
         if model is not None:
