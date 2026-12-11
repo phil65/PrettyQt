@@ -244,7 +244,6 @@ class MeltProxyModel(FlatProxyModel):
         """Set identifier variable columns."""
         with self.reset_model():
             self._id_columns = list(columns)
-            self._update_cache()
 
     def get_var_name(self) -> str:
         """Get variable column header."""

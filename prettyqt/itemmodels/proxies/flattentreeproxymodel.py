@@ -113,7 +113,6 @@ class FlattenTreeProxyModel(FlatProxyMixin, core.AbstractProxyModel):
     def set_source_column(self, column: int):
         with self.reset_model():
             self._source_column = column
-            self._update_mapping()
 
     def get_source_column(self) -> int:
         return self._source_column
@@ -122,7 +121,6 @@ class FlattenTreeProxyModel(FlatProxyMixin, core.AbstractProxyModel):
         """Only show the descendants of given source index."""
         with self.reset_model():
             self._source_root_index = core.QPersistentModelIndex(root_index)
-            self._update_mapping()
 
     def get_root_index(self) -> core.ModelIndex:
         return core.ModelIndex(
@@ -133,7 +131,6 @@ class FlattenTreeProxyModel(FlatProxyMixin, core.AbstractProxyModel):
         if leaves_only != self._leaves_only:
             with self.reset_model():
                 self._leaves_only = leaves_only
-                self._update_mapping()
 
     def is_leaves_only(self) -> bool:
         return self._leaves_only

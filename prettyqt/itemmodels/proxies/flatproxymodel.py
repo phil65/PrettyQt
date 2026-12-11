@@ -1,3 +1,4 @@
+import contextlib
 from typing import TYPE_CHECKING
 
 from prettyqt import core
@@ -26,8 +27,10 @@ class FlatProxyMixin(_Base):
     Subclasses need to implement rowCount, columnCount, data, mapToSource
     and mapFromSource.
     The `_update_cache` hook gets called on every reset, subclasses can use it to
-    recompute cached mappings. Subclasses which can forward some source signals
-    (like dataChanged) override `_structure_signals` / `_source_connections`.
+    recompute cached mappings. Setters of subclasses reset with `reset_model()`,
+    which joins a reset already open for a source change instead of nesting one.
+    Subclasses which can forward some source signals (like dataChanged) override
+    `_structure_signals` / `_source_connections`.
     """
 
     # "about to" signals of the source whose "done" signal is still to come
@@ -107,6 +110,23 @@ class FlatProxyMixin(_Base):
 
     def _update_cache(self):
         """Hook to recompute cached data, called on every source change."""
+
+    @contextlib.contextmanager
+    def reset_model(self):
+        """Reset the proxy around a change of its settings.
+
+        Joins a reset which is already open (a setter called from a slot of a source
+        signal, during the source change), so resets never nest. The cache gets
+        recomputed when the reset ends.
+        """
+        if self._resetting:
+            yield
+            return
+        self._begin_reset()
+        try:
+            yield
+        finally:
+            self._end_reset()
 
     def _begin_reset(self):
         if not self._resetting:
