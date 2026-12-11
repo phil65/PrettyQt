@@ -2,11 +2,10 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from prettyqt import core, qt
-from prettyqt.utils import modelhelpers
 
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Sequence
+    from collections.abc import Callable, Generator
 
 
 logger = logging.getLogger(__name__)
@@ -73,47 +72,6 @@ class AbstractProxyModelMixin(core.AbstractItemModelMixin, _AbstractProxyModelBa
         elif idx > 0 and len(models) > 2:  # noqa: PLR2004
             models[idx - 1].setSourceModel(models[idx + 1])
             self.setSourceModel(None)  # ty: ignore[invalid-argument-type]  # stub lacks None
-
-    def get_source_mapping(self, leaves_only: bool = False):
-        _source_key = []
-        _source_offset = {}
-        source = self.sourceModel()
-
-        def create_mapping(
-            model,
-            index: core.ModelIndex,
-            key_path: tuple[int, ...],
-            leaves_only: bool = False,
-        ):
-            if (rowcount := model.rowCount(index)) > 0:
-                if not leaves_only:
-                    _source_offset[key_path] = len(_source_offset)
-                    _source_key.append(key_path)
-                for i in range(rowcount):
-                    child = model.index(i, 0, index)
-                    create_mapping(model, child, (*key_path, i), leaves_only=leaves_only)
-            else:
-                _source_offset[key_path] = len(_source_offset)
-                _source_key.append(key_path)
-
-        for i in range(source.rowCount()):
-            create_mapping(source, source.index(i, 0), (i,), leaves_only=leaves_only)
-        return _source_key, _source_offset
-
-    def source_index_from_key(
-        self,
-        key_path: Sequence[tuple[int, int] | int],
-        parent_index: core.ModelIndex | None = None,
-    ) -> core.ModelIndex:
-        """Return a QModelIndex of the sourceModel for the given key.
-
-        Arguments:
-            key_path: Key path to get an index for.
-                      Should be a sequence of either (row, column)  or row indices
-            parent_index: ModelIndex to start indexing from. Defaults to root index.
-        """
-        model = self.sourceModel()
-        return modelhelpers.index_from_key(model, key_path, parent_index)
 
 
 class AbstractProxyModel(AbstractProxyModelMixin, core.QAbstractProxyModel):
