@@ -289,6 +289,32 @@ def test_order_set_source_model_none_and_reset(qtmodeltester):
     assert headers(proxy) == ["h1"]
 
 
+def selection_ranges(selection) -> list[tuple]:
+    return sorted(
+        (r.parent().data(), r.top(), r.left(), r.bottom(), r.right()) for r in selection
+    )
+
+
+def test_order_maps_selections():
+    source = make_table(3, 4)
+    proxy = make_order(source, [3, 1, 2])
+    source_selection = core.QItemSelection(source.index(0, 0), source.index(1, 2))
+    selection = proxy.mapSelectionFromSource(source_selection)
+    assert selection_ranges(selection) == [(None, 0, 1, 1, 2)]
+    proxy_selection = core.QItemSelection(proxy.index(1, 0), proxy.index(2, 1))
+    selection = proxy.mapSelectionToSource(proxy_selection)
+    assert selection_ranges(selection) == [(None, 1, 1, 2, 1), (None, 1, 3, 2, 3)]
+    tree = make_tree()
+    proxy = make_order(tree, [1, 0])
+    parent = tree.index(1, 0)
+    source_selection = core.QItemSelection(
+        tree.index(0, 0, parent), tree.index(1, 1, parent)
+    )
+    selection = proxy.mapSelectionFromSource(source_selection)
+    # the proxy parent is proxy column 0, which shows source column 1
+    assert selection_ranges(selection) == [("q1", 0, 0, 1, 1)]
+
+
 # TableToListProxyModel
 
 

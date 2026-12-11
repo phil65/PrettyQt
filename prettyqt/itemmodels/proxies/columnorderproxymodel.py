@@ -7,6 +7,17 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 
+def _runs(numbers: list[int]) -> list[tuple[int, int]]:
+    """Runs of consecutive numbers, sorted: [4, 0, 3] -> [(0, 0), (3, 4)]."""
+    runs: list[tuple[int, int]] = []
+    for number in sorted(set(numbers)):
+        if runs and runs[-1][1] == number - 1:
+            runs[-1] = (runs[-1][0], number)
+        else:
+            runs.append((number, number))
+    return runs
+
+
 class ColumnOrderProxyModel(core.IdentityProxyModel):
     """Proxy model which reorders the columns of the source model.
 
@@ -145,6 +156,42 @@ class ColumnOrderProxyModel(core.IdentityProxyModel):
         if column >= len(self._visible):
             return core.ModelIndex()
         return self.index(row, column, index.parent())
+
+    def mapSelectionToSource(self, selection: core.QItemSelection) -> core.QItemSelection:
+        result = core.QItemSelection()
+        source = self.sourceModel()
+        if source is None:
+            return result
+        for sel_range in selection:  # ty: ignore[not-iterable]  # stub lacks __iter__
+            if sel_range.model() is not self:
+                continue
+            parent = self._source_parent(sel_range.parent())
+            left, right = max(sel_range.left(), 0), sel_range.right()
+            for first, last in _runs(self._visible[left : right + 1]):
+                result.select(
+                    source.index(sel_range.top(), first, parent),
+                    source.index(sel_range.bottom(), last, parent),
+                )
+        return result
+
+    def mapSelectionFromSource(
+        self, selection: core.QItemSelection
+    ) -> core.QItemSelection:
+        result = core.QItemSelection()
+        if self.sourceModel() is None:
+            return result
+        for sel_range in selection:  # ty: ignore[not-iterable]  # stub lacks __iter__
+            if not self._is_shown(sel_range.parent()):
+                continue
+            parent = self._proxy_parent(sel_range.parent())
+            left, right = sel_range.left(), sel_range.right()
+            columns = [i for i, c in enumerate(self._visible) if left <= c <= right]
+            for first, last in _runs(columns):
+                result.select(
+                    self.index(sel_range.top(), first, parent),
+                    self.index(sel_range.bottom(), last, parent),
+                )
+        return result
 
     def headerData(
         self,
