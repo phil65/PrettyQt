@@ -1,4 +1,5 @@
 import enum
+import html
 import logging
 from typing import TYPE_CHECKING
 
@@ -29,6 +30,9 @@ class FuzzyFilterProxyModel(core.SortFilterProxyModel):
     is made available in the BackupRole. Based on the original text, the proxy calculates
     a score for the match and makes it available via the SortRole.
     To display the html code properly, a HtmlItemDelegate is needed.
+    The display text of the filter column is always HTML (escaped, also without a
+    search term or a match), unless the match color is unset (`set_match_color(None)`):
+    then it stays plain text.
 
     Without a search term, the rows keep the order of the source model (for both
     sort orders); with one, they are sorted by their matching score.
@@ -103,17 +107,21 @@ class FuzzyFilterProxyModel(core.SortFilterProxyModel):
     def _highlight(self, label, *, check_match: bool):
         """Return label as rich text with the matched characters highlighted.
 
-        With check_match, a label which does not match stays as it is (filter
-        column -1: only the matching cells of a row get highlighted).
+        Without a match color the label stays plain text. Else it is always escaped
+        HTML; with check_match, a label which does not match is not highlighted
+        (filter column -1: only the matching cells of a row get highlighted).
         """
-        if not (self._search_term and self._match_color.isValid() and label):
+        if label is None or label == "" or not self._match_color.isValid():
             return label
         case_sensitive = self.is_filter_case_sensitive()
         text = str(label)
-        if check_match and not sublime_search.fuzzy_match_simple(
-            self._search_term, text, case_sensitive=case_sensitive
+        if not self._search_term or (
+            check_match
+            and not sublime_search.fuzzy_match_simple(
+                self._search_term, text, case_sensitive=case_sensitive
+            )
         ):
-            return label
+            return html.escape(text, quote=False)
         return fuzzy.color_text(
             self._search_term, text, self._match_color.name(), case_sensitive
         )

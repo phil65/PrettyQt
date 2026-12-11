@@ -405,3 +405,46 @@ def test_filter_header_editors_follow_removed_and_moved_columns(qtbot):
     note_editor.set_value("y")
     assert view.model().rowCount() == 1
     assert sorted(header._proxy._filters) == [0, 1]
+
+
+# FuzzyFilterProxyModel: escaped HTML display with or without a search term
+
+
+def make_fuzzy_source() -> gui.StandardItemModel:
+    source = gui.StandardItemModel()
+    source.appendRow([gui.StandardItem("a<b"), gui.StandardItem("x&y")])
+    source.appendRow([gui.StandardItem("c>d"), gui.StandardItem("b")])
+    return source
+
+
+def test_fuzzy_proxy_escapes_display_without_search_term():
+    source = make_fuzzy_source()
+    proxy = itemmodels.FuzzyFilterProxyModel()
+    proxy.setSourceModel(source)
+    assert proxy.index(0, 0).data() == "a&lt;b"
+    assert proxy.index(0, 1).data() == "x&y"  # not the filter column: plain
+    assert proxy.index(0, 0).data(proxy.Roles.BackupRole) == "a<b"
+
+
+def test_fuzzy_proxy_escapes_non_matching_cells_of_all_columns():
+    source = make_fuzzy_source()
+    proxy = itemmodels.FuzzyFilterProxyModel(filter_key_column=-1)
+    proxy.setSourceModel(source)
+    proxy.set_search_term("b")
+    texts = {
+        proxy.index(row, col).data(proxy.Roles.BackupRole): proxy.index(row, col).data()
+        for row in range(proxy.rowCount())
+        for col in range(2)
+    }
+    assert texts["x&y"] == "x&amp;y"  # no match: escaped, not highlighted
+    assert texts["a<b"] == "a&lt;<b><font color='#0000ff'>b</font></b>"
+
+
+def test_fuzzy_proxy_without_match_color_shows_plain_text():
+    source = make_fuzzy_source()
+    proxy = itemmodels.FuzzyFilterProxyModel()
+    proxy.setSourceModel(source)
+    proxy.set_match_color(None)
+    assert proxy.index(0, 0).data() == "a<b"
+    proxy.set_search_term("a")
+    assert proxy.index(0, 0).data() == "a<b"
