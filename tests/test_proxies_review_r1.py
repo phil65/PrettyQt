@@ -1,0 +1,195 @@
+"""Review of the reshaping proxies while their sources change.
+
+MeltProxyModel, UnmeltProxyModel, StackProxyModel (all FlatProxyModel based)
+and FlattenTreeProxyModel.
+"""
+
+import pytest
+
+from prettyqt import constants, core, gui, itemmodels
+
+
+def make_table(rows: int = 3, cols: int = 3) -> gui.StandardItemModel:
+    model = gui.StandardItemModel()
+    for r in range(rows):
+        model.appendRow([gui.StandardItem(f"{r}{c}") for c in range(cols)])
+    model.setHorizontalHeaderLabels([f"h{c}" for c in range(cols)])
+    return model
+
+
+def make_long() -> gui.StandardItemModel:
+    model = gui.StandardItemModel()
+    for ids, var, value in [
+        ("A", "height", "5"),
+        ("A", "weight", "130"),
+        ("B", "height", "6"),
+        ("B", "weight", "150"),
+    ]:
+        model.appendRow([gui.StandardItem(i) for i in (ids, var, value)])
+    model.setHorizontalHeaderLabels(["ID", "Variable", "Value"])
+    return model
+
+
+def make_tree() -> gui.StandardItemModel:
+    model = gui.StandardItemModel()
+    for i in range(2):
+        parent = gui.StandardItem(f"p{i}")
+        for j in range(3):
+            child = gui.StandardItem(f"c{i}{j}")
+            child.appendRow([gui.StandardItem(f"g{i}{j}"), gui.StandardItem(f"gv{i}{j}")])
+            parent.appendRow([child, gui.StandardItem(f"cv{i}{j}")])
+        model.appendRow([parent, gui.StandardItem(f"pv{i}")])
+    model.setHorizontalHeaderLabels(["Name", "Val"])
+    return model
+
+
+def column(model, col: int = 0) -> list:
+    return [model.index(row, col).data() for row in range(model.rowCount())]
+
+
+class Recorder(list):
+    """Record the emissions of a signal (indexes as (row, column) tuples)."""
+
+    def __init__(self, signal):
+        super().__init__()
+        signal.connect(self._record)
+
+    def _record(self, *args):
+        self.append([
+            (a.row(), a.column()) if isinstance(a, core.QModelIndex) else a for a in args
+        ])
+
+
+def changed_cells(spy: Recorder) -> set[tuple[int, int]]:
+    cells = set()
+    for (top, left), (bottom, right), *_ in spy:
+        for row in range(top, bottom + 1):
+            for col in range(left, right + 1):
+                cells.add((row, col))
+    return cells
+
+
+# FlattenTreeProxyModel
+
+
+@pytest.mark.parametrize("leaves_only", [False, True])
+def test_flatten_tree_maps_every_row_back_from_source(leaves_only):
+    proxy = itemmodels.FlattenTreeProxyModel(leaves_only=leaves_only)
+    proxy.setSourceModel(make_tree())
+    assert proxy.rowCount() == (6 if leaves_only else 14)
+    for row in range(proxy.rowCount()):
+        source_index = proxy.mapToSource(proxy.index(row, 0))
+        assert source_index.isValid()
+        assert proxy.mapFromSource(source_index).row() == row
+
+
+def test_flatten_tree_forwards_data_changes_to_the_mapped_row(qtmodeltester):
+    source = make_tree()
+    proxy = itemmodels.FlattenTreeProxyModel()
+    proxy.setSourceModel(source)
+    qtmodeltester.check(proxy, force_py=True)
+    spy = Recorder(proxy.dataChanged)
+    parent = source.index(0, 0)
+    source.setData(source.index(2, 0, parent), "changed")  # c02, proxy row 5
+    assert len(spy) == 1
+    assert spy[0][0] == (5, 0)
+    assert proxy.index(5, 0).data() == "changed"
+
+
+def test_flatten_tree_follows_source_reset_layout_and_column_changes(qtmodeltester):
+    source = make_tree()
+    proxy = itemmodels.FlattenTreeProxyModel()
+    proxy.setSourceModel(source)
+    qtmodeltester.check(proxy, force_py=True)
+    source.sort(0, constants.DESCENDING)  # layoutChanged
+    assert column(proxy)[:3] == ["p1", "c12", "g12"]
+    source.clear()  # modelReset
+    assert proxy.rowCount() == 0
+    source.appendRow([gui.StandardItem("a"), gui.StandardItem("b")])
+    assert column(proxy) == ["a"]
+    proxy.set_source_column(1)
+    assert column(proxy) == ["b"]
+    source.removeColumn(1)
+    assert column(proxy) == [None]
+
+
+def test_flatten_tree_source_column_picks_the_shown_column(qtmodeltester):
+    source = make_tree()
+    proxy = itemmodels.FlattenTreeProxyModel()
+    proxy.setSourceModel(source)
+    qtmodeltester.check(proxy, force_py=True)
+    proxy.set_source_column(1)
+    assert column(proxy)[:3] == ["pv0", "cv00", "gv00"]
+    assert proxy.headerData(0, constants.HORIZONTAL) == "Val"
+    spy = Recorder(proxy.dataChanged)
+    source.setData(source.index(0, 0), "ignored")
+    source.setData(source.index(1, 1, source.index(0, 0)), "changed")
+    assert len(spy) == 1
+    assert changed_cells(spy) == {(3, 0)}
+    source_index = source.index(1, 1, source.index(0, 0))
+    assert proxy.mapFromSource(source_index).row() == 3  # noqa: PLR2004
+    assert not proxy.mapFromSource(source_index.siblingAtColumn(0)).isValid()
+
+
+def test_flatten_tree_root_index_limits_to_a_subtree(qtmodeltester):
+    source = make_tree()
+    proxy = itemmodels.FlattenTreeProxyModel()
+    proxy.setSourceModel(source)
+    qtmodeltester.check(proxy, force_py=True)
+    proxy.set_root_index(source.index(1, 0))
+    assert column(proxy) == ["c10", "g10", "c11", "g11", "c12", "g12"]
+    assert not proxy.mapFromSource(source.index(0, 0)).isValid()
+    # (0,) under p0 has the same relative key as c10 under p1
+    assert not proxy.mapFromSource(source.index(0, 0, source.index(0, 0))).isValid()
+    assert proxy.mapFromSource(source.index(1, 0, source.index(1, 0))).row() == 2  # noqa: PLR2004
+    # the root follows source changes
+    source.insertRow(0, gui.StandardItem("new"))
+    assert column(proxy)[0] == "c10"
+    proxy.set_root_index(core.ModelIndex())
+    assert proxy.rowCount() == 15  # noqa: PLR2004
+
+
+def test_flatten_tree_show_path_works_with_plain_qt_models():
+    source = gui.QStandardItemModel()
+    parent = gui.QStandardItem("a")
+    parent.appendRow(gui.QStandardItem("b"))
+    source.appendRow(parent)
+    proxy = itemmodels.FlattenTreeProxyModel(show_path=True)
+    proxy.setSourceModel(source)
+    assert column(proxy) == ["a", "a / b"]
+    assert proxy.data(core.ModelIndex()) is None
+
+
+def test_flatten_tree_show_path_signals_descendants_of_a_renamed_parent():
+    source = make_tree()
+    proxy = itemmodels.FlattenTreeProxyModel(show_path=True)
+    proxy.setSourceModel(source)
+    spy = Recorder(proxy.dataChanged)
+    source.setData(source.index(0, 0), "renamed")
+    assert {(row, 0) for row in range(7)} <= changed_cells(spy)
+    assert proxy.index(2, 0).data() == "renamed / c00 / g00"
+
+
+def test_flatten_tree_vertical_header_numbers_proxy_rows():
+    proxy = itemmodels.FlattenTreeProxyModel()
+    proxy.setSourceModel(make_tree())
+    headers = [proxy.headerData(i, constants.VERTICAL) for i in range(4)]
+    assert headers == [1, 2, 3, 4]
+
+
+def test_flatten_tree_without_source_has_no_columns():
+    proxy = itemmodels.FlattenTreeProxyModel()
+    assert proxy.columnCount() == 0
+    proxy.setSourceModel(make_tree())
+    proxy.setSourceModel(None)
+    assert proxy.rowCount() == 0
+    assert proxy.columnCount() == 0
+
+
+def test_flatten_tree_resets_when_the_source_gets_deleted(qapp):
+    proxy = itemmodels.FlattenTreeProxyModel()
+    source = make_tree()
+    proxy.setSourceModel(source)
+    source.deleteLater()
+    qapp.sendPostedEvents(None, core.QEvent.Type.DeferredDelete)
+    assert proxy.rowCount() == 0
