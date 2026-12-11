@@ -56,6 +56,58 @@ class TableToListProxyModel(FlatProxyModel):
         self._header_title = header_title
         super().__init__(*args, **kwargs)
 
+    # Value and header changes keep the shape: they get mapped instead of resetting
+    # the proxy (which would close editors and drop the selection on every edit).
+
+    @staticmethod
+    def _structure_signals(model: core.QAbstractItemModel):
+        return [
+            model.rowsInserted,
+            model.rowsRemoved,
+            model.rowsMoved,
+            model.columnsInserted,
+            model.columnsRemoved,
+            model.columnsMoved,
+            model.modelReset,
+            model.layoutChanged,
+        ]
+
+    def setSourceModel(self, model: core.QAbstractItemModel | None):
+        if (old := self.sourceModel()) is not None:
+            old.dataChanged.disconnect(self._on_source_data_changed)
+            old.headerDataChanged.disconnect(self._on_source_header_data_changed)
+        super().setSourceModel(model)  # ty: ignore[invalid-argument-type]  # None unsets
+        if model is not None:
+            model.dataChanged.connect(self._on_source_data_changed)
+            model.headerDataChanged.connect(self._on_source_header_data_changed)
+
+    def _on_source_data_changed(
+        self, top_left: core.ModelIndex, bottom_right: core.ModelIndex, roles=()
+    ):
+        if not top_left.isValid() or top_left.parent().isValid():
+            return  # only the top level is part of the list
+        colcount = self.sourceModel().columnCount()
+        # a range of cells is not one block of rows: emit the enclosing block
+        first = top_left.row() * colcount + top_left.column()
+        last = bottom_right.row() * colcount + bottom_right.column()
+        self.dataChanged.emit(self.index(first, 0), self.index(last, 0), roles)
+
+    def _on_source_header_data_changed(
+        self, orientation: constants.Orientation, first: int, last: int
+    ):
+        # the vertical header of the list shows both headers of the source
+        colcount = self.sourceModel().columnCount()
+        if (row_count := self.rowCount()) == 0:
+            return
+        if orientation == constants.HORIZONTAL:
+            self.headerDataChanged.emit(constants.VERTICAL, 0, row_count - 1)
+        else:
+            self.headerDataChanged.emit(
+                constants.VERTICAL,
+                first * colcount,
+                min((last + 1) * colcount, row_count) - 1,
+            )
+
     def columnCount(self, parent: core.ModelIndex | None = None) -> int:
         parent = parent or core.ModelIndex()
         return 0 if self.sourceModel() is None or parent.isValid() else 1

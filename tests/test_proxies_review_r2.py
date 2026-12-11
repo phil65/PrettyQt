@@ -279,3 +279,80 @@ def test_order_set_source_model_none_and_reset(qtmodeltester):
     proxy.set_column_order(["h1"])
     proxy.setSourceModel(make_table(2, 3))
     assert headers(proxy) == ["h1"]
+
+
+# TableToListProxyModel
+
+
+def make_to_list(source):
+    proxy = itemmodels.TableToListProxyModel()
+    proxy.setSourceModel(source)
+    return proxy
+
+
+def test_to_list_maps_every_cell(qtmodeltester):
+    source = make_table(3, 2)
+    proxy = make_to_list(source)
+    qtmodeltester.check(proxy, force_py=True)
+    assert column(proxy, 0) == ["00", "01", "10", "11", "20", "21"]
+    for row in range(3):
+        for col in range(2):
+            source_index = source.index(row, col)
+            proxy_index = proxy.mapFromSource(source_index)
+            assert proxy_index.row() == row * 2 + col
+            assert proxy.mapToSource(proxy_index) == source_index
+    labels = [
+        proxy.headerData(i, constants.VERTICAL, constants.DISPLAY_ROLE)
+        for i in range(proxy.rowCount())
+    ]
+    assert labels[:3] == ["h0 | 1", "h1 | 1", "h0 | 2"]
+
+
+def test_to_list_source_data_change_is_mapped_without_reset(qtmodeltester):
+    source = make_table(3, 2)
+    proxy = make_to_list(source)
+    qtmodeltester.check(proxy, force_py=True)
+    resets = []
+    proxy.modelReset.connect(lambda: resets.append(True))
+    persistent = core.PersistentModelIndex(proxy.index(3, 0))
+    calls = record_data_changed(proxy)
+    assert proxy.setData(proxy.index(3, 0), "x")
+    assert source.data(source.index(1, 1)) == "x"
+    assert calls == [(None, 3, 0, 3, 0)]
+    source.dataChanged.emit(source.index(0, 1), source.index(2, 0), [])
+    assert calls[-1] == (None, 1, 0, 4, 0)
+    assert resets == []
+    assert persistent.isValid()
+    assert persistent.data() == "x"
+
+
+def test_to_list_source_header_change_without_reset():
+    source = make_table(3, 2)
+    proxy = make_to_list(source)
+    resets = []
+    proxy.modelReset.connect(lambda: resets.append(True))
+    calls = []
+    proxy.headerDataChanged.connect(lambda *args: calls.append(args[1:]))
+    source.setHorizontalHeaderItem(1, gui.StandardItem("new"))
+    assert calls == [(0, 5)]
+    assert proxy.headerData(1, constants.VERTICAL, constants.DISPLAY_ROLE) == "new | 1"
+    source.setVerticalHeaderItem(1, gui.StandardItem("r1"))
+    assert calls[-1] == (2, 3)
+    assert resets == []
+
+
+def test_to_list_source_structure_changes(qtmodeltester):
+    source = make_tree()
+    proxy = make_to_list(source)
+    qtmodeltester.check(proxy, force_py=True)
+    calls = record_data_changed(proxy)
+    # children are not part of the list
+    source.setData(source.index(0, 0, source.index(0, 0)), "z")
+    assert calls == []
+    source.insertColumn(1)
+    source.appendRow([gui.StandardItem("a")])
+    source.removeRow(0)
+    assert column(proxy, 0) == ["p1", None, "q1", "a", None, None]
+    proxy.setSourceModel(None)
+    assert proxy.rowCount() == 0
+    assert proxy.data(proxy.index(0, 0)) is None
