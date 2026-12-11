@@ -293,3 +293,130 @@ def test_change_headers_layout_change_keeps_unmoved_list_and_unknown_sections():
     vertical.setSourceModel(model)
     model.sort(0, constants.ASCENDING)
     assert vertical.get_header() == {2: "first", 10: "far"}
+
+
+# HighlightMouseProxyModel
+
+
+def make_hover_table(qtbot, mode="row", rows=3):
+    from prettyqt import widgets
+
+    table = widgets.TableView()
+    qtbot.addWidget(table)
+    table.set_model(make_table(rows=rows))
+    proxy = itemmodels.HighlightMouseProxyModel(
+        parent=table, mode=mode, source_model=table.model()
+    )
+    table.set_model(proxy)
+    table.resize(400, 400)
+    table.show()
+    qtbot.waitExposed(table)
+    return table, proxy
+
+
+def hover(view, index: core.ModelIndex):
+    from prettyqt.qt import QtTest
+
+    QtTest.QTest.mouseMove(view.viewport(), view.visualRect(index).center())
+
+
+def highlighted(proxy) -> set[tuple[int, int]]:
+    color = proxy.get_highlight_color()
+    return {
+        (row, col)
+        for row in range(proxy.rowCount())
+        for col in range(proxy.columnCount())
+        if proxy.data(proxy.index(row, col), constants.BACKGROUND_ROLE) == color
+    }
+
+
+BG = role_value(constants.BACKGROUND_ROLE)
+
+
+def test_highlight_hover_signals_only_the_rows_with_the_role(qtbot):
+    table, proxy = make_hover_table(qtbot)
+    rec = Recorder(proxy)
+    hover(table, proxy.index(1, 1))
+    assert highlighted(proxy) == {(1, 0), (1, 1)}
+    assert rec.layouts == 0
+    assert rec.changed == [((1, 0), (1, 1), [BG])]
+    rec.changed.clear()
+    hover(table, proxy.index(0, 0))
+    assert highlighted(proxy) == {(0, 0), (0, 1)}
+    assert rec.layouts == 0
+    assert sorted(rec.changed) == [((0, 0), (0, 1), [BG]), ((1, 0), (1, 1), [BG])]
+
+
+def test_highlight_cleared_over_empty_area_and_on_leave(qtbot):
+    from prettyqt.qt import QtTest
+
+    table, proxy = make_hover_table(qtbot, mode="single")
+    hover(table, proxy.index(1, 1))
+    assert highlighted(proxy) == {(1, 1)}
+    viewport = table.viewport()
+    QtTest.QTest.mouseMove(viewport, core.QPoint(5, viewport.height() - 5))
+    assert highlighted(proxy) == set()
+    hover(table, proxy.index(1, 1))
+    assert highlighted(proxy) == {(1, 1)}
+    core.QCoreApplication.sendEvent(viewport, core.QEvent(core.QEvent.Type.Leave))
+    assert highlighted(proxy) == set()
+
+
+def test_highlight_follows_its_row(qtbot):
+    table, proxy = make_hover_table(qtbot, mode="row")
+    hover(table, proxy.index(1, 0))
+    proxy.sourceModel().insertRow(0, [gui.StandardItem("n"), gui.StandardItem("n")])
+    assert highlighted(proxy) == {(2, 0), (2, 1)}
+    proxy.sourceModel().removeRow(2)
+    assert highlighted(proxy) == set()
+
+
+def test_highlight_maps_from_a_proxy_on_top(qtbot):
+    table, proxy = make_hover_table(qtbot, mode="row")
+    sort_proxy = core.SortFilterProxyModel(parent=table)
+    sort_proxy.setSourceModel(proxy)
+    sort_proxy.sort(0, constants.DESCENDING)
+    table.set_model(sort_proxy)
+    hover(table, sort_proxy.index(0, 0))  # row "20", row 2 of the highlight proxy
+    assert highlighted(proxy) == {(2, 0), (2, 1)}
+
+
+def test_highlight_row_mode_in_a_tree_only_hits_the_same_parent(qtbot):
+    from prettyqt import widgets
+
+    model = gui.StandardItemModel()
+    for name in ("a", "b"):
+        parent = gui.StandardItem(name)
+        parent.appendRow([gui.StandardItem(f"{name}0")])
+        parent.appendRow([gui.StandardItem(f"{name}1")])
+        model.appendRow([parent])
+    tree = widgets.TreeView()
+    qtbot.addWidget(tree)
+    tree.set_model(model)
+    proxy = itemmodels.HighlightMouseProxyModel(parent=tree, mode="row")
+    proxy.setSourceModel(model)
+    tree.set_model(proxy)
+    tree.expandAll()
+    tree.resize(300, 300)
+    tree.show()
+    qtbot.waitExposed(tree)
+    a = proxy.index(0, 0)
+    hover(tree, proxy.index(1, 0, a))
+    color = proxy.get_highlight_color()
+    assert proxy.data(proxy.index(1, 0, a), constants.BACKGROUND_ROLE) == color
+    assert proxy.data(proxy.index(1, 0), constants.BACKGROUND_ROLE) != color
+    b = proxy.index(1, 0)
+    assert proxy.data(proxy.index(1, 0, b), constants.BACKGROUND_ROLE) != color
+
+
+def test_highlight_mode_and_color_changes_signal(qtbot):
+    table, proxy = make_hover_table(qtbot, mode="single")
+    hover(table, proxy.index(1, 1))
+    rec = Recorder(proxy)
+    proxy.set_highlight_mode("column")
+    assert highlighted(proxy) == {(0, 1), (1, 1), (2, 1)}
+    assert ((0, 1), (2, 1), [BG]) in rec.changed
+    rec.changed.clear()
+    proxy.set_highlight_color("blue")
+    assert proxy.get_highlight_color() == gui.QColor("blue")
+    assert ((0, 1), (2, 1), [BG]) in rec.changed
