@@ -6,7 +6,7 @@ and FlattenTreeProxyModel.
 
 import pytest
 
-from prettyqt import constants, core, gui, itemmodels
+from prettyqt import constants, core, gui, itemmodels, widgets
 from prettyqt.itemmodels.proxies.stackproxymodel import StackProxyModel
 from prettyqt.itemmodels.proxies.unmeltproxymodel import UnmeltProxyModel
 
@@ -198,6 +198,20 @@ FLAT_PROXIES = {
 
 
 @pytest.mark.parametrize("name", list(FLAT_PROXIES))
+def test_flat_proxy_header_data_never_raises(name):
+    proxy = FLAT_PROXIES[name]()
+    for orientation in (constants.HORIZONTAL, constants.VERTICAL):
+        for section in (-1, 0, 99):
+            proxy.headerData(section, orientation)
+    proxy.setSourceModel(make_table())
+    for orientation in (constants.HORIZONTAL, constants.VERTICAL):
+        assert proxy.headerData(99, orientation) is None
+        assert proxy.headerData(-1, orientation) is None
+    proxy.setSourceModel(None)
+    assert proxy.headerData(0, constants.HORIZONTAL) in (None, "Variable")
+
+
+@pytest.mark.parametrize("name", list(FLAT_PROXIES))
 def test_flat_proxy_resets_when_the_source_gets_deleted(name, qapp):
     proxy = FLAT_PROXIES[name]()
     source = make_long()
@@ -218,3 +232,87 @@ def test_flatten_tree_resets_when_the_source_gets_deleted(qapp):
     source.deleteLater()
     qapp.sendPostedEvents(None, core.QEvent.Type.DeferredDelete)
     assert proxy.rowCount() == 0
+
+
+def test_melt_edit_keeps_the_view_state_and_signals_every_block(qtmodeltester, qtbot):
+    source = make_table()
+    proxy = itemmodels.MeltProxyModel([0])
+    proxy.setSourceModel(source)
+    qtmodeltester.check(proxy, force_py=True)
+    view = widgets.TableView()
+    qtbot.add_widget(view)
+    view.setModel(proxy)
+    view.setCurrentIndex(proxy.index(4, 2))
+    resets = Recorder(proxy.modelReset)
+    spy = Recorder(proxy.dataChanged)
+    # id column 0 of source row 1 shows up in proxy rows 1 and 4
+    assert proxy.setData(proxy.index(4, 0), "x")
+    assert column(proxy) == ["00", "x", "20", "00", "x", "20"]
+    assert {(1, 0), (4, 0)} <= changed_cells(spy)
+    # value column 2 of source row 2 is proxy row 5
+    spy.clear()
+    assert proxy.setData(proxy.index(5, 2), "y")
+    assert {(5, 2)} <= changed_cells(spy)
+    assert (2, 2) not in changed_cells(spy)
+    assert len(resets) == 0
+    assert view.currentIndex().row() == 4  # noqa: PLR2004
+    # header changes still update the variable column
+    source.setHorizontalHeaderLabels(["a", "b", "c"])
+    assert column(proxy, 1) == ["b", "b", "b", "c", "c", "c"]
+
+
+def test_melt_maps_every_cell_back_from_source():
+    source = make_table(3, 4)
+    proxy = itemmodels.MeltProxyModel([0, 2])
+    proxy.setSourceModel(source)
+    assert proxy.rowCount() == 6  # noqa: PLR2004
+    for row in range(proxy.rowCount()):
+        for col in (0, 1, 3):
+            index = proxy.index(row, col)
+            back = proxy.mapFromSource(proxy.mapToSource(index))
+            assert back.column() == col
+            # id columns map back to the first block
+            assert back.row() == (row if col == 3 else row % 3)  # noqa: PLR2004
+    assert not proxy.mapToSource(proxy.index(0, 2)).isValid()
+    proxy.set_id_columns([1])
+    assert proxy.rowCount() == 9  # noqa: PLR2004
+    assert column(proxy, 1) == ["h0"] * 3 + ["h2"] * 3 + ["h3"] * 3
+
+
+def test_stack_edit_signals_the_cell_without_reset(qtmodeltester):
+    source = make_table(2, 3)
+    proxy = StackProxyModel()
+    proxy.setSourceModel(source)
+    qtmodeltester.check(proxy, force_py=True)
+    resets = Recorder(proxy.modelReset)
+    spy = Recorder(proxy.dataChanged)
+    assert proxy.setData(proxy.index(4, 1), "x")  # source (1, 1)
+    assert source.index(1, 1).data() == "x"
+    assert {(4, 1)} <= changed_cells(spy)
+    assert len(resets) == 0
+    source.setHorizontalHeaderLabels(["a", "b", "c"])
+    assert column(proxy) == ["a", "b", "c", "a", "b", "c"]
+
+
+def test_unmelt_value_edit_signals_the_cell_without_reset(qtmodeltester):
+    source = make_long()
+    proxy = UnmeltProxyModel([0], 1, 2)
+    proxy.setSourceModel(source)
+    qtmodeltester.check(proxy, force_py=True)
+    assert column(proxy, 2) == ["130", "150"]
+    resets = Recorder(proxy.modelReset)
+    spy = Recorder(proxy.dataChanged)
+    assert proxy.setData(proxy.index(1, 2), "151")
+    assert source.index(3, 2).data() == "151"
+    assert changed_cells(spy) == {(1, 2)}
+    assert len(resets) == 0
+    # a new variable name reshapes the proxy
+    source.setData(source.index(3, 1), "age")
+    assert len(resets) == 1
+    assert proxy.columnCount() == 4  # noqa: PLR2004
+    assert [proxy.headerData(i, constants.HORIZONTAL) for i in range(4)] == [
+        "ID",
+        "age",
+        "height",
+        "weight",
+    ]

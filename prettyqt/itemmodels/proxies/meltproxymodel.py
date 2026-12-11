@@ -74,20 +74,60 @@ class MeltProxyModel(FlatProxyModel):
         self._id_columns = id_columns
         self._var_name = var_name
         self._value_name = value_name
+        self._value_columns: list[int] = []
+        # source column -> position in value_columns (= block of proxy rows)
+        self._value_blocks: dict[int, int] = {}
         super().__init__(**kwargs)
+
+    def _update_cache(self):
+        source = self.sourceModel()
+        colcount = 0 if source is None else source.columnCount()
+        self._value_columns = [i for i in range(colcount) if i not in self._id_columns]
+        self._value_blocks = {col: i for i, col in enumerate(self._value_columns)}
+
+    @staticmethod
+    def _structure_signals(model: core.QAbstractItemModel):
+        # data changes cannot reshape a melted table, they get forwarded.
+        return FlatProxyModel._shape_signals(model)
+
+    def _source_connections(self, model: core.QAbstractItemModel) -> list:
+        connections = super()._source_connections(model)
+        return [*connections, (model.dataChanged, self._on_source_data_changed)]
+
+    def _on_source_data_changed(
+        self,
+        top_left: core.ModelIndex,
+        bottom_right: core.ModelIndex,
+        roles: list[int] | None = None,
+    ):
+        source = self.sourceModel()
+        if source is None or top_left.parent().isValid():
+            return
+        top, bottom = top_left.row(), bottom_right.row()
+        left, right = top_left.column(), bottom_right.column()
+        row_count = source.rowCount()
+        # id columns are repeated in every block of proxy rows.
+        id_cols = [i for i, col in enumerate(self._id_columns) if left <= col <= right]
+        value_col = self.columnCount() - 1
+        for block, source_col in enumerate(self._value_columns):
+            cols = [*id_cols, value_col] if left <= source_col <= right else id_cols
+            if cols:
+                offset = block * row_count
+                self.dataChanged.emit(
+                    self.index(offset + top, min(cols)),
+                    self.index(offset + bottom, max(cols)),
+                    roles or [],
+                )
 
     @property
     def value_columns(self) -> list[int]:
-        if self.sourceModel() is None:
-            return []
-        colcount = self.sourceModel().columnCount()
-        return [i for i in range(colcount) if i not in self._id_columns]
+        return self._value_columns
 
     def rowCount(self, parent: core.ModelIndex | None = None) -> int:
         parent = parent or core.ModelIndex()
         if parent.isValid() or self.sourceModel() is None:
             return 0
-        return self.sourceModel().rowCount() * len(self.value_columns)
+        return self.sourceModel().rowCount() * len(self._value_columns)
 
     def columnCount(self, parent: core.ModelIndex | None = None) -> int:
         parent = parent or core.ModelIndex()
@@ -104,25 +144,30 @@ class MeltProxyModel(FlatProxyModel):
     def is_value_column(self, column: int) -> bool:
         return column == self.columnCount() - 1
 
+    def _get_block(self, row: int) -> int | None:
+        """Return the position in value_columns for given proxy row."""
+        source = self.sourceModel()
+        if source is None or (row_count := source.rowCount()) == 0:
+            return None
+        block = row // row_count
+        return block if 0 <= block < len(self._value_columns) else None
+
     def data(
         self,
         index: core.ModelIndex,
         role: constants.ItemDataRole = constants.DISPLAY_ROLE,
     ):
-        if not index.isValid():
+        if not index.isValid() or (source := self.sourceModel()) is None:
             return None
-
-        source = self.sourceModel()
-        row, column = index.row(), index.column()
-        source_row_count = source.rowCount()
-
         # Handle variable column
-        if self.is_variable_column(column):
-            if role in (constants.DISPLAY_ROLE, constants.EDIT_ROLE):
-                col = row // source_row_count
-                header = source.headerData(self.value_columns[col], constants.HORIZONTAL)
-                return None if header is None else str(header)
-            return None
+        if self.is_variable_column(index.column()):
+            if role not in (constants.DISPLAY_ROLE, constants.EDIT_ROLE):
+                return None
+            if (block := self._get_block(index.row())) is None:
+                return None
+            col = self._value_columns[block]
+            header = source.headerData(col, constants.HORIZONTAL)
+            return None if header is None else str(header)
         return self.mapToSource(index).data(role)
 
     def headerData(
@@ -131,16 +176,18 @@ class MeltProxyModel(FlatProxyModel):
         orientation: constants.Orientation,
         role: constants.ItemDataRole = constants.DISPLAY_ROLE,
     ):
-        if role != constants.DISPLAY_ROLE:
+        if role != constants.DISPLAY_ROLE or (source := self.sourceModel()) is None:
             return None
         if orientation != constants.HORIZONTAL:
-            return str(section)
+            return str(section) if 0 <= section < self.rowCount() else None
         if self.is_variable_column(section):
             return self._var_name or "Variable"
         if self.is_value_column(section):
             return self._value_name or "Value"
+        if not self.is_source_column(section):
+            return None
         section = self.get_source_column_for_proxy_column(section)
-        return self.sourceModel().headerData(section, orientation, role)
+        return source.headerData(section, orientation, role)
 
     def get_source_column_for_proxy_column(self, column: int) -> int:
         return self._id_columns[column]
@@ -153,36 +200,30 @@ class MeltProxyModel(FlatProxyModel):
         if source is None or not proxy_index.isValid():
             return core.ModelIndex()
         row, column = proxy_index.row(), proxy_index.column()
-        row_count = source.rowCount()
-        if self.is_variable_column(column) or row_count == 0:
+        if self.is_variable_column(column) or (block := self._get_block(row)) is None:
             return core.ModelIndex()
+        source_row = row % source.rowCount()
         if self.is_value_column(column):
-            source_col = self.value_columns[row // row_count]
-            source_row = row % row_count
-            return source.index(source_row, source_col, core.ModelIndex())
-        source_col = self.get_source_column_for_proxy_column(column)
-        source_row = row % row_count
-        return source.index(source_row, source_col)
+            return source.index(source_row, self._value_columns[block])
+        if not self.is_source_column(column):
+            return core.ModelIndex()
+        return source.index(source_row, self.get_source_column_for_proxy_column(column))
 
     def mapFromSource(self, source_index: core.ModelIndex) -> core.ModelIndex:
         if not source_index.isValid() or source_index.parent().isValid():
             return core.ModelIndex()
-
-        source = self.sourceModel()
+        if (source := self.sourceModel()) is None:
+            return core.ModelIndex()
         source_row = source_index.row()
         source_col = source_index.column()
-
         # Handle ID columns (they are repeated, map to the first block)
         if source_col in self._id_columns:
             proxy_col = self.get_proxy_column_for_source_column(source_col)
             return self.index(source_row, proxy_col)
-
         # Handle value columns
-        if source_col in self.value_columns:
-            value_col_idx = self.value_columns.index(source_col)
-            proxy_row = source_row + (value_col_idx * source.rowCount())
+        if (block := self._value_blocks.get(source_col)) is not None:
+            proxy_row = source_row + block * source.rowCount()
             return self.index(proxy_row, self.columnCount() - 1)
-
         return core.ModelIndex()
 
     def flags(self, index: core.ModelIndex) -> constants.ItemFlag:
@@ -197,8 +238,8 @@ class MeltProxyModel(FlatProxyModel):
     def set_id_columns(self, columns: list[int]):
         """Set identifier variable columns."""
         with self.reset_model():
-            self._id_columns = columns
-        self._update_cache()
+            self._id_columns = list(columns)
+            self._update_cache()
 
     def get_var_name(self) -> str:
         """Get variable column header."""

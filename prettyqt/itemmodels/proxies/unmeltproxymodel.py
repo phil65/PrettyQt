@@ -72,6 +72,9 @@ class UnmeltProxyModel(FlatProxyModel):
         self._lookup: dict[tuple[tuple, str], int] = {}
         # id tuple -> first source row with these ids
         self._id_rows: dict[tuple, int] = {}
+        # id tuple -> proxy row, variable name -> proxy column
+        self._id_positions: dict[tuple, int] = {}
+        self._var_positions: dict[str, int] = {}
         super().__init__(**kwargs)
 
     def _get_ids(self, source_row: int) -> tuple:
@@ -82,6 +85,8 @@ class UnmeltProxyModel(FlatProxyModel):
         """Update internal cache of unique variables and IDs."""
         self._lookup.clear()
         self._id_rows.clear()
+        self._id_positions.clear()
+        self._var_positions.clear()
         source = self.sourceModel()
         if source is None:
             self._unique_vars, self._unique_ids = [], []
@@ -96,6 +101,46 @@ class UnmeltProxyModel(FlatProxyModel):
         self._unique_vars = sorted(variables)
         # keep order of first appearance (ids may not be sortable)
         self._unique_ids = list(self._id_rows)
+        self._id_positions = {ids: i for i, ids in enumerate(self._unique_ids)}
+        offset = len(self._id_columns)
+        self._var_positions = {var: offset + i for i, var in enumerate(self._unique_vars)}
+
+    @staticmethod
+    def _structure_signals(model: core.QAbstractItemModel):
+        # only changes of id or variable cells reshape, see _on_source_data_changed.
+        return FlatProxyModel._shape_signals(model)
+
+    def _source_connections(self, model: core.QAbstractItemModel) -> list:
+        connections = super()._source_connections(model)
+        return [*connections, (model.dataChanged, self._on_source_data_changed)]
+
+    def _on_source_data_changed(
+        self,
+        top_left: core.ModelIndex,
+        bottom_right: core.ModelIndex,
+        roles: list[int] | None = None,
+    ):
+        if top_left.parent().isValid() or (source := self.sourceModel()) is None:
+            return
+        left, right = top_left.column(), bottom_right.column()
+        shape_columns = [*self._id_columns, self._variable_column]
+        if any(left <= col <= right for col in shape_columns):
+            self._on_source_changed()
+            return
+        if not left <= self._value_column <= right:
+            return
+        mapped = [
+            self.mapFromSource(source.index(row, self._value_column))
+            for row in range(top_left.row(), bottom_right.row() + 1)
+        ]
+        if not (cells := [(i.row(), i.column()) for i in mapped if i.isValid()]):
+            return
+        rows, cols = [r for r, _ in cells], [c for _, c in cells]
+        self.dataChanged.emit(
+            self.index(min(rows), min(cols)),
+            self.index(max(rows), max(cols)),
+            roles or [],
+        )
 
     def rowCount(self, parent: core.ModelIndex | None = None) -> int:
         """Return number of rows in the model."""
@@ -118,9 +163,11 @@ class UnmeltProxyModel(FlatProxyModel):
         """Return header data for given section and orientation."""
         if orientation != constants.HORIZONTAL or role != constants.DISPLAY_ROLE:
             return None
+        if (source := self.sourceModel()) is None or section < 0:
+            return None
         if section < len(self._id_columns):
             # Return original header for ID columns
-            return self.sourceModel().headerData(
+            return source.headerData(
                 self._id_columns[section], constants.HORIZONTAL, role
             )
         # Return variable name for value columns
@@ -141,6 +188,8 @@ class UnmeltProxyModel(FlatProxyModel):
         if not proxy_index.isValid() or self.sourceModel() is None:
             return core.ModelIndex()
         row, col = proxy_index.row(), proxy_index.column()
+        if not 0 <= row < len(self._unique_ids):
+            return core.ModelIndex()
         ids = self._unique_ids[row]
         if col < len(self._id_columns):
             source_row = self._id_rows[ids]
@@ -156,16 +205,15 @@ class UnmeltProxyModel(FlatProxyModel):
             return core.ModelIndex()
         source_row, source_col = source_index.row(), source_index.column()
         ids = self._get_ids(source_row)
-        if ids not in self._id_rows:
+        if (proxy_row := self._id_positions.get(ids)) is None:
             return core.ModelIndex()
-        proxy_row = self._unique_ids.index(ids)
         if source_col in self._id_columns:
             return self.index(proxy_row, self._id_columns.index(source_col))
-        if source_col == self._value_column:
-            var = str(self.sourceModel().index(source_row, self._variable_column).data())
-            proxy_col = len(self._id_columns) + self._unique_vars.index(var)
-            return self.index(proxy_row, proxy_col)
-        return core.ModelIndex()
+        if source_col != self._value_column:
+            return core.ModelIndex()
+        var = str(self.sourceModel().index(source_row, self._variable_column).data())
+        proxy_col = self._var_positions.get(var, -1)  # invalid index if unknown
+        return self.index(proxy_row, proxy_col)
 
     def flags(self, index: core.ModelIndex) -> constants.ItemFlag:
         source_index = self.mapToSource(index)

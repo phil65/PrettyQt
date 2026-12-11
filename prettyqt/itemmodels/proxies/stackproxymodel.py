@@ -62,6 +62,29 @@ class StackProxyModel(FlatProxyModel):
         self._level = level
         super().__init__(**kwargs)
 
+    @staticmethod
+    def _structure_signals(model: core.QAbstractItemModel):
+        # data changes cannot reshape a stacked table, they get forwarded.
+        return FlatProxyModel._shape_signals(model)
+
+    def _source_connections(self, model: core.QAbstractItemModel) -> list:
+        connections = super()._source_connections(model)
+        return [*connections, (model.dataChanged, self._on_source_data_changed)]
+
+    def _on_source_data_changed(
+        self,
+        top_left: core.ModelIndex,
+        bottom_right: core.ModelIndex,
+        roles: list[int] | None = None,
+    ):
+        source = self.sourceModel()
+        if source is None or top_left.parent().isValid():
+            return
+        col_count = source.columnCount()
+        first = top_left.row() * col_count + top_left.column()
+        last = bottom_right.row() * col_count + bottom_right.column()
+        self.dataChanged.emit(self.index(first, 1), self.index(last, 1), roles or [])
+
     def rowCount(self, parent: core.ModelIndex | None = None) -> int:
         """Return number of rows in stacked format."""
         parent = parent or core.ModelIndex()
@@ -75,29 +98,29 @@ class StackProxyModel(FlatProxyModel):
         parent = parent or core.ModelIndex()
         return 0 if parent.isValid() or self.sourceModel() is None else 2
 
+    def _get_source_cell(self, row: int) -> tuple[int, int] | None:
+        """Return (source row, source column) for given proxy row."""
+        source = self.sourceModel()
+        if source is None or not 0 <= row < self.rowCount():
+            return None
+        return divmod(row, source.columnCount())
+
     def data(
         self,
         index: core.ModelIndex,
         role: constants.ItemDataRole = constants.DISPLAY_ROLE,
     ) -> Any:
         """Return data for given index and role."""
-        if not index.isValid():
+        if not index.isValid() or (cell := self._get_source_cell(index.row())) is None:
             return None
-
         source = self.sourceModel()
-        total_cols = source.columnCount()
-
-        # Calculate original row and column
-        source_row = index.row() // total_cols
-        source_col = index.row() % total_cols
-
+        source_row, source_col = cell
         # First column shows the header name
         if index.column() == 0:
             if role not in (constants.DISPLAY_ROLE, constants.EDIT_ROLE):
                 return None
-            header = source.headerData(source_col, constants.HORIZONTAL, role)
+            header = source.headerData(source_col, constants.HORIZONTAL)
             return None if header is None else str(header)
-
         # Second column shows the value
         return source.index(source_row, source_col).data(role)
 
@@ -117,14 +140,9 @@ class StackProxyModel(FlatProxyModel):
         """Map proxy index to source index."""
         if not proxy_index.isValid() or proxy_index.column() != 1:
             return core.ModelIndex()
-
-        source = self.sourceModel()
-        total_cols = source.columnCount()
-
-        source_row = proxy_index.row() // total_cols
-        source_col = proxy_index.row() % total_cols
-
-        return source.index(source_row, source_col)
+        if (cell := self._get_source_cell(proxy_index.row())) is None:
+            return core.ModelIndex()
+        return self.sourceModel().index(*cell)
 
     def flags(self, index: core.ModelIndex) -> constants.ItemFlag:
         if index.isValid() and index.column() == 0:
@@ -135,10 +153,9 @@ class StackProxyModel(FlatProxyModel):
         """Map source index to proxy index."""
         if not source_index.isValid() or source_index.parent().isValid():
             return core.ModelIndex()
-
-        proxy_row = (
-            source_index.row() * self.sourceModel().columnCount() + source_index.column()
-        )
+        if (source := self.sourceModel()) is None:
+            return core.ModelIndex()
+        proxy_row = source_index.row() * source.columnCount() + source_index.column()
         return self.index(proxy_row, 1)
 
 
