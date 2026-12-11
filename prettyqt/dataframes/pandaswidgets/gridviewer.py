@@ -192,15 +192,17 @@ class GridDataFrameViewer(SortableViewerMixin, widgets.Widget):
         self.table_header.viewport().setMouseTracking(True)
         self.table_header.viewport().installEventFilter(self)
 
+        table_data = self.table_data  # not `self`: no reference cycle to the viewer
+
         def _kind_for_col(col: int):
-            cols = self.table_data.frame_model().column_info
+            cols = table_data.frame_model().column_info
             return cols[col].kind if 0 <= col < len(cols) else None
 
         self.table_header.setItemDelegate(
             _viewer_style.HeaderCellDelegate(
                 constants.HORIZONTAL,
                 self.table_header,
-                sort_state_getter=self.get_sort_state,
+                sort_state_getter=self.sorter.get_sort_state,
                 kind_getter=_kind_for_col,
                 show_dtype_icons=dtype_icons,
             )
@@ -209,9 +211,7 @@ class GridDataFrameViewer(SortableViewerMixin, widgets.Widget):
             pandasmodels.HorizontalHeaderModel(self.holder, parent=self.table_header)
         )
         self.table_header.clicked.connect(self._on_header_clicked)
-        self.sorter.sort_state_changed.connect(
-            lambda _state: self.table_header.viewport().update()
-        )
+        self.sorter.sort_state_changed.connect(self._on_sort_state_changed)
 
         # 4. Row index table (bottom-left)
         self.table_index = widgets.TableView(parent=self)
@@ -577,6 +577,9 @@ class GridDataFrameViewer(SortableViewerMixin, widgets.Widget):
             self._syncing_selection = False
 
     # --- sorting ---
+
+    def _on_sort_state_changed(self, _state: object):
+        self.table_header.viewport().update()
 
     def _on_header_clicked(self, ix: core.QModelIndex):
         header_model = self.table_header.model()

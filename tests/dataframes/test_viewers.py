@@ -602,3 +602,94 @@ def test_viewer_under_app_style_sheet(qtbot, qapp, viewer_cls):
     qapp.processEvents()  # StyleChange: restyled without the app style sheet
     if not isinstance(widget, SimpleDataFrameViewer):
         assert widget.table_data.styleSheet() == ""
+
+
+def _prettyqt_widgets_free_at_once() -> bool:
+    """Whether prettyqt widgets are freed by refcounting (prettyqt PR #215)."""
+    import gc
+    import weakref
+
+    from prettyqt import widgets
+
+    gc.disable()
+    try:
+        widget = widgets.Widget()
+        ref = weakref.ref(widget)
+        del widget
+        return ref() is None
+    finally:
+        gc.enable()
+
+
+@pytest.fixture
+def acyclic_prettyqt(qapp):
+    if not _prettyqt_widgets_free_at_once():
+        pytest.skip("prettyqt widgets are reference cycles (fixed by prettyqt PR #215)")
+
+
+@pytest.mark.usefixtures("acyclic_prettyqt")
+@pytest.mark.parametrize("viewer_cls", VIEWERS)
+def test_dropped_viewer_is_freed_at_once(viewer_cls):
+    """A viewer nobody references is deleted right away, not by a later GC run.
+
+    The header views held the viewer, their delegates its bound `get_sort_state`
+    and the sort-state slots were lambdas over the viewer: reference cycles. A
+    cyclic GC run inside a model's data() then deleted a dropped, shown viewer in
+    the middle of its own paint (see test_dropped_viewer_survives_gc_during_paint).
+    """
+    import gc
+    import weakref
+
+    gc.disable()
+    try:
+        viewer = viewer_cls(pd.DataFrame({"a": [1, 2], "b": ["x", "y"]}))
+        ref = weakref.ref(viewer)
+        del viewer
+        assert ref() is None
+    finally:
+        gc.enable()
+
+
+@pytest.mark.usefixtures("acyclic_prettyqt")
+def test_dropped_viewer_survives_gc_during_paint():
+    """A shown viewer dropped before its first paint must not crash (subprocess)."""
+    import os
+    import subprocess
+    import sys
+
+    from prettyqt import qt
+
+    code = """
+import gc
+import pandas as pd
+from prettyqt import widgets
+from cutepandas import pandasmodels, pandaswidgets
+
+app = widgets.Application([])
+data = pandasmodels.DataFrameModel.data
+collect = [False]
+
+
+def data_with_gc(self, *args):
+    if collect[0]:  # a GC run while the viewer paints (any allocation may start one)
+        collect[0] = False
+        gc.collect()
+    return data(self, *args)
+
+
+pandasmodels.DataFrameModel.data = data_with_gc
+gc.disable()
+for cls in (pandaswidgets.DataFrameViewer, pandaswidgets.GridDataFrameViewer):
+    viewer = cls(pd.DataFrame({"a": [1, 2], "b": ["x", "y"]}))
+    viewer.show()
+    del viewer  # dropped before its first paint
+    collect[0] = True
+    app.processEvents()
+print("ok")
+"""
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_API=qt.API)
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, env=env, timeout=120
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert "ok" in result.stdout

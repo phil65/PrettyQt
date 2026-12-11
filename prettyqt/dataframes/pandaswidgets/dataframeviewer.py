@@ -1,5 +1,6 @@
 import logging
 from typing import TYPE_CHECKING, Any
+import weakref
 
 import numpy as np
 import pandas as pd
@@ -242,9 +243,7 @@ class DataFrameViewer(SortableViewerMixin, widgets.Widget):
             show_dtype_icons=dtype_icons,
         )
         self.table_columns.clicked.connect(self.on_clicked)
-        self.sorter.sort_state_changed.connect(
-            lambda _state: self.table_columns.viewport().update()
-        )
+        self.sorter.sort_state_changed.connect(self._on_sort_state_changed)
 
         self.table_index = HeaderView(orientation=constants.VERTICAL, parent=self)
         self.table_columns.selectionModel().selectionChanged.connect(
@@ -414,6 +413,9 @@ class DataFrameViewer(SortableViewerMixin, widgets.Widget):
     #         | SelectionFlag.ClearAndSelect,
     #     )
     #     self.table_index._on_selection_changed(selected, deselected)
+
+    def _on_sort_state_changed(self, _state: object):
+        self.table_columns.viewport().update()
 
     def on_clicked(self, ix: core.QModelIndex):
         """Request a sort by the clicked leaf column; clicking again reverses."""
@@ -587,7 +589,9 @@ class HeaderView(custom_widgets.OrientedTableView):
     ):
         super().__init__(orientation, parent=parent)
 
-        self._viewer = parent
+        # Weak: a strong reference to the parent would make every viewer a
+        # reference cycle, deleted by a later GC run (maybe while it paints).
+        self._viewer_ref = weakref.ref(parent)
         self.table = parent.table_data
         # These are used during column resizing
         self._header_is_resizing: int | None = None
@@ -614,7 +618,9 @@ class HeaderView(custom_widgets.OrientedTableView):
             _viewer_style.HeaderCellDelegate(
                 orientation,
                 self,
-                sort_state_getter=parent.get_sort_state if self.is_horizontal() else None,
+                sort_state_getter=(
+                    parent.sorter.get_sort_state if self.is_horizontal() else None
+                ),
                 kind_getter=_kind_for_col if self.is_horizontal() else None,
                 show_dtype_icons=show_dtype_icons and self.is_horizontal(),
             )
@@ -637,6 +643,13 @@ class HeaderView(custom_widgets.OrientedTableView):
         else:
             model = pandasmodels.VerticalHeaderModel(parent.holder, parent=self)
         self.set_model(model)
+
+    @property
+    def _viewer(self) -> DataFrameViewer:
+        if (viewer := self._viewer_ref()) is None:
+            msg = "The viewer of this header was deleted."
+            raise RuntimeError(msg)
+        return viewer
 
     def header_model(
         self,
