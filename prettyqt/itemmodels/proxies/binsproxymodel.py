@@ -1,5 +1,7 @@
 import itertools
 import logging
+import math
+import numbers
 from typing import TYPE_CHECKING, Any
 
 from prettyqt import constants, core
@@ -10,6 +12,31 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+
+
+def _check_bins(bins: Sequence[float | int]) -> list[float | int]:
+    """Return the bin edges as a list, raise ValueError for invalid edges.
+
+    Edges must be at least two real numbers (no NaN), strictly increasing.
+    """
+    edges = list(bins)
+    if len(edges) < 2:  # noqa: PLR2004
+        msg = f"At least two bin edges are needed, got {edges!r}"
+        raise ValueError(msg)
+    for edge in edges:
+        if not isinstance(edge, numbers.Real) or math.isnan(edge):
+            msg = f"Bin edges must be real numbers (no NaN), got {edge!r}"
+            raise ValueError(msg)
+    if any(left >= right for left, right in itertools.pairwise(edges)):
+        msg = f"Bin edges must be strictly increasing, got {edges!r}"
+        raise ValueError(msg)
+    return edges
+
+
+def _check_labels(labels: Sequence[str] | None, bins: Sequence[float | int]):
+    if labels is not None and len(labels) != len(bins) - 1:
+        msg = "Number of labels must be equal to number of bins - 1"
+        raise ValueError(msg)
 
 
 class BinsProxyModel(core.IdentityProxyModel):
@@ -70,23 +97,23 @@ class BinsProxyModel(core.IdentityProxyModel):
 
         Args:
             column: Column index to bin
-            bins: Bin edges (including leftmost and rightmost)
+            bins: Bin edges (including leftmost and rightmost), at least two,
+                  strictly increasing
             labels: Labels for bins (length should be len(bins)-1)
             right: Whether bins includes the rightmost edge
             kwargs: Additional keyword arguments
         """
-        if labels is not None and len(labels) != len(bins) - 1:
-            msg = "Number of labels must be equal to number of bins - 1"
-            raise ValueError(msg)
+        edges = _check_bins(bins)
+        _check_labels(labels, edges)
         self._column = column
-        self._bins = list(bins)
+        self._bins = edges
         self._labels = list(labels) if labels is not None else None
         self._right = right
         super().__init__(**kwargs)
 
     def _get_bin(self, value: float | None) -> int | None:
         """Get bin index for value. None if value is outside of the bins."""
-        if value is None or len(self._bins) < 2:  # noqa: PLR2004
+        if value is None:
             return None
         for i, (left, right) in enumerate(itertools.pairwise(self._bins)):
             if (left < value <= right) if self._right else (left <= value < right):
@@ -162,12 +189,11 @@ class BinsProxyModel(core.IdentityProxyModel):
         return self._bins
 
     def set_bins(self, bins: Sequence[float]):
-        """Set bin edges."""
-        if self._labels is not None and len(self._labels) != len(bins) - 1:
-            msg = "Number of labels must be equal to number of bins - 1"
-            raise ValueError(msg)
+        """Set bin edges (at least two, strictly increasing)."""
+        edges = _check_bins(bins)
+        _check_labels(self._labels, edges)
         with self.reset_model():
-            self._bins = list(bins)
+            self._bins = edges
 
     def get_labels(self) -> list[str] | None:
         """Get bin labels."""
@@ -175,9 +201,7 @@ class BinsProxyModel(core.IdentityProxyModel):
 
     def set_labels(self, labels: Sequence[str] | None):
         """Set bin labels."""
-        if labels is not None and len(labels) != len(self._bins) - 1:
-            msg = "Number of labels must be equal to number of bins - 1"
-            raise ValueError(msg)
+        _check_labels(labels, self._bins)
         with self.reset_model():
             self._labels = list(labels) if labels is not None else None
 
