@@ -1,6 +1,5 @@
 """Tests for `datacook` package."""
 
-import gc
 import os
 
 
@@ -25,23 +24,27 @@ def _qapp(qapp):
     """
 
 
-@pytest.fixture(scope="session", autouse=True)
-def _freeze_startup_objects():
-    """Keep the objects of the imports out of the per-test collections (fast)."""
-    gc.collect()
-    gc.freeze()
+@pytest.fixture
+def qtbot(qtbot):
+    """pytest-qt's qtbot, keeping the widgets given to addWidget until it closed them.
 
-
-@pytest.fixture(autouse=True)
-def _collect_garbage(_freeze_startup_objects):
-    """Free the previous tests' garbage before a test, not at random inside it.
-
-    With PyQt6, a cyclic-GC run in the middle of a later test (freeing widgets and
-    models of earlier tests) crashed the suite in a view's paint
-    (`QAbstractItemModel::multiData` on a freed model) depending on allocation
-    patterns. Collecting up front makes the runs deterministic.
+    pytest-qt holds them weakly. A widget only the test function referenced was
+    garbage when the function returned, before pytest-qt painted it (processEvents)
+    and closed it. prettyqt widgets were reference cycles (prettyqt PR #215), so
+    the cyclic GC deleted them at a random point, also in the middle of their own
+    paint (a model's data() allocating): PyQt6 segfaulted in
+    `QAbstractItemModel::multiData`.
     """
-    gc.collect()
+    kept = []
+    add_widget = qtbot.addWidget
+
+    def keep_widget(widget, **kwargs):
+        kept.append(widget)
+        add_widget(widget, **kwargs)
+
+    qtbot.addWidget = qtbot.add_widget = keep_widget
+    yield qtbot
+    kept.clear()
 
 
 @pytest.fixture
