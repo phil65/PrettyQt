@@ -499,3 +499,88 @@ def test_mapper_without_common_source_after_a_change_raises():
     right.setSourceModel(other)
     with pytest.raises(RuntimeError, match="common source"):
         mapper.map_index(0, 1, left.index(0, 0))
+
+
+# LinkedSelectionModel
+
+SEL = core.QItemSelectionModel.SelectionFlag
+
+
+def selected_cells(view) -> list[tuple[int, int]]:
+    return sorted((i.row(), i.column()) for i in view.selectionModel().selectedIndexes())
+
+
+def select_rows(view, *rows: int, flag=SEL.Select):
+    model = view.model()
+    selection = core.QItemSelection()
+    for row in rows:
+        selection.select(model.index(row, 0), model.index(row, model.columnCount() - 1))
+    view.selectionModel().select(selection, flag)
+
+
+def make_linked(qtbot):
+    """A table on a source model and one on a descending sort proxy of it."""
+    from prettyqt import widgets
+
+    model = make_table(rows=4)  # rows "00", "10", "20", "30"
+    container = widgets.Widget()  # closed by qtbot, also when a view got deleted
+    qtbot.addWidget(container)
+    plain = widgets.TableView(parent=container)
+    sorted_view = widgets.TableView(parent=container)
+    model.setParent(plain)
+    plain.set_model(model)
+    sort_proxy = core.SortFilterProxyModel(parent=sorted_view)
+    sort_proxy.setSourceModel(model)
+    sort_proxy.sort(0, constants.DESCENDING)  # rows "30", "20", "10", "00"
+    sorted_view.set_model(sort_proxy)
+    link = itemmodels.LinkedSelectionModel(plain, sorted_view)
+    return plain, sorted_view, link
+
+
+def test_linked_selection_maps_selects_and_deselects(qtbot):
+    plain, sorted_view, _link = make_linked(qtbot)
+    select_rows(plain, 0, 2)
+    assert selected_cells(sorted_view) == [(1, 0), (1, 1), (3, 0), (3, 1)]
+    select_rows(plain, 0, flag=SEL.Deselect)
+    assert selected_cells(sorted_view) == [(1, 0), (1, 1)]
+    select_rows(sorted_view, 0)  # "30"
+    assert selected_cells(plain) == [(2, 0), (2, 1), (3, 0), (3, 1)]
+
+
+def test_linked_selection_no_feedback(qtbot):
+    plain, _sorted_view, _link = make_linked(qtbot)
+    calls = []
+    plain.selectionModel().selectionChanged.connect(lambda *_: calls.append(1))
+    select_rows(plain, 1)
+    assert len(calls) == 1
+
+
+def test_linked_current_keeps_the_selection(qtbot):
+    plain, sorted_view, _link = make_linked(qtbot)
+    select_rows(plain, 0, 2)
+    plain.selectionModel().setCurrentIndex(plain.model().index(1, 0), SEL.NoUpdate)
+    current = sorted_view.selectionModel().currentIndex()
+    assert (current.row(), current.column()) == (2, 0)
+    assert selected_cells(plain) == [(0, 0), (0, 1), (2, 0), (2, 1)]
+    assert selected_cells(sorted_view) == [(1, 0), (1, 1), (3, 0), (3, 1)]
+
+
+def test_linked_selection_survives_a_deleted_view(qtbot):
+    from prettyqt import debugging
+
+    plain, sorted_view, _link = make_linked(qtbot)
+    sorted_view.deleteLater()
+    qtbot.waitUntil(lambda: debugging.is_deleted(sorted_view))
+    select_rows(plain, 1)
+    plain.selectionModel().setCurrentIndex(plain.model().index(1, 0), SEL.NoUpdate)
+    assert selected_cells(plain) == [(1, 0), (1, 1)]
+
+
+def test_linked_selection_skips_a_view_with_another_model(qtbot):
+    plain, sorted_view, _link = make_linked(qtbot)
+    other = make_table(rows=4)
+    sorted_view.set_model(other)
+    select_rows(plain, 1)
+    plain.selectionModel().setCurrentIndex(plain.model().index(1, 0), SEL.NoUpdate)
+    assert selected_cells(sorted_view) == []
+    assert not sorted_view.selectionModel().currentIndex().isValid()
