@@ -2021,3 +2021,89 @@ def test_graphicsanchor_and_gesturerecognizer():
     assert issubclass(widgets.GraphicsAnchor, core.ObjectMixin)
     assert "trigger_gesture" in widgets.gesturerecognizer.RESULT_FLAG
     assert issubclass(widgets.GestureRecognizer, widgets.QGestureRecognizer)
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [
+        widgets.Widget,
+        widgets.TableView,
+        widgets.TreeView,
+        widgets.TextEdit,
+        widgets.PlainTextEdit,
+        widgets.TabWidget,
+        widgets.StackedWidget,
+    ],
+)
+def test_dropped_widget_is_freed_at_once(qapp, factory):
+    """A widget nobody references is deleted right away, not by a later GC run.
+
+    Fx, Proxifier, TextEditSelecter and Animator held their widget strongly, so
+    every prettyqt widget was a reference cycle. A cyclic GC run can start
+    inside any Python call, also inside a model's data() while the dropped
+    widget paints itself: the widget then got deleted in the middle of its own
+    paint event (segfault, see test_dropped_view_survives_gc_during_paint).
+    """
+    import gc
+    import weakref
+
+    gc.disable()
+    try:
+        widget = factory()
+        widget.fx["windowOpacity"]  # builds the AnimationWrapper Fx keeps
+        ref = weakref.ref(widget)
+        del widget
+        assert ref() is None
+    finally:
+        gc.enable()
+
+
+def test_dropped_view_survives_gc_during_paint():
+    """A shown view dropped before its first paint must not crash the app.
+
+    Before, the view was only freed by the cyclic GC; a GC run inside the
+    model's data() deleted the view while it painted (segfault, PyQt6 and
+    PySide6). Runs in a subprocess so a crash fails the test, not the suite.
+    """
+    import os
+    import subprocess
+
+    from prettyqt import qt
+
+    code = """
+import gc
+from prettyqt import core, widgets
+
+app = widgets.Application([])
+
+
+class Model(core.AbstractTableModel):
+    collect = True
+
+    def rowCount(self, parent=None):
+        return 3
+
+    def columnCount(self, parent=None):
+        return 3
+
+    def data(self, index, role=0):
+        if Model.collect:  # a GC run while the view paints
+            Model.collect = False
+            gc.collect()
+        return "x" if role == 0 else None
+
+
+gc.disable()
+view = widgets.TableView()
+view.set_model(Model())
+view.show()
+del view
+app.processEvents()
+print("ok")
+"""
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_API=qt.API)
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, env=env, timeout=60
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert "ok" in result.stdout
