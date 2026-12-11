@@ -1,6 +1,6 @@
 """Review T1: fuzzy highlight escaping, highlight proxy, slice proxies, filters, undo."""
 
-from prettyqt import gui, itemmodels
+from prettyqt import constants, gui, itemmodels
 from prettyqt.utils import fuzzy
 
 
@@ -23,3 +23,94 @@ def test_fuzzy_proxy_display_is_escaped_html():
     proxy.setSourceModel(source)
     proxy.set_search_term("b")
     assert proxy.index(0, 0).data() == "a&lt;<b><font color='#0000ff'>b</font></b>"
+
+
+# filters with filterKeyColumn() == -1 (all columns)
+
+
+def make_numbers() -> gui.StandardItemModel:
+    model = gui.StandardItemModel()
+    for left, right in [(1, 10), (5, 2), (7, 8)]:
+        items = [gui.StandardItem(str(left)), gui.StandardItem(str(right))]
+        items[0].setData(left, constants.USER_ROLE)
+        items[1].setData(right, constants.USER_ROLE)
+        model.appendRow(items)
+    return model
+
+
+def shown(proxy) -> list[tuple]:
+    return [
+        tuple(
+            proxy.index(row, col).data(constants.USER_ROLE)
+            for col in range(proxy.columnCount())
+        )
+        for row in range(proxy.rowCount())
+    ]
+
+
+def test_predicate_filter_all_columns(qtmodeltester):
+    proxy = itemmodels.PredicateFilterProxyModel()
+    proxy.setFilterRole(constants.USER_ROLE)
+    proxy.setSourceModel(make_numbers())
+    proxy.setFilterKeyColumn(-1)
+    proxy.add_filter(lambda value: value == 2)  # noqa: PLR2004
+    assert shown(proxy) == [(5, 2)]
+    qtmodeltester.check(proxy, force_py=True)
+    # all predicates have to hold for the same cell
+    proxy.add_filter(lambda value: value > 6)  # noqa: PLR2004
+    assert shown(proxy) == []
+    proxy.clear_filters()
+    proxy.add_filter(lambda value: value > 6)  # noqa: PLR2004
+    proxy.add_filter(lambda value: value < 9)  # noqa: PLR2004
+    assert shown(proxy) == [(7, 8)]
+
+
+def test_range_filter_all_columns(qtmodeltester):
+    proxy = itemmodels.RangeFilterProxyModel(min_value=8, max_value=20)
+    proxy.setFilterRole(constants.USER_ROLE)
+    proxy.setSourceModel(make_numbers())
+    proxy.setFilterKeyColumn(-1)
+    assert shown(proxy) == [(1, 10), (7, 8)]
+    qtmodeltester.check(proxy, force_py=True)
+    proxy.setFilterKeyColumn(0)
+    assert shown(proxy) == []
+
+
+def test_value_filter_all_columns(qtmodeltester):
+    proxy = itemmodels.ValueFilterProxyModel(filter_value=2)
+    proxy.setFilterRole(constants.USER_ROLE)
+    proxy.setSourceModel(make_numbers())
+    proxy.setFilterKeyColumn(-1)
+    assert shown(proxy) == [(5, 2)]
+    qtmodeltester.check(proxy, force_py=True)
+    proxy.setFilterKeyColumn(0)
+    assert shown(proxy) == []
+
+
+def make_names() -> gui.StandardItemModel:
+    model = gui.StandardItemModel()
+    for row in [("xyz", "abc"), ("abc", "qqq"), ("www", "eee")]:
+        model.appendRow([gui.StandardItem(text) for text in row])
+    return model
+
+
+def test_fuzzy_filter_all_columns_highlights_and_scores_every_column():
+    proxy = itemmodels.FuzzyFilterProxyModel()
+    proxy.setSourceModel(make_names())
+    proxy.setFilterKeyColumn(-1)
+    proxy.set_search_term("abc")
+    assert proxy.rowCount() == 2  # noqa: PLR2004
+    backup = itemmodels.FuzzyFilterProxyModel.Roles.BackupRole
+    rows = {proxy.index(row, 0).data(backup): row for row in range(2)}
+    # the matching cell is highlighted in whatever column it is
+    assert "<font" in proxy.index(rows["xyz"], 1).data()
+    assert "<font" in proxy.index(rows["abc"], 0).data()
+    # a cell which does not match stays plain text
+    assert proxy.index(rows["xyz"], 0).data() == "xyz"
+    assert proxy.index(rows["abc"], 1).data() == "qqq"
+    # the score is the one of the best matching column
+    sort_role = itemmodels.FuzzyFilterProxyModel.Roles.SortRole
+    assert proxy.index(rows["xyz"], 0).data(sort_role) != 0
+    assert proxy.index(rows["xyz"], 0).data(sort_role) == proxy.index(
+        rows["abc"], 1
+    ).data(sort_role)

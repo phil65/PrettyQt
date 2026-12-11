@@ -69,19 +69,26 @@ class FuzzyFilterProxyModel(core.SortFilterProxyModel):
             if self.sortOrder() == constants.ASCENDING:
                 return left.row() < right.row()
             return left.row() > right.row()
-        # the score comes from the filtered column, not from the sort column
-        if (key_column := self.filterKeyColumn()) >= 0:
-            left = left.sibling(left.row(), key_column)
-            right = right.sibling(right.row(), key_column)
-        left_val = left.data()
-        right_val = right.data()
-        if left_val is None or right_val is None:
-            return left_val is None and right_val is not None
-        # since fuzzy scores are cached, it should be fine to do this here.
-        left_data = sublime_search.fuzzy_match(self._search_term, str(left_val))
-        right_data = sublime_search.fuzzy_match(self._search_term, str(right_val))
-
+        # the score comes from the filtered column(s), not from the sort column
+        left_data = self._match(left.row(), left.parent())
+        right_data = self._match(right.row(), right.parent())
+        if left_data is None or right_data is None:
+            return left_data is None and right_data is not None
         return left_data < right_data
+
+    def _match(self, source_row: int, source_parent: core.ModelIndex):
+        """Return the best (matched, score) of the filtered cells of a source row.
+
+        The filtered cells are the one of the filter key column or, for column -1,
+        all cells of the row. None if none of them has data.
+        """
+        matches = [
+            # since fuzzy scores are cached, it should be fine to do this here.
+            sublime_search.fuzzy_match(self._search_term, str(value))
+            for index in self.get_filter_indexes(source_row, source_parent)
+            if (value := index.data()) is not None
+        ]
+        return max(matches, default=None)
 
     def set_search_term(self, search_term: str):
         self._search_term = search_term
@@ -93,6 +100,24 @@ class FuzzyFilterProxyModel(core.SortFilterProxyModel):
     def get_search_term(self):
         return self._search_term
 
+    def _highlight(self, label, *, check_match: bool):
+        """Return label as rich text with the matched characters highlighted.
+
+        With check_match, a label which does not match stays as it is (filter
+        column -1: only the matching cells of a row get highlighted).
+        """
+        if not (self._search_term and self._match_color.isValid() and label):
+            return label
+        case_sensitive = self.is_filter_case_sensitive()
+        text = str(label)
+        if check_match and not sublime_search.fuzzy_match_simple(
+            self._search_term, text, case_sensitive=case_sensitive
+        ):
+            return label
+        return fuzzy.color_text(
+            self._search_term, text, self._match_color.name(), case_sensitive
+        )
+
     def data(
         self,
         index: core.ModelIndex,
@@ -102,34 +127,15 @@ class FuzzyFilterProxyModel(core.SortFilterProxyModel):
             return None
         filter_column = self.filterKeyColumn()
         match role, index.column():
-            case constants.DISPLAY_ROLE, _ if index.column() == filter_column:
+            case constants.DISPLAY_ROLE, _ if filter_column in (-1, index.column()):
                 label = super().data(index, constants.DISPLAY_ROLE)
-                return (
-                    fuzzy.color_text(
-                        self._search_term,
-                        str(label),
-                        self._match_color.name(),
-                        self.is_filter_case_sensitive(),
-                    )
-                    if self._search_term and self._match_color.isValid() and label
-                    else label
-                )
-            # case constants.DISPLAY_ROLE, 1:
-            #     idx = self.index(index.row(), filter_column)
-            #     label = super().data(idx, constants.DISPLAY_ROLE)
-            #     if label is None:
-            #         return None
-            #     result = sublime_search.fuzzy_match(self._search_term, str(label))
-            #     return str(result[1])
+                return self._highlight(label, check_match=filter_column == -1)
             case self.Roles.BackupRole, _:
                 return super().data(index, constants.DISPLAY_ROLE)
             case self.Roles.SortRole, _:
-                idx = self.index(index.row(), filter_column, index.parent())
-                label = super().data(idx, constants.DISPLAY_ROLE)
-                if label is None:
-                    return 0
-                result = sublime_search.fuzzy_match(self._search_term, str(label))
-                return result[1]
+                source_index = self.mapToSource(index)
+                best = self._match(source_index.row(), source_index.parent())
+                return 0 if best is None else best[1]
             case _, _:
                 return super().data(index, role)
 

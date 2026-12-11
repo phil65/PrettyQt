@@ -16,13 +16,16 @@ class RangeFilterProxyModel(core.SortFilterProxyModel):
         return get_repr(self, self.get_range())
 
     def filterAcceptsRow(self, source_row: int, parent: core.ModelIndex) -> bool:
+        """Accept a row if the filtered cell (column -1: any cell) is in range."""
         if self._min_value is None and self._max_value is None:
             return True
-        column = self.filterKeyColumn()
         role = self.filterRole()
-        source_model = self.sourceModel()
-        idx = source_model.index(source_row, column, parent)
-        value = source_model.data(idx, role)
+        return any(
+            self._in_range(index.data(role))
+            for index in self.get_filter_indexes(source_row, parent)
+        )
+
+    def _in_range(self, value) -> bool:
         if not isinstance(value, int | float):
             # also allow numeric strings (DisplayRole often contains strings),
             # other values (dates, ...) get compared as they are.

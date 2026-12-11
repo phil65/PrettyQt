@@ -36,21 +36,29 @@ class PredicateFilterProxyModel(core.SortFilterProxyModel):
             self._filters.append(predicate)
 
     def filterAcceptsRow(self, row, parent):
-        source = self.sourceModel()
-        col = self.filterKeyColumn()
-        role = self.filterRole()
-        index = source.index(row, col, parent)
-        data = source.data(index, role)
+        """Accept a row if all predicates hold for the filtered cell.
 
-        def apply(f: Callable):
+        With filter key column -1, a row is accepted if all predicates hold for
+        any of its cells.
+        """
+        if not self._filters:
+            return True
+        role = self.filterRole()
+
+        def apply(f: Callable, data: Any) -> bool:
             # an exception escaping filterAcceptsRow is fatal on PyQt6.
             try:
-                return f(data)
+                return bool(f(data))
             except Exception:
                 logger.debug("Predicate %r failed for %r", f, data, exc_info=True)
                 return False
 
-        return all(apply(f) for f in self._filters)
+        def accepts(data: Any) -> bool:
+            return all(apply(f, data) for f in self._filters)
+
+        return any(
+            accepts(index.data(role)) for index in self.get_filter_indexes(row, parent)
+        )
 
 
 if __name__ == "__main__":

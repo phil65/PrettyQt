@@ -33,13 +33,16 @@ class ValueFilterProxyModel(core.SortFilterProxyModel):
         return get_repr(self, self._filter_value)
 
     def filterAcceptsRow(self, source_row: int, parent: core.ModelIndex) -> bool:
+        """Accept a row if the filtered cell (column -1: any cell) has the value."""
         if self._filter_value is None:
             return True
-        column = self.filterKeyColumn()
         role = self.filterRole()
-        source_model = self.sourceModel()
-        idx = source_model.index(source_row, column, parent)
-        value = source_model.data(idx, role)
+        return any(
+            self._matches(index.data(role))
+            for index in self.get_filter_indexes(source_row, parent)
+        )
+
+    def _matches(self, value) -> bool:
         # an exception escaping filterAcceptsRow is fatal on PyQt6.
         try:
             return bool(_plain(value) == _plain(self._filter_value))

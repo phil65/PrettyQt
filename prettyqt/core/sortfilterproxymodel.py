@@ -81,19 +81,11 @@ class SortFilterProxyModel(core.AbstractProxyModelMixin, core.QSortFilterProxyMo
     def filterAcceptsRow(self, source_row: int, source_index: core.ModelIndex) -> bool:
         if self._filter_mode != "fuzzy":
             return super().filterAcceptsRow(source_row, source_index)
-        source_model = self.sourceModel()
-        if source_model is None:
-            return False
-        column = self.filterKeyColumn()
-        columns = (
-            range(source_model.columnCount(source_index)) if column == -1 else [column]
-        )
         pattern = self.filterRegularExpression().pattern()
         case_sensitive = self.is_filter_case_sensitive()
         role = self.filterRole()
-        for col in columns:
-            idx = source_model.index(source_row, col, source_index)
-            data = source_model.data(idx, role)
+        for idx in self.get_filter_indexes(source_row, source_index):
+            data = idx.data(role)
             if data is None:
                 continue
             text = data if isinstance(data, str) else str(data)
@@ -102,6 +94,22 @@ class SortFilterProxyModel(core.AbstractProxyModelMixin, core.QSortFilterProxyMo
             ):
                 return True
         return False
+
+    def get_filter_indexes(
+        self, source_row: int, source_parent: core.ModelIndex
+    ) -> list[core.ModelIndex]:
+        """Return the source indexes of given source row which the filter checks.
+
+        The cell in the filter key column, or every cell of the row if the filter
+        key column is -1 (like Qt's own filtering does). Custom filters accept a
+        row if any of these cells matches.
+        """
+        source = self.sourceModel()
+        if source is None:
+            return []
+        column = self.filterKeyColumn()
+        columns = range(source.columnCount(source_parent)) if column == -1 else [column]
+        return [source.index(source_row, col, source_parent) for col in columns]
 
     def invalidate(self):
         super().invalidate()
