@@ -1,9 +1,21 @@
-import collections
 from collections.abc import Callable
 from typing import Any
 
 from prettyqt import constants, core
+from prettyqt.itemmodels.proxies.slicecheckableproxymodel import _CheckStates
 from prettyqt.qt import QtGui
+
+
+_STYLE_ROLES = (
+    constants.FOREGROUND_ROLE,
+    constants.BACKGROUND_ROLE,
+    constants.FONT_ROLE,
+    constants.ALIGNMENT_ROLE,
+)
+
+
+def _role_key(role: constants.ItemDataRole) -> int:
+    return int(getattr(role, "value", role))
 
 
 class AppearanceProxyModel(core.IdentityProxyModel):
@@ -37,36 +49,13 @@ class AppearanceProxyModel(core.IdentityProxyModel):
         alignment_default=None,
         **kwargs,
     ):
-        self._foregrounds = collections.defaultdict(lambda: None)
-        self._backgrounds = collections.defaultdict(lambda: None)
-        self._alignments = collections.defaultdict(lambda: None)
-        self._fonts = collections.defaultdict(lambda: None)
         self._foreground_default = foreground_default
         self._background_default = background_default
         self._font_default = font_default
         self._alignment_default = alignment_default
         super().__init__(**kwargs)
-
-    # def setSourceModel(self, model):
-    #     if (curr_model := self.sourceModel()) is not None:
-    #         # curr_model.dataChanged.disconnect(self._reset)
-    #         curr_model.columnsInserted.disconnect(self._reset)
-    #         curr_model.columnsRemoved.disconnect(self._reset)
-    #         curr_model.columnsMoved.disconnect(self._reset)
-
-    #     with self.reset_model():
-    #         super().setSourceModel(model)
-
-    #     # model.dataChanged.connect(self._reset)
-    #     model.columnsInserted.connect(self._reset)
-    #     model.columnsRemoved.connect(self._reset)
-    #     model.columnsMoved.connect(self._reset)
-
-    # def _reset(self):
-    #     self._foregrounds = collections.defaultdict(lambda: None)
-    #     self._backgrounds = collections.defaultdict(lambda: None)
-    #     self._alignments = collections.defaultdict(lambda: None)
-    #     self._fonts = collections.defaultdict(lambda: None)
+        # per-index overrides ({role: value}), kept with their rows
+        self._overrides: _CheckStates[dict[int, Any]] = _CheckStates(self)
 
     def setData(
         self,
@@ -74,77 +63,68 @@ class AppearanceProxyModel(core.IdentityProxyModel):
         value: Any,
         role: constants.ItemDataRole = constants.EDIT_ROLE,
     ) -> bool:
-        key = self.get_index_key(index, include_column=True)
-        match role:
-            case constants.FOREGROUND_ROLE:
-                self._foregrounds[key] = value
-                self.dataChanged.emit(index, index)
-                return True
-            case constants.BACKGROUND_ROLE:
-                self._backgrounds[key] = value
-                self.dataChanged.emit(index, index)
-                return True
-            case constants.FONT_ROLE:
-                self._fonts[key] = value
-                self.dataChanged.emit(index, index)
-                return True
-            case constants.ALIGNMENT_ROLE:
-                self._alignments[key] = value
-                self.dataChanged.emit(index, index)
-                return True
-            case _:
-                return super().setData(index, value, role)
+        if role not in _STYLE_ROLES:
+            return super().setData(index, value, role)
+        if not index.isValid():
+            return False
+        overrides = dict(self._overrides.get(index, {}))
+        if value is None:
+            overrides.pop(_role_key(role), None)
+        else:
+            overrides[_role_key(role)] = value
+        if overrides:
+            self._overrides.set(index, overrides)
+        else:
+            self._overrides.discard(index)
+        self.dataChanged.emit(index, index, [role])
+        return True
 
-    def data(  # noqa: PLR0911
+    def data(
         self,
         index: core.ModelIndex,
         role: constants.ItemDataRole = constants.DISPLAY_ROLE,
     ):
-        key = self.get_index_key(index, include_column=True)
+        if role not in _STYLE_ROLES:
+            return super().data(index, role)
+        if (val := self._overrides.get(index, {}).get(_role_key(role))) is not None:
+            return val
         match role:
             case constants.FOREGROUND_ROLE:
-                if val := self._foregrounds[key]:
-                    return val
-                match self._foreground_default:
-                    case type() | Callable():
-                        return self._foreground_default()
-                    case None:
-                        return super().data(index, role)
-                    case _:
-                        return self._foreground_default
+                default = self._foreground_default
             case constants.BACKGROUND_ROLE:
-                if val := self._backgrounds[key]:
-                    return val
-                match self._background_default:
-                    case type() | Callable():
-                        return self._background_default()
-                    case None:
-                        return super().data(index, role)
-                    case _:
-                        return self._background_default
+                default = self._background_default
             case constants.FONT_ROLE:
-                if val := self._fonts[key]:
-                    return val
-                match self._font_default:
-                    case type() | Callable():
-                        return self._font_default()
-                    case None:
-                        return super().data(index, role)
-                    case _:
-                        return self._font_default
-            case constants.ALIGNMENT_ROLE:
-                if val := self._alignments[key]:
-                    return val
-                if self._alignment_default is None:
-                    return super().data(index, role)
-                return self._alignment_default
+                default = self._font_default
             case _:
+                default = self._alignment_default
+        match default:
+            case type() | Callable():
+                return default()
+            case None:
                 return super().data(index, role)
+            case _:
+                return default
+
+    def _drop_overrides(self, role: constants.ItemDataRole):
+        """Drop the per-index overrides of given role and signal the role changed."""
+        key = _role_key(role)
+        for persistent, overrides in list(self._overrides._states.values()):
+            if key not in overrides:
+                continue
+            rest = {k: v for k, v in overrides.items() if k != key}
+            index = self.index(persistent.row(), persistent.column(), persistent.parent())
+            if rest:
+                self._overrides.set(index, rest)
+            else:
+                self._overrides.discard(index)
+        if self.rowCount() and self.columnCount():
+            top_left = self.index(0, 0)
+            bottom_right = self.index(self.rowCount() - 1, self.columnCount() - 1)
+            self.dataChanged.emit(top_left, bottom_right, [role])
 
     def set_font_default(self, font: QtGui.QFont | str):
         self._font_default = QtGui.QFont(font)
-        self._fonts = collections.defaultdict(lambda: None)
-        self.update_all()
+        self._drop_overrides(constants.FONT_ROLE)
 
     def get_font_default(self) -> QtGui.QFont | None:
         return self._font_default
@@ -153,8 +133,7 @@ class AppearanceProxyModel(core.IdentityProxyModel):
         if isinstance(foreground, str):
             foreground = QtGui.QColor(foreground)
         self._foreground_default = foreground
-        self._foregrounds = collections.defaultdict(lambda: None)
-        self.update_all()
+        self._drop_overrides(constants.FOREGROUND_ROLE)
 
     def get_foreground_default(self) -> QtGui.QColor | QtGui.QBrush | None:
         return self._foreground_default
@@ -163,8 +142,7 @@ class AppearanceProxyModel(core.IdentityProxyModel):
         if isinstance(background, str):
             background = QtGui.QColor(background)
         self._background_default = background
-        self._backgrounds = collections.defaultdict(lambda: None)
-        self.update_all()
+        self._drop_overrides(constants.BACKGROUND_ROLE)
 
     def get_background_default(self) -> QtGui.QColor | QtGui.QBrush | None:
         return self._background_default
@@ -173,8 +151,7 @@ class AppearanceProxyModel(core.IdentityProxyModel):
         self, alignment: constants.AlignmentFlag | constants.AlignmentStr
     ):
         self._alignment_default = constants.ALIGNMENTS.get_enum_value(alignment)
-        self._alignments = collections.defaultdict(lambda: None)
-        self.update_all()
+        self._drop_overrides(constants.ALIGNMENT_ROLE)
 
     def get_alignment_default(self) -> constants.AlignmentFlag | None:
         return self._alignment_default
