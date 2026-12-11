@@ -420,3 +420,82 @@ def test_highlight_mode_and_color_changes_signal(qtbot):
     proxy.set_highlight_color("blue")
     assert proxy.get_highlight_color() == gui.QColor("blue")
     assert ((0, 1), (2, 1), [BG]) in rec.changed
+
+
+# ProxyMapper
+
+
+def make_branches():
+    """Source -> shared sort proxy -> (descending sort) / (column order [1, 0])."""
+    model = make_table(rows=3)
+    shared = core.SortFilterProxyModel()
+    shared.setSourceModel(model)
+    left = core.SortFilterProxyModel()
+    left.setSourceModel(shared)
+    left.sort(0, constants.DESCENDING)
+    right = itemmodels.ColumnOrderProxyModel([1, 0])
+    right.setSourceModel(shared)
+    return model, shared, left, right
+
+
+def test_mapper_maps_both_ways_between_branches():
+    model, _shared, left, right = make_branches()
+    mapper = itemmodels.ProxyMapper(left, right)
+    index = mapper.map_index(0, 1, left.index(0, 0))  # "20", column 0
+    assert index.model() is right
+    assert (index.row(), index.column(), index.data()) == (2, 1, "20")
+    back = mapper.map_index(1, 0, right.index(0, 0))  # "01"
+    assert back.model() is left
+    assert (back.row(), back.column(), back.data()) == (2, 1, "01")
+    selection = core.QItemSelection(right.index(0, 0), right.index(0, 1))
+    mapped = mapper.map_selection(1, 0, selection)
+    assert sorted((i.row(), i.column()) for i in mapped.indexes()) == [(2, 0), (2, 1)]
+    assert mapper.map_index(0, 1, core.ModelIndex()) == core.ModelIndex()
+    assert model is not None
+
+
+def test_mapper_with_an_ancestor():
+    _model, shared, left, _right = make_branches()
+    mapper = itemmodels.ProxyMapper(left, shared)
+    index = mapper.map_index(0, 1, left.index(0, 0))
+    assert index.model() is shared
+    assert index.data() == "20"
+    assert mapper.map_index(1, 0, index).model() is left
+
+
+def test_mapper_follows_a_changed_chain():
+    model, shared, left, right = make_branches()
+    mapper = itemmodels.ProxyMapper(left, right)
+    inserted = core.SortFilterProxyModel()
+    inserted.setSourceModel(shared)
+    inserted.setFilterFixedString("1")  # rows "10" only
+    inserted.setFilterKeyColumn(0)
+    right.setSourceModel(inserted)
+    index = mapper.map_index(0, 1, left.index(1, 0))  # "10"
+    assert index.model() is right
+    assert (index.row(), index.column(), index.data()) == (0, 1, "10")
+    assert model is not None
+
+
+def test_mapper_rejects_an_index_of_another_model():
+    import pytest
+
+    _model, shared, left, right = make_branches()
+    mapper = itemmodels.ProxyMapper(left, right)
+    with pytest.raises(ValueError, match="model"):
+        mapper.map_index(0, 1, right.index(0, 0))
+    with pytest.raises(ValueError, match="model"):
+        mapper.map_selection(
+            0, 1, core.QItemSelection(shared.index(0, 0), shared.index(0, 0))
+        )
+
+
+def test_mapper_without_common_source_after_a_change_raises():
+    import pytest
+
+    _model, _shared, left, right = make_branches()
+    mapper = itemmodels.ProxyMapper(left, right)
+    other = make_table()
+    right.setSourceModel(other)
+    with pytest.raises(RuntimeError, match="common source"):
+        mapper.map_index(0, 1, left.index(0, 0))

@@ -45,7 +45,7 @@ class ProxyMapper(core.Object):
     ``` py
     mapper = ProxyMapper(proxy_1_2, proxy_2_1)
     index = proxy_1_2.index(0, 0)
-    mapped_index = mapper.map_index(source=0, target=1, index)
+    mapped_index = mapper.map_index(source=0, target=1, index=index)
     ```
 
     """
@@ -56,7 +56,15 @@ class ProxyMapper(core.Object):
         **kwargs,
     ):
         super().__init__(**kwargs)
-        chains = [modelhelpers.get_proxy_chain(proxy) for proxy in proxies]
+        self._proxies = proxies
+        self._get_chains()  # raises early without a common source
+
+    def _get_chains(self) -> list[list[core.QAbstractProxyModel]]:
+        """The proxies from each model down to the closest common source model.
+
+        Built on every call: any proxy can get a new source model at any time.
+        """
+        chains = [modelhelpers.get_proxy_chain(proxy) for proxy in self._proxies]
         common_list = [
             element
             for element in chains[0]
@@ -68,19 +76,28 @@ class ProxyMapper(core.Object):
         common_source = common_list[0]
         logger.debug("Common source: %s", common_source)
         # everything before the common source is a proxy
-        self._chains = [
+        return [
             cast("list[core.QAbstractProxyModel]", chain[: chain.index(common_source)])
             for chain in chains
         ]
+
+    def _check_model(self, source: int, model: core.QAbstractItemModel | None):
+        # a proxy given an index of another model maps garbage (or crashes)
+        if model is not None and model is not self._proxies[source]:
+            msg = f"Index of model {model!r} given, expected {self._proxies[source]!r}"
+            raise ValueError(msg)
 
     def map_index(
         self, source: int, target: int, index: core.ModelIndex
     ) -> core.ModelIndex:
         """Map index from source to target."""
-        for model in self._chains[source]:
+        if index.isValid():
+            self._check_model(source, index.model())
+        chains = self._get_chains()
+        for model in chains[source]:
             logger.debug("mapping from %r to %r", model, model.sourceModel())
             index = model.mapToSource(index)
-        for model in reversed(self._chains[target]):
+        for model in reversed(chains[target]):
             logger.debug("mapping from %r to %r", model.sourceModel(), model)
             index = model.mapFromSource(index)
         return index
@@ -89,10 +106,13 @@ class ProxyMapper(core.Object):
         self, source: int, target: int, selection: core.QItemSelection
     ) -> core.QItemSelection:
         """Map selection from source to target."""
-        for model in self._chains[source]:
+        for sel_range in selection:  # ty: ignore[not-iterable]  # stub lacks __iter__
+            self._check_model(source, sel_range.model())
+        chains = self._get_chains()
+        for model in chains[source]:
             logger.debug("mapping from %r to %r", model, model.sourceModel())
             selection = model.mapSelectionToSource(selection)
-        for model in reversed(self._chains[target]):
+        for model in reversed(chains[target]):
             logger.debug("mapping from %r to %r", model.sourceModel(), model)
             selection = model.mapSelectionFromSource(selection)
         return selection
