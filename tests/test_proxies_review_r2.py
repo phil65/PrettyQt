@@ -160,3 +160,122 @@ def test_joiner_source_structure_changes(qtmodeltester):
     proxy.setSourceModel(None)
     assert proxy.columnCount() == 0
     assert proxy.data(proxy.index(0, 0)) is None
+
+
+# ColumnOrderProxyModel
+
+
+def make_order(source, order):
+    proxy = itemmodels.ColumnOrderProxyModel(order)
+    proxy.setSourceModel(source)
+    return proxy
+
+
+def test_order_data_changed_is_mapped(qtmodeltester):
+    source = make_table(3, 4)
+    proxy = make_order(source, [2, 0])
+    qtmodeltester.check(proxy, force_py=True)
+    calls = record_data_changed(proxy)
+    source.dataChanged.emit(source.index(0, 0), source.index(1, 3), [])
+    assert calls == [(None, 0, 0, 1, 1)]
+    calls.clear()
+    # only a hidden column changed
+    source.setData(source.index(0, 1), "x")
+    assert calls == []
+    source.setData(source.index(2, 2), "y")
+    assert calls == [(None, 2, 0, 2, 0)]
+
+
+def test_order_follows_source_column_inserts_and_removes(qtmodeltester):
+    source = make_table(3, 4)
+    proxy = make_order(source, [2, 0])
+    qtmodeltester.check(proxy, force_py=True)
+    source.insertColumn(1)
+    assert headers(proxy) == ["h2", "h0"]
+    assert proxy.get_column_order() == [3, 0]
+    source.insertColumn(0)
+    assert headers(proxy) == ["h2", "h0"]
+    source.removeColumns(0, 2)  # the first inserted column and h0
+    assert headers(proxy) == ["h2"]
+    assert proxy.get_column_order() == [2]
+    assert column(proxy, 0) == ["02", "12", "22"]
+
+
+def test_order_follows_source_column_moves(qtmodeltester):
+    source = make_table(2, 4)
+    proxy = make_order(source, [3, 1])
+    qtmodeltester.check(proxy, force_py=True)
+    source.moveColumn(core.ModelIndex(), 3, core.ModelIndex(), 0)
+    assert headers(proxy) == ["h3", "h1"]
+    assert column(proxy, 1) == ["01", "11"]
+
+
+def test_order_columns_appear_when_source_gets_them(qtmodeltester):
+    source = gui.StandardItemModel()
+    proxy = make_order(source, [1, 0])
+    qtmodeltester.check(proxy, force_py=True)
+    assert proxy.columnCount() == 0
+    source.appendRow([gui.StandardItem("a"), gui.StandardItem("b")])
+    assert [proxy.data(proxy.index(0, i)) for i in range(proxy.columnCount())] == [
+        "b",
+        "a",
+    ]
+
+
+def test_order_ignores_missing_columns(qtmodeltester):
+    source = make_table(2, 2)
+    proxy = make_order(source, [5, 1, 0])
+    assert headers(proxy) == ["h1", "h0"]
+    qtmodeltester.check(proxy, force_py=True)
+
+
+def test_order_tree_row_signals_use_proxy_parent(qtmodeltester):
+    source = make_tree()
+    proxy = make_order(source, [1, 0])
+    qtmodeltester.check(proxy, force_py=True)
+    parent = source.item(0)
+    parent.appendRow([gui.StandardItem("e00"), gui.StandardItem("e01")])
+    proxy_parent = proxy.index(0, 0)
+    assert column(proxy, 0, proxy_parent) == ["c01", "d01", "e01"]
+    parent.removeRow(0)
+    assert column(proxy, 1, proxy_parent) == ["d00", "e00"]
+    calls = record_data_changed(proxy)
+    source.setData(source.index(0, 0, source.index(0, 0)), "z")
+    assert calls == [("q0", 0, 1, 0, 1)]
+
+
+def test_order_persistent_indexes_follow_source_sort(qtmodeltester):
+    source = make_table(3, 3)
+    source.setData(source.index(0, 2), "zz")
+    proxy = make_order(source, [2, 1])
+    qtmodeltester.check(proxy, force_py=True)
+    persistent = core.PersistentModelIndex(proxy.index(0, 1))
+    source.sort(2, constants.DESCENDING)
+    assert column(proxy, 0) == ["zz", "22", "12"]
+    assert persistent.isValid()
+    assert (persistent.row(), persistent.column()) == (0, 1)
+    assert persistent.data() == "01"
+
+
+def test_order_header_data_changed_is_mapped():
+    source = make_table(2, 3)
+    proxy = make_order(source, [2, 0])
+    calls = []
+    proxy.headerDataChanged.connect(lambda *args: calls.append(args[1:]))
+    source.setHorizontalHeaderItem(2, gui.StandardItem("new"))
+    assert calls == [(0, 0)]
+    assert headers(proxy) == ["new", "h0"]
+
+
+def test_order_set_source_model_none_and_reset(qtmodeltester):
+    source = make_table(2, 3)
+    proxy = make_order(source, ["h2", "h0"])
+    assert proxy.get_column_order() == [2, 0]
+    qtmodeltester.check(proxy, force_py=True)
+    source.clear()
+    assert proxy.columnCount() == 0
+    proxy.setSourceModel(None)
+    assert proxy.columnCount() == 0
+    proxy.set_column_order(["h1"])
+    proxy.setSourceModel(make_table(2, 3))
+    assert headers(proxy) == ["h1"]
