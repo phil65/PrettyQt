@@ -95,14 +95,60 @@ class ColumnJoinerProxyModel(core.IdentityProxyModel):
 
     def __init__(self, *args, **kwargs):
         self.mapping: list[ColumnMapping] = []
+        # persistent indexes during a source layout change: (proxy index, column 0
+        # of its row in the source, proxy column)
+        self._layout_indexes: list[
+            tuple[core.ModelIndex, core.QPersistentModelIndex, int]
+        ] = []
         super().__init__(*args, **kwargs)
 
     def setSourceModel(self, model: core.QAbstractItemModel | None):
         if (old := self.sourceModel()) is not None:
-            old.dataChanged.disconnect(self._on_source_data_changed)
+            for signal, slot in self._source_connections(old):
+                signal.disconnect(slot)
+        # QIdentityProxyModel would invalidate the persistent indexes of the joined
+        # columns on layout changes (they map to no source index), so we do it.
+        self.setHandleSourceLayoutChanges(False)
         super().setSourceModel(model)  # ty: ignore[invalid-argument-type]  # None unsets
         if model is not None:
-            model.dataChanged.connect(self._on_source_data_changed)
+            for signal, slot in self._source_connections(model):
+                signal.connect(slot)
+
+    def _source_connections(self, model: core.QAbstractItemModel) -> list[tuple]:
+        return [
+            (model.dataChanged, self._on_source_data_changed),
+            (model.layoutAboutToBeChanged, self._on_source_layout_about_to_be_changed),
+            (model.layoutChanged, self._on_source_layout_changed),
+        ]
+
+    def _on_source_layout_about_to_be_changed(self, *_args):
+        # forwarded without parents and hint (a full layout change): PySide6 can
+        # not emit the overloads with arguments.
+        self.layoutAboutToBeChanged.emit()
+        # like QIdentityProxyModel, but the joined cells follow column 0 of their row
+        self._layout_indexes = []
+        for index in self.persistentIndexList():
+            column = index.column()
+            if self.is_additional_column(column):
+                source = self.mapToSource(self.sibling(index.row(), 0, index))
+            else:
+                source = self.mapToSource(index)
+            persistent = core.QPersistentModelIndex(source)
+            self._layout_indexes.append((index, persistent, column))
+
+    def _on_source_layout_changed(self, *_args):
+        old_indexes, new_indexes = [], []
+        for index, source, column in self._layout_indexes:
+            new = self.mapFromSource(
+                core.ModelIndex(source)  # ty: ignore[invalid-argument-type]  # stub lacks overload
+            )
+            if new.isValid() and self.is_additional_column(column):
+                new = self.index(new.row(), column, self._parent_index(new))
+            old_indexes.append(index)
+            new_indexes.append(new)
+        self._layout_indexes = []
+        self.changePersistentIndexList(old_indexes, new_indexes)
+        self.layoutChanged.emit()
 
     def _on_source_data_changed(
         self, top_left: core.ModelIndex, bottom_right: core.ModelIndex, roles=()

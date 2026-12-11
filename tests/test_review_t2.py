@@ -8,7 +8,7 @@ import math
 
 import pytest
 
-from prettyqt import constants, core, gui
+from prettyqt import constants, core, gui, itemmodels
 from prettyqt.itemmodels.proxies.binsproxymodel import BinsProxyModel
 from prettyqt.itemmodels.proxies.rankproxymodel import RankProxyModel
 
@@ -181,3 +181,55 @@ def test_column_follows_moved_columns(kind, start, count, dest, new_column):
     assert source.moveColumns(root, start, count, root, dest)
     assert proxy.get_column() == new_column
     assert column(proxy, new_column) == expected
+
+
+# 3. ColumnJoinerProxyModel: joined cells keep their selection when the source sorts
+
+
+def make_joiner():
+    source = gui.StandardItemModel()
+    for name, value in [("b", "2"), ("c", "3"), ("a", "1")]:
+        source.appendRow([gui.StandardItem(name), gui.StandardItem(value)])
+    proxy = itemmodels.ColumnJoinerProxyModel()
+    proxy.setSourceModel(source)
+    proxy.add_mapping(header="Joined", formatter="{0}-{1}")
+    return source, proxy
+
+
+def test_joined_cells_keep_selection_on_sort(qtmodeltester):
+    source, proxy = make_joiner()
+    qtmodeltester.check(proxy, force_py=True)
+    selection = core.QItemSelectionModel(proxy)
+    flags = core.QItemSelectionModel.SelectionFlag.Select
+    selection.select(proxy.index(0, 2), flags)  # "b-2", joined
+    selection.select(proxy.index(1, 0), flags)  # "c", real
+    current = core.QPersistentModelIndex(proxy.index(1, 2))  # "c-3"
+    source.sort(0)  # a, b, c
+    assert column(proxy, 2) == ["a-1", "b-2", "c-3"]
+    selected = sorted((i.row(), i.column()) for i in selection.selectedIndexes())
+    assert selected == [(1, 2), (2, 0)]
+    assert (current.row(), current.column()) == (2, 2)
+    assert current.data() == "c-3"
+    qtmodeltester.check(proxy, force_py=True)
+
+
+def test_joined_cells_swap_rows_on_sort():
+    source, proxy = make_joiner()
+    # rows 0 and 2 swap places: the persistent indexes must not get mixed up
+    first = core.QPersistentModelIndex(proxy.index(0, 2))
+    last = core.QPersistentModelIndex(proxy.index(2, 2))
+    source.sort(0, constants.DESCENDING)  # c, b, a
+    assert (first.data(), last.data()) == ("b-2", "a-1")
+    assert (first.row(), last.row()) == (1, 2)
+    source.sort(1)  # a, b, c
+    assert (first.data(), last.data()) == ("b-2", "a-1")
+    assert (first.row(), last.row()) == (1, 0)
+
+
+def test_joined_cells_layout_signals_get_forwarded():
+    source, proxy = make_joiner()
+    events = []
+    proxy.layoutAboutToBeChanged.connect(lambda *_: events.append("about"))
+    proxy.layoutChanged.connect(lambda *_: events.append(column(proxy, 2)))
+    source.sort(0)
+    assert events == ["about", ["a-1", "b-2", "c-3"]]
