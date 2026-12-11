@@ -282,3 +282,26 @@ def test_chunk_cache_threads():
 def test_chunk_cache_rejects_bad_sizes():
     with pytest.raises(ValueError, match="positive"):
         ChunkCache(chunk_rows=0)
+
+
+def test_pandas_numpy_ranges_and_object_null_counts():
+    from cutepandas.frames import pandassource
+
+    n = 3 * pandassource._GIL_STEP + 5  # several steps of the object null count
+    obj = np.full(n, "x", dtype=object)
+    obj[[0, pandassource._GIL_STEP, n - 1]] = None
+    obj[7] = np.nan
+    df = pd.DataFrame({
+        "f": np.r_[np.nan, np.linspace(-2.0, 5.0, n - 2), np.nan],
+        "nan": np.full(n, np.nan),
+        "i": np.arange(n, dtype=np.int32) - 3,
+        "u": np.arange(n, dtype=np.uint8),
+        "o": obj,
+    })
+    src = frames.as_source(df)
+    assert src.value_range(0) == (-2.0, 5.0)  # NaN skipped
+    assert src.value_range(1) is None  # nothing but NaN
+    assert src.value_range(2) == (-3.0, float(n - 4))
+    assert src.value_range(3) == (0.0, 255.0)
+    assert src.null_count(4) == int(df["o"].isna().sum()) == 4
+    assert frames.as_source(df.iloc[:0]).value_range(0) is None

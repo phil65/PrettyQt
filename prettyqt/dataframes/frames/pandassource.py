@@ -47,6 +47,10 @@ def kind_for_pandas_dtype(dtype: Any) -> Kind:
     return Kind.OBJECT
 
 
+_GIL_STEP = 1 << 16
+"""Rows per step of scans that hold the GIL (about 5-10 ms each)."""
+
+
 def _is_arrow_backed(dtype: Any) -> bool:
     return isinstance(dtype, pd.ArrowDtype) or (
         isinstance(dtype, pd.StringDtype) and dtype.storage == "pyarrow"
@@ -170,6 +174,14 @@ class PandasSource:
         series = self._column(column)
         if (data := _arrow_data(series)) is not None:
             return data.null_count  # Arrow keeps it per chunk: no scan
+        if series.dtype == object:
+            # isna of Python objects holds the GIL for the whole loop: in steps, so
+            # other threads (the GUI, while this runs in a worker) get it in between.
+            values = series.to_numpy()
+            return sum(
+                int(pd.isna(values[start : start + _GIL_STEP]).sum())
+                for start in range(0, len(values), _GIL_STEP)
+            )
         return int(series.isna().sum())
 
     def nbytes(self, column: int) -> int:
@@ -210,11 +222,23 @@ class PandasSource:
 
     @staticmethod
     def _min_max(series: pd.Series) -> tuple[Any, Any]:
-        """Smallest and largest value (one pass for Arrow numbers / strings)."""
+        """Smallest and largest value (one pass for Arrow numbers / strings).
+
+        NumPy numbers are reduced in place (pandas copies a float column to skip
+        NaN); NumPy releases the GIL there, so a worker doesn't stall the GUI.
+        """
         data = _arrow_data(series)
         if data is not None and _is_plain_arrow(data):
             result = pc.min_max(data)  # like pandas: nulls and NaN skipped
             return result["min"].as_py(), result["max"].as_py()
+        dtype = series.dtype
+        if isinstance(dtype, np.dtype) and dtype.kind in "iuf" and len(series):
+            values = series.to_numpy()
+            if dtype.kind == "f":  # fmin / fmax skip NaN (NaN only if all are)
+                lo, hi = np.fmin.reduce(values), np.fmax.reduce(values)
+            else:
+                lo, hi = values.min(), values.max()
+            return _python(lo), _python(hi)
         return _python(series.min()), _python(series.max())
 
     def describe(self, column: int, top: int = 10) -> ColumnStats:
