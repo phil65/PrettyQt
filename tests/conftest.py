@@ -56,6 +56,26 @@ def tablewidget():
     return widget
 
 
+@pytest.fixture
+def qtbot(qtbot):
+    """pytest-qt's qtbot, keeping the widgets given to addWidget until it closed them.
+
+    pytest-qt holds them weakly: a widget only the test function referenced is
+    deleted when the function returns, before pytest-qt processes the pending
+    events and closes it (and with it the models / proxies it owns).
+    """
+    kept = []
+    add_widget = qtbot.addWidget
+
+    def keep_widget(widget, **kwargs):
+        kept.append(widget)
+        add_widget(widget, **kwargs)
+
+    qtbot.addWidget = qtbot.add_widget = keep_widget
+    yield qtbot
+    kept.clear()
+
+
 @pytest.fixture(scope="session")
 def qapp_cls():
     return widgets.Application

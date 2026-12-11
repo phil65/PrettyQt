@@ -2,6 +2,7 @@ import functools
 import logging
 import operator
 from typing import TYPE_CHECKING, Any, Literal
+import weakref
 
 from prettyqt import constants, core, itemmodels, widgets
 from prettyqt.utils import classhelpers, datatypes
@@ -59,7 +60,10 @@ class Sliced:
             widget.model().setParent(widget)
         self._indexer = indexer
         self.proxifier = proxifier
-        self._widget = widget
+
+    @property
+    def _widget(self) -> widgets.AbstractItemViewMixin:
+        return self.proxifier._widget
 
     def filter(self) -> itemmodels.SliceFilterProxyModel:
         """Filter subsection to display.
@@ -395,8 +399,17 @@ class Proxifier:
     """
 
     def __init__(self, widget: widgets.AbstractItemViewMixin):
-        self._widget = widget
+        # Weak: the view holds its Proxifier, a strong reference back would put
+        # every view in a reference cycle (freed by a later GC run, not on `del`).
+        self._widget_ref = weakref.ref(widget)
         self._wrapper = None
+
+    @property
+    def _widget(self) -> widgets.AbstractItemViewMixin:
+        if (widget := self._widget_ref()) is None:
+            msg = "The view of this Proxifier was deleted."
+            raise RuntimeError(msg)
+        return widget
 
     def __getitem__(self, value: int | slice | tuple[int | slice, int | slice]) -> Sliced:
         """Return a Sliced Object."""

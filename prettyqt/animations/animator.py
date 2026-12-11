@@ -21,7 +21,6 @@ class Animator(core.Object):
 
     def __init__(self, widget):
         super().__init__(widget)
-        self._widget = widget
         self.direction = "horizontal"
         self.speed = 500
         self.animation_type = "out_cubic"
@@ -30,6 +29,12 @@ class Animator(core.Object):
         self.wrap = False
         self.pnow = core.Point(0, 0)
         self.active = False
+
+    @property
+    def _widget(self):
+        # the parent, not a Python attribute: that would make every animated
+        # widget a reference cycle (freed by a later GC run, not on `del`)
+        return self.parent()
 
     def set_direction(self, direction: constants.OrientationStr):
         self.direction = direction
