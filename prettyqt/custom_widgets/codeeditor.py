@@ -335,7 +335,11 @@ class CodeEditor(widgets.PlainTextEdit):
 class LineNumberArea(widgets.Widget):
     def __init__(self, editor: CodeEditor):
         super().__init__(editor)
-        self.editor = editor
+
+    @property
+    def editor(self) -> CodeEditor:
+        # the parent, not a Python attribute (that would be a reference cycle)
+        return cast("CodeEditor", self.parent())
 
     def sizeHint(self) -> core.Size:
         return core.Size(self.editor.line_area_width(), 0)

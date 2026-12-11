@@ -1,5 +1,6 @@
 import logging
 from typing import TYPE_CHECKING, Any, cast
+import weakref
 
 from prettyqt import core, widgets
 from prettyqt.utils import colors, datatypes, helpers
@@ -41,8 +42,11 @@ class AnimationWrapper:
 
     def __init__(self, prop_name: str, fx: Fx):
         self.fx = fx
-        self._widget = fx._widget
         self._property_name = prop_name
+
+    @property
+    def _widget(self) -> widgets.QWidget:
+        return self.fx._widget
 
     def animate(
         self,
@@ -175,9 +179,17 @@ class Fx:
     """Fx delegator which allows a quick and easy way to animate widgets."""
 
     def __init__(self, widget: widgets.QWidget):
-        self._widget = widget
+        # Weak: the widget holds its Fx, a strong reference back would put every
+        # widget in a reference cycle (freed by a later GC run, not on `del`).
+        self._widget_ref = weakref.ref(widget)
         self._wrapper = None
-        # self._meta = core.MetaObject(self._widget.metaObject())
+
+    @property
+    def _widget(self) -> widgets.QWidget:
+        if (widget := self._widget_ref()) is None:
+            msg = "The widget of this Fx was deleted."
+            raise RuntimeError(msg)
+        return widget
 
     def __getitem__(self, value: str) -> AnimationWrapper:
         value = helpers.to_lower_camel(value)
