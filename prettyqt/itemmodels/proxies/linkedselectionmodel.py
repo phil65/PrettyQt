@@ -16,9 +16,14 @@ class LinkedSelectionModel(core.ItemSelectionModel):
     def __init__(
         self,
         *itemviews,
+        parent: core.QObject | None = None,
         **kwargs,
     ):
-        super().__init__(**kwargs)
+        # PyQt6 only takes a parent together with a model (positional overload).
+        if parent is None:
+            super().__init__(**kwargs)
+        else:
+            super().__init__(None, parent, **kwargs)
         self._itemviews = itemviews
         self._models = [w.model() for w in itemviews]
         self._mapper = itemmodels.ProxyMapper(*self._models)

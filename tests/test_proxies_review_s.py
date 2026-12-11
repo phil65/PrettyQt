@@ -584,3 +584,27 @@ def test_linked_selection_skips_a_view_with_another_model(qtbot):
     plain.selectionModel().setCurrentIndex(plain.model().index(1, 0), SEL.NoUpdate)
     assert selected_cells(sorted_view) == []
     assert not sorted_view.selectionModel().currentIndex().isValid()
+
+
+def test_proxifier_sync_current_selection_with(qtbot):
+    import pytest
+
+    from prettyqt import widgets
+
+    model = make_table(rows=4)
+    container = widgets.Widget()
+    qtbot.addWidget(container)
+    plain = widgets.TableView(parent=container)
+    sorted_view = widgets.TableView(parent=container)
+    model.setParent(plain)
+    plain.set_model(model)
+    sort_proxy = core.SortFilterProxyModel(parent=sorted_view)
+    sort_proxy.setSourceModel(model)
+    sort_proxy.sort(0, constants.DESCENDING)
+    sorted_view.set_model(sort_proxy)
+    link = plain.proxifier.sync_current_selection_with(sorted_view)
+    assert link.parent() is plain
+    select_rows(plain, 0)
+    assert selected_cells(sorted_view) == [(3, 0), (3, 1)]
+    with pytest.raises(TypeError):
+        plain.proxifier.sync_current_selection_with(model)

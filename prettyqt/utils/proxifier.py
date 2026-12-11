@@ -729,18 +729,20 @@ class Proxifier:
                 raise TypeError(index_or_selection)
 
     def sync_current_selection_with(
-        self,
-        target: widgets.QAbstractItemView | core.QAbstractItemModel,
-    ):
-        """Map index or selection from given source.
+        self, target: widgets.QAbstractItemView
+    ) -> itemmodels.LinkedSelectionModel:
+        """Keep current index and selection of our view and the target view in sync.
+
+        Both views must show models of one proxy chain (sharing a source model).
+        The returned linker is parented to our view, so it lives as long as the view.
 
         Arguments:
-            target: Either an ItemView or a (proxy) model which is linked to our current
-                    model.
+            target: The ItemView to sync with.
         """
-        if isinstance(target, widgets.QAbstractItemView):
-            target = target.model()
-        itemmodels.ProxyMapper(self._widget.model(), target)
+        if not isinstance(target, widgets.QAbstractItemView):
+            msg = f"Need an item view to sync the selection with, got {target!r}"
+            raise TypeError(msg)
+        return itemmodels.LinkedSelectionModel(self._widget, target, parent=self._widget)
 
 
 if __name__ == "__main__":
