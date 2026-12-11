@@ -6,9 +6,11 @@ class UndoCommand(QtGui.QUndoCommand):
         return self.childCount()
 
     def __getitem__(self, index: int) -> QtGui.QUndoCommand:
-        if index >= self.childCount():
+        """Return the child command at given index (negative: counted from the end)."""
+        count = self.childCount()
+        if not -count <= index < count:
             raise IndexError(index)
-        return self.child(index)
+        return self.child(index + count if index < 0 else index)
 
     # def __setstate__(self, state):
     #     for c in state["children"]:

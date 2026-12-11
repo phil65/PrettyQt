@@ -1,6 +1,10 @@
 """Review T1: fuzzy highlight escaping, highlight proxy, slice proxies, filters, undo."""
 
-from prettyqt import constants, gui, itemmodels
+import logging
+
+import pytest
+
+from prettyqt import constants, gui, itemmodels, qt
 from prettyqt.utils import fuzzy
 
 
@@ -114,3 +118,99 @@ def test_fuzzy_filter_all_columns_highlights_and_scores_every_column():
     assert proxy.index(rows["xyz"], 0).data(sort_role) == proxy.index(
         rows["abc"], 1
     ).data(sort_role)
+
+
+# UndoStack
+
+
+def noop():
+    pass
+
+
+def fail():
+    msg = "boom"
+    raise ValueError(msg)
+
+
+def texts(stack) -> list[str]:
+    return [cmd.text() for cmd in stack]
+
+
+def test_undo_stack_iterates_and_indexes():
+    stack = gui.UndoStack()
+    assert list(stack) == []
+    for text in "abc":
+        stack.add_command(text, noop, noop)
+    assert len(stack) == 3  # noqa: PLR2004
+    assert texts(stack) == ["a", "b", "c"]
+    assert stack[0].text() == "a"
+    assert stack[-1].text() == "c"
+    assert stack[-3].text() == "a"
+    for index in (3, -4):
+        with pytest.raises(IndexError):
+            stack[index]
+
+
+@pytest.mark.skipif(
+    qt.PYSIDE6,
+    reason="PySide6 keeps the Python ownership of an UndoCommand with a parent: "
+    "the parent deletes its children a second time (segfault)",
+)
+def test_undo_command_indexes_children():
+    parent = gui.UndoCommand()
+    children = [gui.UndoCommand("a", parent), gui.UndoCommand("b", parent)]
+    assert len(parent) == len(children)
+    assert [cmd.text() for cmd in parent] == ["a", "b"]
+    assert parent[-1].text() == "b"
+    for index in (2, -3):
+        with pytest.raises(IndexError):
+            parent[index]
+
+
+def test_undo_stack_failing_redo_on_push_is_logged_and_dropped(caplog):
+    stack = gui.UndoStack()
+    stack.add_command("ok", noop, noop)
+    with caplog.at_level(logging.ERROR):
+        stack.add_command("bad", fail, noop)
+    assert "boom" in caplog.text
+    assert texts(stack) == ["ok"]
+    assert stack.index() == 1
+    assert stack.undoText() == "ok"
+
+
+def test_undo_stack_failing_undo_and_redo_drop_the_command(caplog):
+    stack = gui.UndoStack()
+    stack.add_command("ok", noop, noop)
+    stack.add_command("bad undo", noop, fail)
+    with caplog.at_level(logging.ERROR):
+        stack.undo()
+    assert "boom" in caplog.text
+    assert texts(stack) == ["ok"]
+    assert stack.index() == 1
+    # a redo which fails later (not on push)
+    calls = []
+
+    def redo():
+        calls.append(True)
+        if len(calls) > 1:
+            fail()
+
+    stack.add_command("bad redo", redo, noop)
+    stack.undo()
+    caplog.clear()
+    with caplog.at_level(logging.ERROR):
+        stack.redo()
+    assert "boom" in caplog.text
+    assert texts(stack) == ["ok"]
+    assert stack.index() == 1
+
+
+def test_undo_stack_failing_command_in_macro(caplog):
+    stack = gui.UndoStack()
+    with caplog.at_level(logging.ERROR), stack.create_macro("macro"):
+        stack.add_command("ok", noop, noop)
+        stack.add_command("bad", fail, noop)
+    assert "boom" in caplog.text
+    assert len(stack) == 1
+    assert stack[0].childCount() == 1
+    assert stack[0].child(0).text() == "ok"
