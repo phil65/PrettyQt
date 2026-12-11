@@ -45,6 +45,22 @@ def _has_level_names(df: Any, horizontal: bool) -> bool:
     return axis is not None and any(name is not None for name in axis.names)
 
 
+def _equal_neighbours(axis: pd.Index) -> np.ndarray:
+    """`result[i]`: label i equals label i + 1 (missing labels equal each other).
+
+    A vectorised comparison of neighbours, O(n) without a hash table; only object
+    labels (Python objects compare one by one) are factorized first.
+    """
+    if axis.dtype == object:
+        codes = pd.factorize(axis, use_na_sentinel=False)[0]
+        return codes[:-1] == codes[1:]
+    equal = axis[:-1] == axis[1:]
+    if not isinstance(equal, np.ndarray):  # nullable / Arrow: NA where a label is
+        equal = equal.to_numpy(dtype=bool, na_value=False)
+    missing = np.asarray(axis.isna())
+    return equal | (missing[:-1] & missing[1:])
+
+
 def axis_spans(df: Any, horizontal: bool) -> list[tuple[int, int, int]]:
     """(level, start, length) of each run of equal adjacent labels of a pandas axis.
 
@@ -58,15 +74,18 @@ def axis_spans(df: Any, horizontal: bool) -> list[tuple[int, int, int]]:
     if axis is None or len(axis) < 2:  # noqa: PLR2004 (a span needs two labels)
         return []
     if isinstance(axis, pd.MultiIndex):
-        levels = [np.asarray(codes) for codes in axis.codes]
-    elif axis.is_unique:  # cached by pandas, O(1) for a RangeIndex
+        differs = [codes[:-1] != codes[1:] for codes in map(np.asarray, axis.codes)]
+    elif isinstance(axis, pd.RangeIndex):
         return []
     else:
-        levels = [pd.factorize(axis, use_na_sentinel=False)[0]]
+        equal = _equal_neighbours(axis)
+        if not equal.any():  # e.g. a unique index: no hash table needed to know
+            return []
+        differs = [~equal]
     boundary = np.zeros(len(axis) - 1, dtype=bool)  # True: i and i+1 differ
     spans: list[tuple[int, int, int]] = []
-    for level, codes in enumerate(levels):
-        boundary |= codes[:-1] != codes[1:]
+    for level, level_differs in enumerate(differs):
+        boundary |= level_differs
         starts = np.concatenate(([0], np.flatnonzero(boundary) + 1))
         lengths = np.diff(np.append(starts, len(axis)))
         mask = lengths > 1

@@ -368,6 +368,35 @@ def test_axis_spans_values():
     assert dataframeviewer.axis_spans(pa.table({"a": [1, 1]}), horizontal=False) == []
 
 
+@pytest.mark.parametrize(
+    ("labels", "dtype"),
+    [
+        ([3, 3, 1, 2, 2, 2, 3], "int64"),
+        ([1.0, np.nan, np.nan, 2.0, 2.0, 1.0], "float64"),
+        ([1, 1, None, None, 2], "Int64"),
+        ([1, 1, None, None, 2], "int64[pyarrow]"),
+        (["a", "a", None, None, "b", "a"], "str"),
+        (["a", "a", None, np.nan, "b", "a"], object),
+        (["a", "b", "b", None, None], "string[pyarrow]"),
+        (["2020", "2020", None, None, "2021"], "datetime64[ns]"),
+        (["x", "y", "y", "x"], "category"),
+        ([1, 2, 3, 1], "int64"),  # equal labels, but not adjacent: no span
+    ],
+)
+def test_axis_spans_flat_index_runs(labels, dtype):
+    if dtype is object:
+        index = pd.Index(labels, dtype=object)
+    else:
+        index = pd.Index(pd.array(labels, dtype=dtype))
+    df = pd.DataFrame({"v": range(len(labels))}, index=index)
+    # reference: runs of equal factorize codes (missing labels equal each other)
+    codes = pd.factorize(index, use_na_sentinel=False)[0]
+    starts = [0, *(i for i in range(1, len(codes)) if codes[i] != codes[i - 1])]
+    ends = [*starts[1:], len(codes)]
+    expected = [(0, a, b - a) for a, b in zip(starts, ends, strict=True) if b - a > 1]
+    assert dataframeviewer.axis_spans(df, horizontal=False) == expected
+
+
 def test_corner_level_names(qtbot):
     widget = GridDataFrameViewer(multi_frame("2-named", "2-named"))
     qtbot.addWidget(widget)
