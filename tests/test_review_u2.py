@@ -4,7 +4,10 @@ StackProxyModel levels, UnmeltProxyModel ids, vertical headers of Melt / Stack,
 FlattenTreeProxyModel on lazy sources and the resets of the FlatProxyMixin setters.
 """
 
-from prettyqt import gui, itemmodels
+import pytest
+
+from prettyqt import constants, core, gui, itemmodels, widgets
+from prettyqt.itemmodels.proxies.stackproxymodel import StackProxyModel
 
 
 def make_table(rows: int = 3, cols: int = 3) -> gui.StandardItemModel:
@@ -87,3 +90,196 @@ def test_flat_proxy_setters_still_reset_on_their_own():
     tree.set_source_column(0)
     assert spy == ["begin", "end", "begin", "end"]
     assert column(tree) == ["c00", "c01", "c10", "c11"]
+
+
+class Recorder(list):
+    """Record the emissions of a signal (indexes as (row, column) tuples)."""
+
+    def __init__(self, signal):
+        super().__init__()
+        signal.connect(self._record)
+
+    def _record(self, *args):
+        self.append([
+            (a.row(), a.column()) if isinstance(a, core.QModelIndex) else a for a in args
+        ])
+
+
+def changed_cells(spy: Recorder) -> set[tuple[int, int]]:
+    cells = set()
+    for (top, left), (bottom, right), *_ in spy:
+        for row in range(top, bottom + 1):
+            for col in range(left, right + 1):
+                cells.add((row, col))
+    return cells
+
+
+def headers(model) -> list:
+    return [model.headerData(i, constants.HORIZONTAL) for i in range(model.columnCount())]
+
+
+def rows(model) -> list[list]:
+    return [
+        [model.index(r, c).data() for c in range(model.columnCount())]
+        for r in range(model.rowCount())
+    ]
+
+
+# 1. StackProxyModel stacks a header level
+
+SALES = {
+    ("Sales", "2020"): [100, 200],
+    ("Sales", "2021"): [150, 250],
+    ("Costs", "2020"): [80, 160],
+    ("Costs", "2021"): [90, 180],
+}
+
+
+def test_from_dict_tuple_keys_give_multi_level_headers():
+    model = gui.StandardItemModel.from_dict(SALES)
+    assert headers(model) == [
+        "Sales / 2020",
+        "Sales / 2021",
+        "Costs / 2020",
+        "Costs / 2021",
+    ]
+    levels = constants.HEADER_LEVELS_ROLE
+    assert model.headerData(2, constants.HORIZONTAL, levels) == ("Costs", "2020")
+    plain = gui.StandardItemModel.from_dict({"a": [1]})
+    assert plain.headerData(0, constants.HORIZONTAL, levels) is None
+
+
+def test_stack_without_level_stacks_every_column(qtmodeltester):
+    proxy = StackProxyModel(source_model=gui.StandardItemModel.from_dict(SALES))
+    qtmodeltester.check(proxy, force_py=True)
+    assert headers(proxy) == ["Variable", "Value"]
+    assert (
+        column(proxy)
+        == [
+            "Sales / 2020",
+            "Sales / 2021",
+            "Costs / 2020",
+            "Costs / 2021",
+        ]
+        * 2
+    )
+    assert column(proxy, 1) == [100, 150, 80, 90, 200, 250, 160, 180]
+
+
+@pytest.mark.parametrize("level", [0, -2])
+def test_stack_outer_level(level, qtmodeltester):
+    proxy = StackProxyModel(
+        level=level, source_model=gui.StandardItemModel.from_dict(SALES)
+    )
+    qtmodeltester.check(proxy, force_py=True)
+    assert headers(proxy) == ["Variable", "2020", "2021"]
+    assert rows(proxy) == [
+        ["Sales", 100, 150],
+        ["Costs", 80, 90],
+        ["Sales", 200, 250],
+        ["Costs", 160, 180],
+    ]
+
+
+@pytest.mark.parametrize("level", [1, -1])
+def test_stack_inner_level(level, qtmodeltester):
+    proxy = StackProxyModel(
+        level=level, source_model=gui.StandardItemModel.from_dict(SALES)
+    )
+    qtmodeltester.check(proxy, force_py=True)
+    assert headers(proxy) == ["Variable", "Sales", "Costs"]
+    assert rows(proxy) == [
+        ["2020", 100, 80],
+        ["2021", 150, 90],
+        ["2020", 200, 160],
+        ["2021", 250, 180],
+    ]
+    for r in range(proxy.rowCount()):
+        for c in (1, 2):
+            index = proxy.index(r, c)
+            assert proxy.mapFromSource(proxy.mapToSource(index)) == index
+
+
+def test_stack_level_keeps_the_other_levels_as_header_levels():
+    data = {
+        ("a", "x", "1"): [1],
+        ("a", "y", "1"): [2],
+        ("b", "x", "1"): [3],
+    }
+    proxy = StackProxyModel(level=0, source_model=gui.StandardItemModel.from_dict(data))
+    assert headers(proxy) == ["Variable", "x / 1", "y / 1"]
+    levels = constants.HEADER_LEVELS_ROLE
+    assert proxy.headerData(1, constants.HORIZONTAL, levels) == ("x", "1")
+    # missing combination (b, y, 1): an empty, selectable cell
+    assert rows(proxy) == [["a", 1, 2], ["b", 3, None]]
+    assert not proxy.mapToSource(proxy.index(1, 2)).isValid()
+    flags = proxy.flags(proxy.index(1, 2))
+    assert flags & constants.IS_SELECTABLE
+
+
+def test_stack_single_level_headers_stack_like_without_level():
+    source = make_table(2, 2)
+    proxy = StackProxyModel(level=0, source_model=source)
+    assert headers(proxy) == ["Variable", "Value"]
+    assert rows(proxy) == [["h0", "00"], ["h1", "01"], ["h0", "10"], ["h1", "11"]]
+
+
+@pytest.mark.parametrize("level", [2, -3])
+def test_stack_rejects_missing_levels(level):
+    source = gui.StandardItemModel.from_dict(SALES)
+    with pytest.raises(ValueError, match="level"):
+        StackProxyModel(level=level, source_model=source)
+    proxy = StackProxyModel(level=0, source_model=source)
+    with pytest.raises(ValueError, match="level"):
+        proxy.set_level(level)
+    assert proxy.get_level() == 0
+    assert headers(proxy) == ["Variable", "2020", "2021"]
+
+
+def test_stack_level_missing_after_a_source_change_shows_nothing():
+    source = gui.StandardItemModel.from_dict(SALES)
+    proxy = StackProxyModel(level=1, source_model=source)
+    # the headers become single-level: level 1 is gone, no exception in model code
+    source.setHorizontalHeaderLabels(["a", "b", "c", "d"])
+    for col in range(4):
+        source.setHeaderData(
+            col, constants.HORIZONTAL, None, constants.HEADER_LEVELS_ROLE
+        )
+    assert proxy.rowCount() == 0
+    proxy.setSourceModel(make_table(2, 2))
+    assert proxy.rowCount() == 0
+    proxy.set_level(None)
+    assert proxy.rowCount() == 4  # noqa: PLR2004
+
+
+def test_stack_level_forwards_data_changes_per_cell(qtmodeltester):
+    source = gui.StandardItemModel.from_dict(SALES)
+    proxy = StackProxyModel(level=1, source_model=source)
+    resets = ResetSpy(proxy)
+    spy = Recorder(proxy.dataChanged)
+    # source (1, "Costs / 2021") is proxy row 3 ("2021" of row 1), column "Costs"
+    source.setData(source.index(1, 3), "x")
+    assert changed_cells(spy) == {(3, 2)}
+    assert proxy.index(3, 2).data() == "x"
+    assert proxy.setData(proxy.index(0, 1), "y")
+    assert source.index(0, 0).data() == "y"
+    assert resets == []
+    qtmodeltester.check(proxy, force_py=True)
+
+
+def test_stack_set_level_resets(qtmodeltester):
+    proxy = StackProxyModel(source_model=gui.StandardItemModel.from_dict(SALES))
+    spy = ResetSpy(proxy)
+    proxy.set_level(-1)
+    assert spy == ["begin", "end"]
+    assert headers(proxy) == ["Variable", "Sales", "Costs"]
+    qtmodeltester.check(proxy, force_py=True)
+
+
+def test_proxifier_stack_level(qtbot):
+    table = widgets.TableView()
+    qtbot.add_widget(table)
+    table.set_model(gui.StandardItemModel.from_dict(SALES))
+    proxy = table.proxifier.stack(level=0)
+    assert proxy.get_level() == 0
+    assert headers(proxy) == ["Variable", "2020", "2021"]

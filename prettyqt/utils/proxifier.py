@@ -504,15 +504,23 @@ class Proxifier:
         _install(self._widget, proxy)
         return proxy
 
-    def stack(self) -> StackProxyModel:
-        """Wraps model in a Proxy which stacks all columns into rows.
+    def stack(self, level: int | None = None) -> StackProxyModel:
+        """Wraps model in a Proxy which stacks columns into rows.
 
-        The resulting table has two columns: the header of the source column
-        ("Variable") and the cell value ("Value"), similar to pandas.DataFrame.stack().
+        Without a level, the resulting table has two columns: the header of the
+        source column ("Variable") and the cell value ("Value"), similar to
+        pandas.DataFrame.stack().
+
+        Arguments:
+            level: Level of multi-level column headers to move into the rows (like
+                   pandas.DataFrame.stack(level)), the other levels stay columns.
+                   Negative levels count from the innermost level.
         """
         from prettyqt.itemmodels.proxies.stackproxymodel import StackProxyModel
 
-        proxy = StackProxyModel(parent=self._widget, source_model=self._widget.model())
+        proxy = StackProxyModel(
+            level=level, parent=self._widget, source_model=self._widget.model()
+        )
         _install(self._widget, proxy)
         return proxy
 

@@ -171,8 +171,21 @@ class StandardItemModel(core.AbstractItemModelMixin, gui.QStandardItemModel):
 
     @classmethod
     def from_dict(cls, dct: dict, **kwargs):
+        """Create a model from a dict mapping column headers to column values.
+
+        Tuple keys give multi-level headers (like a pandas MultiIndex): the header
+        shows the levels joined by " / ", constants.HEADER_LEVELS_ROLE returns the
+        tuple.
+        """
         model = cls(**kwargs)
-        model.setHorizontalHeaderLabels(list(dct.keys()))
+        model.setHorizontalHeaderLabels([
+            " / ".join(str(i) for i in k) if isinstance(k, tuple) else str(k) for k in dct
+        ])
+        for column, key in enumerate(dct):
+            if isinstance(key, tuple):
+                model.setHeaderData(
+                    column, constants.HORIZONTAL, key, constants.HEADER_LEVELS_ROLE
+                )
         for column, v in enumerate(dct.values()):
             for row, label in enumerate(v):
                 item = gui.StandardItem(str(label))

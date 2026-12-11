@@ -102,6 +102,8 @@ NAME_ROLE = Qt.ItemDataRole(Qt.ItemDataRole.UserRole + 101)
 ROW_ROLE = Qt.ItemDataRole(Qt.ItemDataRole.UserRole + 102)
 # Role for data related to the column
 COLUMN_ROLE = Qt.ItemDataRole(Qt.ItemDataRole.UserRole + 103)
+# Header role: the levels of a multi-level header (tuple), like a pandas MultiIndex
+HEADER_LEVELS_ROLE = Qt.ItemDataRole(Qt.ItemDataRole.UserRole + 104)
 EDIT_ROLE = Qt.ItemDataRole.EditRole
 BACKGROUND_ROLE = Qt.ItemDataRole.BackgroundRole
 FOREGROUND_ROLE = Qt.ItemDataRole.ForegroundRole
