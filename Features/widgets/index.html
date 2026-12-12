@@ -875,6 +875,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#filtering-a-tree-of-commands" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Filtering a tree of commands
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -1304,6 +1315,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#filtering-a-tree-of-commands" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Filtering a tree of commands
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -1464,6 +1486,33 @@ To allow easy batch manipulation, the returned list can delegate method calls to
 </span><span id="__span-5-19"><a id="__codelineno-5-19" name="__codelineno-5-19" href="#__codelineno-5-19"></a><span class="n">overlay</span> <span class="o">=</span> <span class="n">custom_widgets</span><span class="o">.</span><span class="n">MessageOverlay</span><span class="p">(</span><span class="n">table_view</span><span class="p">)</span>
 </span><span id="__span-5-20"><a id="__codelineno-5-20" name="__codelineno-5-20" href="#__codelineno-5-20"></a><span class="n">overlay</span><span class="o">.</span><span class="n">show_message</span><span class="p">(</span><span class="s2">"Computing…"</span><span class="p">,</span> <span class="s2">"1 000 000 rows"</span><span class="p">,</span> <span class="n">busy</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
 </span><span id="__span-5-21"><a id="__codelineno-5-21" name="__codelineno-5-21" href="#__codelineno-5-21"></a><span class="n">overlay</span><span class="o">.</span><span class="n">show_message</span><span class="p">(</span><span class="s2">"Failed"</span><span class="p">,</span> <span class="nb">str</span><span class="p">(</span><span class="n">error</span><span class="p">),</span> <span class="p">[(</span><span class="s2">"Retry"</span><span class="p">,</span> <span class="n">retry</span><span class="p">)],</span> <span class="n">kind</span><span class="o">=</span><span class="s2">"error"</span><span class="p">)</span>
+</span></code></pre></div>
+<h2 id="filtering-a-tree-of-commands">Filtering a tree of commands</h2>
+<p><code>custom_widgets.FilterTree</code> is a search field over grouped two-line rows (icon, title,
+description), e.g. for a list of operations or tools. Every typed word must match
+(title, description or keywords), matches are highlighted and the best one is selected;
+disabled rows say why in the tooltip; a "recently used" group hides while searching.
+Keys: Down / Up between field and tree, typing in the tree goes to the field, Enter
+activates, Esc clears.</p>
+<div class="language-py highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">prettyqt</span><span class="w"> </span><span class="kn">import</span> <span class="n">custom_widgets</span>
+</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">prettyqt.custom_widgets</span><span class="w"> </span><span class="kn">import</span> <span class="n">FilterTreeGroup</span><span class="p">,</span> <span class="n">FilterTreeItem</span>
+</span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>
+</span><span id="__span-6-4"><a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="n">tree</span> <span class="o">=</span> <span class="n">custom_widgets</span><span class="o">.</span><span class="n">FilterTree</span><span class="p">(</span>
+</span><span id="__span-6-5"><a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a>    <span class="p">[</span>
+</span><span id="__span-6-6"><a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a>        <span class="p">(</span><span class="s2">"Files"</span><span class="p">,</span> <span class="s2">"mdi.file-outline"</span><span class="p">,</span> <span class="p">[</span>
+</span><span id="__span-6-7"><a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a>            <span class="n">FilterTreeItem</span><span class="p">(</span><span class="s2">"open"</span><span class="p">,</span> <span class="s2">"Open…"</span><span class="p">,</span> <span class="s2">"Open a file from disk"</span><span class="p">,</span> <span class="s2">"mdi.folder-open"</span><span class="p">),</span>
+</span><span id="__span-6-8"><a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a>            <span class="n">FilterTreeItem</span><span class="p">(</span><span class="s2">"export"</span><span class="p">,</span> <span class="s2">"Export as PDF"</span><span class="p">,</span> <span class="s2">"Render all pages"</span><span class="p">,</span> <span class="s2">"mdi.file-pdf-box"</span><span class="p">,</span>
+</span><span id="__span-6-9"><a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a>                           <span class="n">keywords</span><span class="o">=</span><span class="s2">"print"</span><span class="p">),</span>
+</span><span id="__span-6-10"><a id="__codelineno-6-10" name="__codelineno-6-10" href="#__codelineno-6-10"></a>        <span class="p">]),</span>
+</span><span id="__span-6-11"><a id="__codelineno-6-11" name="__codelineno-6-11" href="#__codelineno-6-11"></a>        <span class="n">FilterTreeGroup</span><span class="p">(</span><span class="s2">"Edit"</span><span class="p">,</span> <span class="p">[</span><span class="n">FilterTreeItem</span><span class="p">(</span><span class="s2">"undo"</span><span class="p">,</span> <span class="s2">"Undo"</span><span class="p">)],</span> <span class="n">icon</span><span class="o">=</span><span class="s2">"mdi.pencil"</span><span class="p">,</span>
+</span><span id="__span-6-12"><a id="__codelineno-6-12" name="__codelineno-6-12" href="#__codelineno-6-12"></a>                        <span class="n">expanded</span><span class="o">=</span><span class="kc">False</span><span class="p">),</span>
+</span><span id="__span-6-13"><a id="__codelineno-6-13" name="__codelineno-6-13" href="#__codelineno-6-13"></a>    <span class="p">],</span>
+</span><span id="__span-6-14"><a id="__codelineno-6-14" name="__codelineno-6-14" href="#__codelineno-6-14"></a>    <span class="n">recent</span><span class="o">=</span><span class="p">[</span><span class="s2">"export"</span><span class="p">],</span>
+</span><span id="__span-6-15"><a id="__codelineno-6-15" name="__codelineno-6-15" href="#__codelineno-6-15"></a><span class="p">)</span>
+</span><span id="__span-6-16"><a id="__codelineno-6-16" name="__codelineno-6-16" href="#__codelineno-6-16"></a><span class="n">tree</span><span class="o">.</span><span class="n">item_activated</span><span class="o">.</span><span class="n">connect</span><span class="p">(</span><span class="n">run_command</span><span class="p">)</span>          <span class="c1"># item id</span>
+</span><span id="__span-6-17"><a id="__codelineno-6-17" name="__codelineno-6-17" href="#__codelineno-6-17"></a><span class="n">tree</span><span class="o">.</span><span class="n">blocked_item_activated</span><span class="o">.</span><span class="n">connect</span><span class="p">(</span><span class="n">show_reason</span><span class="p">)</span>  <span class="c1"># item id, reason</span>
+</span><span id="__span-6-18"><a id="__codelineno-6-18" name="__codelineno-6-18" href="#__codelineno-6-18"></a><span class="n">tree</span><span class="o">.</span><span class="n">set_disabled_reasons</span><span class="p">({</span><span class="s2">"undo"</span><span class="p">:</span> <span class="s2">"Nothing to undo"</span><span class="p">})</span>
+</span><span id="__span-6-19"><a id="__codelineno-6-19" name="__codelineno-6-19" href="#__codelineno-6-19"></a><span class="n">tree</span><span class="o">.</span><span class="n">set_matcher</span><span class="p">(</span><span class="n">custom_widgets</span><span class="o">.</span><span class="n">FuzzyMatcher</span><span class="p">())</span>   <span class="c1"># characters in order, like CommandPalette</span>
 </span></code></pre></div>
 
 

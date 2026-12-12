@@ -103,6 +103,15 @@
         <loc>https://phil65.github.io/PrettyQt/Additional%20modules/custom_widgets/FilterHeader/</loc>
       </url>
       <url>
+        <loc>https://phil65.github.io/PrettyQt/Additional%20modules/custom_widgets/FilterTree/</loc>
+      </url>
+      <url>
+        <loc>https://phil65.github.io/PrettyQt/Additional%20modules/custom_widgets/FilterTreeGroup/</loc>
+      </url>
+      <url>
+        <loc>https://phil65.github.io/PrettyQt/Additional%20modules/custom_widgets/FilterTreeItem/</loc>
+      </url>
+      <url>
         <loc>https://phil65.github.io/PrettyQt/Additional%20modules/custom_widgets/FlagSelectionWidget/</loc>
       </url>
       <url>
@@ -113,6 +122,9 @@
       </url>
       <url>
         <loc>https://phil65.github.io/PrettyQt/Additional%20modules/custom_widgets/FontChooserButton/</loc>
+      </url>
+      <url>
+        <loc>https://phil65.github.io/PrettyQt/Additional%20modules/custom_widgets/FuzzyMatcher/</loc>
       </url>
       <url>
         <loc>https://phil65.github.io/PrettyQt/Additional%20modules/custom_widgets/IconBrowser/</loc>
@@ -275,6 +287,9 @@
       </url>
       <url>
         <loc>https://phil65.github.io/PrettyQt/Additional%20modules/custom_widgets/WidgetEditor/</loc>
+      </url>
+      <url>
+        <loc>https://phil65.github.io/PrettyQt/Additional%20modules/custom_widgets/WordMatcher/</loc>
       </url>
       <url>
         <loc>https://phil65.github.io/PrettyQt/Additional%20modules/debugging/</loc>
