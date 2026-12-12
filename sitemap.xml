@@ -13,6 +13,9 @@
         <loc>https://phil65.github.io/PrettyQt/Additional%20modules/animations/CursorMoveAnimation/</loc>
       </url>
       <url>
+        <loc>https://phil65.github.io/PrettyQt/Additional%20modules/animations/FlashEffect/</loc>
+      </url>
+      <url>
         <loc>https://phil65.github.io/PrettyQt/Additional%20modules/animations/Fx/</loc>
       </url>
       <url>
@@ -127,6 +130,9 @@
         <loc>https://phil65.github.io/PrettyQt/Additional%20modules/custom_widgets/ImageViewer/</loc>
       </url>
       <url>
+        <loc>https://phil65.github.io/PrettyQt/Additional%20modules/custom_widgets/InfoBar/</loc>
+      </url>
+      <url>
         <loc>https://phil65.github.io/PrettyQt/Additional%20modules/custom_widgets/InputAndSlider/</loc>
       </url>
       <url>
@@ -152,6 +158,9 @@
       </url>
       <url>
         <loc>https://phil65.github.io/PrettyQt/Additional%20modules/custom_widgets/MappedCheckBox/</loc>
+      </url>
+      <url>
+        <loc>https://phil65.github.io/PrettyQt/Additional%20modules/custom_widgets/MessageOverlay/</loc>
       </url>
       <url>
         <loc>https://phil65.github.io/PrettyQt/Additional%20modules/custom_widgets/MultiComboBox/</loc>
