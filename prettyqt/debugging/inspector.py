@@ -259,11 +259,12 @@ def inspect_tree(
     lines: list[str] = []
     warnings: list[LayoutWarning] = []
 
-    def visit(widget: QtWidgets.QWidget, depth: int) -> None:
+    def visit(widget: QtWidgets.QWidget, depth: int) -> list[QtWidgets.QWidget]:
+        """Check and list widget, return its child widgets to visit next."""
         if depth > max_depth or not widget.isVisible():
-            return
+            return []
         if widget is not root and _is_offscreen_dock(widget):
-            return
+            return []
         geo = widget.geometry()
         label = _label_for(widget)
         extra = ""
@@ -317,11 +318,16 @@ def inspect_tree(
         lines.append(
             f"{indent}{label} [{geo.x()},{geo.y()} {geo.width()}x{geo.height()}]{extra}"
         )
-        for child in widget.children():
-            if isinstance(child, QtWidgets.QWidget):
-                visit(child, depth + 1)
+        return [c for c in widget.children() if isinstance(c, QtWidgets.QWidget)]
 
-    visit(root, 0)
+    # Depth-first with a stack, not a recursive closure: one referring to itself is a
+    # reference cycle with root in it, so root was only freed by a garbage-collector
+    # run, which may start in the middle of a Python paint of root (and crash).
+    stack: list[tuple[QtWidgets.QWidget, int]] = [(root, 0)]
+    while stack:
+        widget, depth = stack.pop()
+        children = visit(widget, depth)
+        stack.extend((child, depth + 1) for child in reversed(children))
     return lines, warnings
 
 
