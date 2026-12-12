@@ -95,6 +95,45 @@ def test_dockwidget_activate_and_raise_dock(qtbot):
     assert not widgets.LineEdit().raise_dock()  # no parent
 
 
+def test_activate_dock_does_not_keep_a_dropped_dock_alive():
+    """A dock dropped after activate() is freed at once, and its timer does not crash.
+
+    The focus timer's closure held the dock strongly: it was the last reference, and
+    deleting the timer then deleted the dock inside the timer's destructor (PySide6
+    segfault). Runs in a subprocess so a crash fails the test, not the suite.
+    """
+    import os
+    import subprocess
+    import sys
+
+    from prettyqt import qt
+
+    code = """
+import gc, weakref
+from prettyqt import widgets
+
+app = widgets.Application([])
+gc.disable()
+dock = widgets.DockWidget(window_title="Params")
+dock.set_widget(widgets.LineEdit())
+dock.show()
+dock.activate()
+app.processEvents()  # the focus timer fires and schedules its deletion
+ref = weakref.ref(dock)
+del dock
+assert ref() is None, "dock kept alive"
+app.processEvents()
+app.processEvents()
+print("ok")
+"""
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_API=qt.API)
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, env=env, timeout=60
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert "ok" in result.stdout
+
+
 def test_first_tab_focus_widget_skips_hidden_widgets(qtbot):
     from prettyqt.widgets.dockwidget import first_tab_focus_widget
 
