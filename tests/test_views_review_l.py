@@ -1015,6 +1015,9 @@ def test_commandpalette_event_filter_survives_its_destruction(qtbot):
 
 
 @skip_palette_on_macos
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="window shortcuts don't fire on Windows CI"
+)
 @pytest.mark.parametrize(
     "key",
     [
