@@ -6,7 +6,12 @@ from typing import Literal, overload, TYPE_CHECKING
 
 # Third party imports
 from prettyqt import gui, paths
-from prettyqt.iconprovider.iconic_font import FontError, IconicFont, set_global_defaults
+from prettyqt.iconprovider.iconic_font import (
+    FontError,
+    IconicFont,
+    palette_color as palette_color,
+    set_global_defaults,
+)
 from prettyqt.qt import QtGui
 
 if TYPE_CHECKING:
@@ -247,9 +252,14 @@ def _icon(*names, **kwargs) -> QtGui.QIcon:
         {
             'opacity': 1.0,
             'scale_factor': 1.0
-            'color': QColor(50, 50, 50),
-            'color_disabled': QColor(150, 150, 150),
+            'color': None,
+            'color_disabled': None,
         }
+
+    A colour of None follows the application palette when the icon is painted (the
+    window text colour, softened; for ``Disabled`` closer to the window colour, for
+    ``Selected`` the highlighted text colour), so such icons are readable on light
+    and dark themes and follow a palette change. Explicit colours are kept.
 
     If no default value is provided for ``active``, ``disabled`` or ``selected``
     the glyph specified for the ``Normal`` mode will be used.
@@ -303,6 +313,10 @@ def get_icon(
     icon: datatypes.IconType, color: str | None = None, as_qicon: bool = False
 ) -> QtGui.QIcon:
     """Get icon with given color.
+
+    Without a color, font icons (``mdi.*``, ``fa5s.*``, ...) take their colour from
+    the application palette at paint time: light on dark themes, dark on light ones,
+    and they follow a palette change on their next repaint.
 
     Qtawesome already caches icons, but since we construct our own subclassed icon,
     we cache, too.

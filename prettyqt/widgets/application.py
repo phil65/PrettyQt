@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 import qstylizer.parser
 import qstylizer.style
 
-from prettyqt import constants, core, gui, iconprovider, paths, widgets
+from prettyqt import constants, core, gui, paths, widgets
 from prettyqt.utils import datatypes
 
 
@@ -191,24 +191,21 @@ class ApplicationMixin(gui.GuiApplicationMixin, _ApplicationBase):
         self.setStyleSheet(ss)
 
     def set_style(self, style: str):
+        """Set the widget style; font icons keep following the palette."""
         self.setStyle(widgets.QStyleFactory.create(style))
-        icon_color = self.get_palette().get_color("highlighted_text")
-        iconprovider.set_defaults(color=icon_color)
 
     def get_stylesheet(self) -> qstylizer.style.StyleSheet:
         return qstylizer.parser.parse(self.styleSheet())
 
     def set_theme(self, theme: constants.ThemeStr):
+        """Set palette and style sheet; font icons without a colour follow the palette."""
         self.set_palette(theme)
         match theme:
             case "default":
                 self.set_stylesheet("")
-                color = self.get_palette().get_color("highlighted_text")
             case "dark":
                 ss = (paths.THEMES_PATH / "darktheme.qss").read_text("utf-8")
                 self.set_stylesheet(ss)
-                color = gui.Color("lightblue")
-        iconprovider.set_defaults(color=color)
 
     @classmethod
     def get_available_themes(cls) -> dict[constants.ThemeStr, str]:

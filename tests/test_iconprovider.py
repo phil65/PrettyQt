@@ -117,3 +117,84 @@ def test_spin_animation_paint_with_raw_qpainter(qtbot):
             spin.info[widget][0].stop()
 
     assert not pm.isNull()
+
+
+def _glyph_color(icon: QtGui.QIcon, mode=gui.QIcon.Mode.Normal) -> QtGui.QColor:
+    """Return the colour of the most opaque pixel of a 32 px rendering."""
+    image = icon.pixmap(core.QSize(32, 32), mode).toImage()
+    best = QtGui.QColor(0, 0, 0, 0)
+    for x in range(image.width()):
+        for y in range(image.height()):
+            color = image.pixelColor(x, y)
+            if color.alpha() > best.alpha():
+                best = color
+    return best
+
+
+@pytest.fixture
+def app_palette(qapp):
+    """Restore the application palette after the test."""
+    old = QtGui.QPalette(qapp.palette())
+    yield qapp
+    qapp.setPalette(old)
+
+
+def test_icon_without_color_follows_palette(app_palette):
+    icon = iconprovider.get_icon("mdi.folder")
+    app_palette.setPalette(gui.Palette())
+    light = _glyph_color(icon)
+    assert light.lightness() < 100  # noqa: PLR2004
+    app_palette.setPalette(gui.Palette.create_dark_palette())
+    dark = _glyph_color(icon)  # the same (cached) icon, repainted
+    assert dark.lightness() > 155  # noqa: PLR2004
+    disabled = _glyph_color(icon, gui.QIcon.Mode.Disabled)
+    assert 53 < disabled.lightness() < dark.lightness()  # noqa: PLR2004
+    selected = _glyph_color(icon, gui.QIcon.Mode.Selected)
+    highlighted_text = app_palette.palette().color(gui.QPalette.ColorRole.HighlightedText)
+    assert selected.rgb() == highlighted_text.rgb()
+
+
+def test_icon_explicit_color_is_kept(app_palette):
+    icon = iconprovider.get_icon("mdi.folder", color="red")
+    for palette in (gui.Palette(), gui.Palette.create_dark_palette()):
+        app_palette.setPalette(palette)
+        assert _glyph_color(icon).rgb() == QtGui.QColor("red").rgb()
+
+
+def test_palette_color(app_palette):
+    app_palette.setPalette(gui.Palette.create_dark_palette())
+    normal = iconprovider.palette_color()
+    assert normal.lightness() > 155  # noqa: PLR2004
+    app_palette.setPalette(gui.Palette())
+    assert iconprovider.palette_color().lightness() < 100  # noqa: PLR2004
+
+
+def test_set_theme_keeps_icons_on_palette(app_palette):
+    icon = iconprovider.get_icon("mdi.folder")
+    try:
+        app_palette.set_theme("dark")
+        assert _glyph_color(icon).lightness() > 155  # noqa: PLR2004
+        app_palette.set_theme("default")
+        assert _glyph_color(icon).lightness() < 100  # noqa: PLR2004
+    finally:
+        app_palette.set_stylesheet("")
+
+
+def test_icon_painted_on_widget_uses_its_palette(app_palette):
+    """An icon painted straight onto a widget takes the widget's palette."""
+    app_palette.setPalette(gui.Palette())
+    icon = iconprovider.get_icon("mdi.folder")
+
+    class Canvas(widgets.QWidget):
+        def paintEvent(self, event):
+            painter = QtGui.QPainter(self)
+            icon.paint(painter, core.QRect(0, 0, 32, 32))
+            painter.end()
+
+    canvas = Canvas()
+    canvas.resize(32, 32)
+    canvas.setPalette(gui.Palette.create_dark_palette())
+    image = canvas.grab().toImage()
+    colors = [image.pixelColor(x, y).lightness() for x in range(32) for y in range(32)]
+    # the glyph is light on the dark widget (the app palette is light)
+    assert max(colors) > 155  # noqa: PLR2004

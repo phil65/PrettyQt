@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from prettyqt import constants, core, gui
 from prettyqt.iconprovider import chariconengine
+from prettyqt.qt import QtWidgets
 
 
 if TYPE_CHECKING:
@@ -21,11 +22,24 @@ if TYPE_CHECKING:
     from prettyqt.qt import QtCore
 
 
-_default_options = {
-    "color": gui.Color(50, 50, 50),
-    "color_disabled": gui.Color(150, 150, 150),
+_default_options: dict[str, Any] = {
+    "color": None,
+    "color_disabled": None,
     "opacity": 1.0,
     "scale_factor": 1.0,
+}
+"""Default options; a colour of None follows the application palette (`palette_color`)."""
+
+# Mode -> (foreground role, background role, how much of the background to mix in).
+# Normal / Active: the palette's window text, slightly softened (dark grey in a light
+# palette, light grey in a dark one); Disabled: closer to the background; Selected:
+# the highlighted text (drawn on the highlight colour).
+_Role = gui.QPalette.ColorRole
+_PALETTE_COLORS = {
+    gui.QIcon.Mode.Normal: (_Role.WindowText, _Role.Window, 0.2),
+    gui.QIcon.Mode.Active: (_Role.WindowText, _Role.Window, 0.2),
+    gui.QIcon.Mode.Disabled: (_Role.WindowText, _Role.Window, 0.6),
+    gui.QIcon.Mode.Selected: (_Role.HighlightedText, _Role.Highlight, 0.0),
 }
 
 ICON_KW = [
@@ -100,6 +114,29 @@ def set_global_defaults(**kwargs: Any):
         _default_options[k] = v
 
 
+def palette_color(
+    mode: gui.QIcon.Mode = gui.QIcon.Mode.Normal, palette: gui.QPalette | None = None
+) -> gui.QColor:
+    """Return the icon colour for `mode` derived from `palette` (default: the app's).
+
+    Used for icons without an explicit colour, at paint time: such icons follow a
+    palette change (light / dark theme) on their next repaint.
+    """
+    fg_role, bg_role, amount = _PALETTE_COLORS[mode]
+    if palette is None:
+        palette = gui.QGuiApplication.palette()
+    fg = palette.color(fg_role)
+    if not amount:
+        return gui.QColor(fg)
+    bg = palette.color(bg_role)
+    return gui.QColor.fromRgbF(
+        fg.redF() + (bg.redF() - fg.redF()) * amount,
+        fg.greenF() + (bg.greenF() - fg.greenF()) * amount,
+        fg.blueF() + (bg.blueF() - fg.blueF()) * amount,
+        fg.alphaF(),
+    )
+
+
 class FontError(Exception):
     """Exception for font errors."""
 
@@ -121,10 +158,14 @@ class IconicFont:
         options: Iterable[dict[str, Any]],
     ):
         color_str, char = COLOR_OPTIONS[state][mode]
+        # Painting straight onto a widget (e.g. an item view's viewport): its palette.
+        device = painter.device()
+        palette = device.palette() if isinstance(device, QtWidgets.QWidget) else None
         for opt in options:
             draw_rect = core.QRect(rect)
             painter.save()
-            color = gui.Color(opt[color_str])
+            value = opt[color_str]
+            color = palette_color(mode, palette) if value is None else gui.Color(value)
             painter.setPen(color)
 
             # A 16 pixel-high icon yields a font size of 14, which is pixel perfect
