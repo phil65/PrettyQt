@@ -99,7 +99,7 @@ from .filesystemmodel import FileSystemModel
 from .slider import Slider
 from .dial import Dial
 
-from .dockwidget import DockWidget
+from .dockwidget import DockWidget, activate_dock
 
 from .widgetaction import WidgetAction
 from .menu import Menu
@@ -443,6 +443,7 @@ __all__ = [
     "WidgetMixin",
     "Wizard",
     "WizardPage",
+    "activate_dock",
     "app",
     "custom_widgets",
     "itemdelegates",

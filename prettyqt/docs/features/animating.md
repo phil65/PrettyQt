@@ -31,6 +31,10 @@ widget.fx.zoom(start=1, end=1.5, duration=400)
 widget.fx.slide(start=(0, 0), end=(100, 0), duration=400)
 ```
 
+To draw attention to a widget (any QWidget), use `animations.flash_attention(widget)`:
+a border in the palette's highlight colour fades in and out (`mode="tint"` tints the
+widget with a `FlashEffect` instead).
+
 Animating stylesheet values is also possible easily:
 
 TODO.
