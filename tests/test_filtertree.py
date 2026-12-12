@@ -59,7 +59,9 @@ def test_build_and_groups(qtbot):
     assert tree.visible_ids() == ["filter", "sort", "dedupe", "rename", "split"]
     assert tree.get_item("dedupe").keyword_text == "unique distinct"
     assert repr(tree) == "FilterTree(2 groups, 5 items)"
-    assert debugging.inspect_tree(tree)[1] == []
+    # the macOS style's focus frame sits around the focused field, outside its parent
+    warnings = [w for w in debugging.inspect_tree(tree)[1] if w.widget != "QFocusFrame"]
+    assert warnings == []
 
 
 def test_every_word_must_match(qtbot):
