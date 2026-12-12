@@ -25,6 +25,13 @@ from .qobjectpropertiestableview import QObjectPropertiesTableView
 from .qobjecthierarchytreeview import QObjectHierarchyTreeView
 from .logrecordtableview import LogRecordTableView
 from .commandpalette import CommandPalette
+from .filtertree import (
+    FilterTree,
+    FilterTreeGroup,
+    FilterTreeItem,
+    FuzzyMatcher,
+    WordMatcher,
+)
 from .editors.lineedits import IntLineEdit, FloatLineEdit, UrlLineEdit, StringListEdit
 from .editors.keycombinationedit import KeyCombinationEdit
 from .editors.singlelinetextedit import SingleLineTextEdit
@@ -103,10 +110,14 @@ __all__ = [
     "FileChooserButton",
     "FileTree",
     "FilterHeader",
+    "FilterTree",
+    "FilterTreeGroup",
+    "FilterTreeItem",
     "FlagSelectionWidget",
     "FloatLineEdit",
     "FlowLayout",
     "FontChooserButton",
+    "FuzzyMatcher",
     "IconBrowser",
     "IconEdit",
     "IconLabel",
@@ -161,6 +172,7 @@ __all__ = [
     "VideoSample",
     "WaitingSpinner",
     "WidgetEditor",
+    "WordMatcher",
 ]
 
 

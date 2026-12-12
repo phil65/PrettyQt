@@ -94,3 +94,35 @@ overlay = custom_widgets.MessageOverlay(table_view)
 overlay.show_message("Computing…", "1 000 000 rows", busy=True)
 overlay.show_message("Failed", str(error), [("Retry", retry)], kind="error")
 ```
+
+
+## Filtering a tree of commands
+
+`custom_widgets.FilterTree` is a search field over grouped two-line rows (icon, title,
+description), e.g. for a list of operations or tools. Every typed word must match
+(title, description or keywords), matches are highlighted and the best one is selected;
+disabled rows say why in the tooltip; a "recently used" group hides while searching.
+Keys: Down / Up between field and tree, typing in the tree goes to the field, Enter
+activates, Esc clears.
+
+```py
+from prettyqt import custom_widgets
+from prettyqt.custom_widgets import FilterTreeGroup, FilterTreeItem
+
+tree = custom_widgets.FilterTree(
+    [
+        ("Files", "mdi.file-outline", [
+            FilterTreeItem("open", "Open…", "Open a file from disk", "mdi.folder-open"),
+            FilterTreeItem("export", "Export as PDF", "Render all pages", "mdi.file-pdf-box",
+                           keywords="print"),
+        ]),
+        FilterTreeGroup("Edit", [FilterTreeItem("undo", "Undo")], icon="mdi.pencil",
+                        expanded=False),
+    ],
+    recent=["export"],
+)
+tree.item_activated.connect(run_command)          # item id
+tree.blocked_item_activated.connect(show_reason)  # item id, reason
+tree.set_disabled_reasons({"undo": "Nothing to undo"})
+tree.set_matcher(custom_widgets.FuzzyMatcher())   # characters in order, like CommandPalette
+```
