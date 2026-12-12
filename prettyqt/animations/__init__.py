@@ -49,11 +49,12 @@ from .animator import Animator
 
 
 if TYPE_CHECKING:
+    from .attention import flash_attention
     from .flasheffect import FlashEffect
 
 # These need prettyqt.widgets, which imports this package (WidgetMixin.fx):
 # imported on first access.
-_LAZY = {"FlashEffect": "flasheffect"}
+_LAZY = {"FlashEffect": "flasheffect", "flash_attention": "attention"}
 
 
 __all__ = [
@@ -64,6 +65,7 @@ __all__ = [
     "SlideAnimation",
     "TextAnimation",
     "ZoomAnimation",
+    "flash_attention",
 ]
 
 

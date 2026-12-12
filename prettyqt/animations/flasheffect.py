@@ -39,13 +39,17 @@ class FlashEffect(widgets.GraphicsColorizeEffect):
         return self._flash_animation
 
     def flash(
-        self, duration: int | None = None, color: datatypes.ColorType | None = None
+        self,
+        duration: int | None = None,
+        color: datatypes.ColorType | None = None,
+        pulses: int = 1,
     ) -> core.PropertyAnimation:
         """Tint the widget for a moment.
 
         Args:
-            duration: duration of the flash in ms (default: the configured one)
+            duration: duration of one flash in ms (default: the configured one)
             color: color of the flash (default: the configured one)
+            pulses: number of flashes
 
         Returns:
             The running animation.
@@ -59,6 +63,7 @@ class FlashEffect(widgets.GraphicsColorizeEffect):
             self._duration if duration is None else duration
         )
         self._flash_animation.setKeyValueAt(0.1, qcolor)
+        self._flash_animation.setLoopCount(pulses)
         self.setEnabled(True)
         self._flash_animation.start()
         return self._flash_animation

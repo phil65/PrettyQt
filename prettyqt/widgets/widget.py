@@ -1130,13 +1130,21 @@ class WidgetMixin(core.ObjectMixin, gui.PaintDeviceMixin, _WidgetBase):
         """
         self.setContentsMargins(datatypes.to_margins(margin))
 
-    def raise_dock(self) -> bool:
-        w = self.find_parent(widgets.QDockWidget)
-        if w is None:
+    def raise_dock(self, *, focus: bool | widgets.QWidget = False) -> bool:
+        """Show and raise the dock widget containing this widget.
+
+        See `widgets.activate_dock` (which also works with plain Qt widgets).
+
+        Args:
+            focus: the widget to focus, True for the first widget of the dock which
+                   takes Tab focus, False to leave the focus alone
+
+        Returns:
+            False if the widget is not inside a dock widget.
+        """
+        if (parent := self.parentWidget()) is None:
             return False
-        w.setVisible(True)
-        w.raise_()
-        return True
+        return widgets.activate_dock(parent, focus=focus)
 
     def set_mask(
         self,

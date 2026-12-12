@@ -59,6 +59,8 @@ from .editors.inputandslider import InputAndSlider
 from .editors.spanslider import SpanSlider, SpanSliderWidget
 from .labeledslider import LabeledSlider
 from .waitingspinner import WaitingSpinner
+from .infobar import InfoBar
+from .messageoverlay import MessageOverlay
 from .numfilterwidget import NumFilterWidget
 from .popupinfo import PopupInfo
 from .editors.selectionwidget import SelectionWidget
@@ -110,6 +112,7 @@ __all__ = [
     "IconLabel",
     "IconWidget",
     "ImageViewer",
+    "InfoBar",
     "InputAndSlider",
     "IntLineEdit",
     "KeyCombinationEdit",
@@ -119,6 +122,7 @@ __all__ = [
     "LogRecordTableView",
     "LogTextEdit",
     "MappedCheckBox",
+    "MessageOverlay",
     "MultiComboBox",
     "MultiLineLayout",
     "NumFilterWidget",

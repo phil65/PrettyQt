@@ -65,3 +65,32 @@ widths = layout[::2].width()
 # trigger a fade-in animation for first 3 widgets
 layout[:3].fx.fade_in(duration=1000)
 ```
+
+
+## Drawing attention and showing an edit state
+
+These helpers take any `QWidget` (plain Qt classes, too):
+
+```py
+from prettyqt import animations, custom_widgets, widgets
+
+# show the dock if closed, select its tab, activate it if floating,
+# then focus its first field (or the given widget) on the next event-loop turn
+widgets.activate_dock(params_dock, focus=True)
+params_dock.activate()  # the same, as a DockWidget method
+
+# a border in the highlight colour fades in and out (an overlay, no QGraphicsEffect)
+animations.flash_attention(params_dock, pulses=2)
+animations.flash_attention(button, mode="tint")  # tints the widget (FlashEffect)
+
+# a message bar like KMessageWidget / GtkInfoBar, colours derived from the palette
+bar = custom_widgets.InfoBar("Preview, not applied", kind="warning", icon=True)
+bar.add_action("Apply", apply)
+bar.add_action("Discard", discard)
+bar.animated_show()
+
+# a message panel over a view, e.g. while it has no data yet
+overlay = custom_widgets.MessageOverlay(table_view)
+overlay.show_message("Computing…", "1 000 000 rows", busy=True)
+overlay.show_message("Failed", str(error), [("Retry", retry)], kind="error")
+```

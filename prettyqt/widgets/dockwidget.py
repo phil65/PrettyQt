@@ -1,4 +1,82 @@
-from prettyqt import constants, widgets
+from prettyqt import constants, core, widgets
+
+
+def find_dock(widget: widgets.QWidget) -> widgets.QDockWidget | None:
+    """Return the dock widget containing the widget (or the widget, if it is one)."""
+    current: widgets.QWidget | None = widget
+    while current is not None:
+        if isinstance(current, widgets.QDockWidget):
+            return current
+        current = current.parentWidget()
+    return None
+
+
+def first_tab_focus_widget(widget: widgets.QWidget) -> widgets.QWidget | None:
+    """Return the first widget in the tab order of widget (or itself) that takes Tab.
+
+    Only enabled widgets which are not hidden inside widget count.
+    """
+    current = widget
+    while True:
+        if (
+            current.focusPolicy() & constants.FocusPolicy.TabFocus
+            and current.isEnabled()
+            and (current is widget or widget.isAncestorOf(current))
+            and (current is widget or current.isVisibleTo(widget))
+        ):
+            return current
+        current = current.nextInFocusChain()
+        if current is widget or current is None:
+            return None
+
+
+def activate_dock(
+    dock_or_child: widgets.QWidget, *, focus: bool | widgets.QWidget = True
+) -> bool:
+    """Bring a dock widget to the user's attention and focus a widget in it.
+
+    Works with any QDockWidget (not only prettyqt's DockWidget). Shows the dock if
+    it is closed, raises it (which selects its tab if it is tabified) and activates
+    its window if it floats. Then, on the next turn of the event loop (after the
+    dock is laid out), it focuses a widget.
+
+    Args:
+        dock_or_child: the dock widget or any widget inside it
+        focus: the widget to focus, True for the first widget of the dock which
+               takes Tab focus, False to leave the focus alone
+
+    Returns:
+        False if dock_or_child is not inside a dock widget, else True.
+    """
+    dock = find_dock(dock_or_child)
+    if dock is None:
+        return False
+    if dock.isHidden():
+        dock.show()
+    dock.raise_()
+    if dock.isFloating():
+        dock.activateWindow()
+    if focus is False:
+        return True
+    # a child of the dock: never fires after the dock is gone
+    timer = core.QTimer(dock)
+    timer.setSingleShot(True)
+
+    def focus_widget():
+        timer.deleteLater()
+        try:
+            if isinstance(focus, widgets.QWidget):
+                target = focus
+            else:
+                target = first_tab_focus_widget(dock.widget() or dock)
+            if target is not None:
+                target.setFocus(constants.FocusReason.OtherFocusReason)
+        except RuntimeError:  # the target was deleted in the meantime
+            pass
+
+    timer.timeout.connect(focus_widget)
+    timer.start(0)
+    return True
 
 
 class CustomTitleBar(widgets.Widget):
@@ -39,6 +117,10 @@ class DockWidget(widgets.WidgetMixin, widgets.QDockWidget):
 
     def get_current_area(self) -> constants.DockWidgetAreasStr:
         return self._area
+
+    def activate(self, *, focus: bool | widgets.QWidget = True) -> bool:
+        """Show, raise and focus the dock (see `activate_dock`)."""
+        return activate_dock(self, focus=focus)
 
     def setup_title_bar(self):
         title_bar = CustomTitleBar(parent=self)
