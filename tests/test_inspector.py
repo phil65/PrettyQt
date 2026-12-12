@@ -310,3 +310,21 @@ def test_context_timer_logs_on_exception(caplog):
     ):
         _raise_timed()
     assert len(caplog.records) == 1
+
+
+def test_inspect_tree_keeps_no_reference(qapp):
+    """inspect_tree leaves no reference cycle holding the root widget."""
+    import gc
+    import weakref
+
+    widget = QtWidgets.QWidget()
+    QtWidgets.QLabel("text", widget)
+    widget.show()
+    ref = weakref.ref(widget)
+    gc.disable()
+    try:
+        debugging.inspect_tree(widget)
+        del widget
+        assert ref() is None
+    finally:
+        gc.enable()
