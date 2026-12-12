@@ -17,8 +17,11 @@ field which filters synchronously while typing.
 - Clicking a row activates it (rows are commands, not objects to select first);
   clicking a group header opens / closes it.
 
-It only uses plain Qt classes inside (`QLineEdit`, `QTreeWidget`), so it fits into
-applications built with the plain `prettyqt.qt` classes, too.
+It is a plain `QWidget` with plain Qt classes inside (`QLineEdit`, `QTreeWidget`), so
+it fits into applications built with the plain `prettyqt.qt` classes, too. (It is not
+a `widgets.Widget`: without that base it has no reference cycle, so it is freed as soon
+as it is unreferenced, never by a garbage-collector run in the middle of its Python
+item painting.)
 """
 
 from collections.abc import Mapping, Sequence
@@ -370,10 +373,8 @@ class FilterTreeDelegate(QtWidgets.QStyledItemDelegate):
         color: QtGui.QColor,
         muted: QtGui.QColor,
     ):
-        view = opt.widget
-        expanded = isinstance(view, QtWidgets.QTreeView) and view.isExpanded(
-            view.model().index(index.row(), 0, index.parent())
-        )
+        # QTreeView sets State_Open on the rows it shows expanded
+        expanded = bool(opt.state & QtWidgets.QStyle.StateFlag.State_Open)
         metrics = QtGui.QFontMetrics(opt.font)
         painter.setPen(muted)
         painter.setFont(opt.font)
@@ -512,7 +513,7 @@ class _Tree(QtWidgets.QTreeWidget):
         return item is None or self.itemAbove(item) is None
 
 
-class FilterTree(widgets.Widget):
+class FilterTree(QtWidgets.QWidget):
     """A search field over a tree of grouped two-line rows (icon, title, description).
 
     ```py
@@ -571,7 +572,7 @@ class FilterTree(widgets.Widget):
             recent_title: title of the "recently used" group
             recent_icon: icon of the "recently used" group
             parent: the parent widget
-            kwargs: passed on to the Widget
+            kwargs: passed on to QWidget (Qt properties, e.g. objectName)
         """
         super().__init__(parent=parent, **kwargs)
         self.search = QtWidgets.QLineEdit()
