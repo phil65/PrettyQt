@@ -36,8 +36,13 @@ Hint values end up in the model's JSON schema, so keep them JSON-serializable.
 
 Translation: pass `translate` (e.g. a gettext function) to translate field titles,
 descriptions, placeholders, prefixes / suffixes, `none_text`, `mapping` / paired
-`choices` labels, section titles and the optional check-box tooltip; they can then be
-marked as msgids (`N_()`). `retranslate()` re-applies it after a language change.
+`choices` labels, section titles, the optional check-box tooltip and the "Enter a
+value" error of empty fields; they can then be marked as msgids (`N_()`).
+`retranslate()` re-applies it after a language change.
+
+Errors: each field shows one message below it. A union-typed field (`int | str`) gets
+the most relevant of its members' errors (not one line per member), an empty one
+"Enter a value"; model-level errors show at the bottom of the form.
 
 All widget code runs on the GUI thread; `value_changed` is emitted on the GUI thread.
 """
@@ -85,6 +90,8 @@ logger = logging.getLogger(__name__)
 ROOT_KEY = "__root__"
 DEFAULT_DECIMALS = 4
 DEFAULT_OPTIONAL_TOOLTIP = "Set a value"
+EMPTY_VALUE_MESSAGE = "Enter a value"
+"""Error shown at an empty field which needs a value (translated with `translate`)."""
 ERROR_COLOR = "#d32f2f"
 STRING_LIST_ORIGINS = (list, tuple, set, frozenset, Sequence)
 
@@ -149,6 +156,15 @@ def _unwrap_annotated(annotation: Any) -> tuple[Any, tuple[Any, ...]]:
         else:
             break
     return annotation, tuple(metadata)
+
+
+def _error_relevance(error: ErrorDetails) -> tuple[bool, int]:
+    """Sort key of the errors of one field: the most relevant one comes first.
+
+    A wrong type (`int_type`, `list_type`) is the least telling; a value of the right
+    shape which fails deeper down (a list item, a constraint, parsing) is more so.
+    """
+    return error["type"].endswith("_type"), -len(error["loc"])
 
 
 def _is_union(annotation: Any) -> bool:
@@ -616,9 +632,10 @@ class PydanticForm[M: pydantic.BaseModel](widgets.Widget):
 
     Labels come from the field's `title` (fallback: the field name), tooltips from
     `description`. With `translate`, titles, descriptions, placeholders, prefixes,
-    suffixes, `none_text`, `mapping` / paired `choices` labels, section titles and
-    the optional check-box tooltip are passed through it (the name fallback and
-    `Literal` / `Enum` values are not); call `retranslate()` after a language change.
+    suffixes, `none_text`, `mapping` / paired `choices` labels, section titles, the
+    optional check-box tooltip and "Enter a value" are passed through it (the name
+    fallback and `Literal` / `Enum` values are not); call `retranslate()` after a
+    language change.
 
     Signals (all emitted on the GUI thread; the widget must only be used from it):
 
@@ -1087,7 +1104,7 @@ class PydanticForm[M: pydantic.BaseModel](widgets.Widget):
 
     def _set_errors(self, errors: Sequence[ErrorDetails]):
         new: dict[str, str] = {}
-        for err in errors:
+        for err in self._collapse_field_errors(errors):
             path = ".".join(str(p) for p in err["loc"]) or ROOT_KEY
             new[path] = f"{new[path]}\n{err['msg']}" if path in new else err["msg"]
         self._show_errors(new)
@@ -1095,6 +1112,57 @@ class PydanticForm[M: pydantic.BaseModel](widgets.Widget):
             self._errors = new
             self._update_error_labels()
             self.errors_changed.emit(dict(new))
+
+    def _collapse_field_errors(
+        self, errors: Sequence[ErrorDetails]
+    ) -> list[ErrorDetails]:
+        """Give each field one error at the field itself.
+
+        A union-typed field (`int | float | str`) gets one error per member
+        (`value.int`, `value.float`, ...), a list field one per item (`items.0`):
+        they are merged into the most relevant one, at the field (`value`). An empty
+        field (None) failing only type checks says "Enter a value"
+        (`EMPTY_VALUE_MESSAGE`). Other errors at the field itself are kept (joined);
+        nested models collapse the errors of their own fields the same way.
+        """
+        groups: dict[str, list[ErrorDetails]] = {}
+        order: list[str | ErrorDetails] = []  # field names (grouped) or kept errors
+        for err in errors:
+            loc = err["loc"]
+            name = loc[0] if loc else None
+            if isinstance(name, str) and name in self._editors:
+                if name not in groups:
+                    groups[name] = []
+                    order.append(name)
+                groups[name].append(err)
+            else:
+                order.append(err)
+        result: list[ErrorDetails] = []
+        for entry in order:
+            if isinstance(entry, str):
+                result.extend(self._collapse_errors_of(entry, groups[entry]))
+            else:
+                result.append(entry)
+        return result
+
+    def _collapse_errors_of(
+        self, name: str, errors: list[ErrorDetails]
+    ) -> list[ErrorDetails]:
+        """Return the error(s) to show for field `name` (see `_collapse_field_errors`)."""
+        editor = self._editors[name]
+        if isinstance(editor, ModelEditor):
+            own = [e for e in errors if len(e["loc"]) == 1]
+            sub = [e | {"loc": e["loc"][1:]} for e in errors if len(e["loc"]) > 1]
+            collapsed = editor.form._collapse_field_errors(sub)
+            return own + [e | {"loc": (name, *e["loc"])} for e in collapsed]
+        if self.get_raw_value().get(name) is None and all(
+            e["type"].endswith("_type") for e in errors
+        ):
+            return [errors[0] | {"loc": (name,), "msg": self._tr(EMPTY_VALUE_MESSAGE)}]
+        if own := [e for e in errors if len(e["loc"]) == 1]:
+            return own  # errors of the field itself (e.g. a field validator)
+        best = min(errors, key=_error_relevance)
+        return [best | {"loc": (name,)}]
 
     def _show_errors(self, errors: Mapping[str, str]):
         """Distribute errors to nested forms (they only display them)."""

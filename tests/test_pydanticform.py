@@ -726,3 +726,57 @@ def test_generic_typing(qtbot):
     assert_type(explicit.get_model(), type[Params])
     if False:  # type-only check for modal classmethod
         assert_type(pf.PydanticDialog.get_model_instance(Params), Params | None)
+
+
+class Unions(pydantic.BaseModel):
+    value: int | float | str = 0
+    bins: int | list[float] = 10
+
+
+def test_union_errors_collapse_to_the_field(qtbot):
+    """One message at a union field, not one line per member at the form's bottom."""
+    form = pf.PydanticForm(Unions, debounce_ms=0)
+    qtbot.addWidget(form)
+    form.show()
+    form.get_editor("bins").set_value("abc")
+    errors = form.get_errors()
+    assert set(errors) == {"bins"}
+    assert errors["bins"] == (
+        "Input should be a valid integer, unable to parse string as an integer"
+    )
+    assert form._error_labels["bins"].isVisible()
+    assert not form._root_error.isVisible()
+    # a list with a bad item: the item's error is the relevant one
+    form.get_editor("bins").set_value([1, "x"])
+    assert form.get_errors() == {
+        "bins": "Input should be a valid number, unable to parse string as a number"
+    }
+    form.get_editor("bins").set_value(5)
+    assert form.get_errors() == {}
+
+
+def test_empty_union_field_says_enter_a_value(qtbot):
+    form = pf.PydanticForm(Unions, debounce_ms=0, translate=str.upper)
+    qtbot.addWidget(form)
+    form.show()
+    form.get_editor("value").set_value(None)
+    assert form.get_errors() == {"value": "ENTER A VALUE"}
+    assert form._error_labels["value"].text() == "ENTER A VALUE"
+    assert not form._root_error.isVisible()
+    form.get_editor("value").set_value(1.5)
+    assert form.get_errors() == {}
+
+
+def test_nested_union_errors_collapse(qtbot):
+    class Outer(pydantic.BaseModel):
+        inner: Unions = Unions()
+
+    form = pf.PydanticForm(Outer, debounce_ms=0)
+    qtbot.addWidget(form)
+    form.show()
+    sub = form.get_editor("inner").form
+    sub.get_editor("bins").set_value("abc")
+    assert set(form.get_errors()) == {"inner.bins"}
+    assert sub.get_errors().keys() == {"bins"}
+    assert sub._error_labels["bins"].isVisible()
+    assert not sub._root_error.isVisible()
