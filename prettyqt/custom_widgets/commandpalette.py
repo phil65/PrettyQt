@@ -17,6 +17,14 @@ logger = logging.getLogger(__name__)
 
 COMMANDS = collections.defaultdict(list)
 
+PALETTE_KEYS = frozenset({
+    constants.Key.Key_Escape,
+    constants.Key.Key_Return,
+    constants.Key.Key_Enter,
+    constants.Key.Key_Up,
+    constants.Key.Key_Down,
+})
+
 
 class CommandGroup:
     def __init__(self, group_name: str):
@@ -138,29 +146,41 @@ class CommandPalette(widgets.Widget):
         # sends events here (focus / hide on Windows) and the wrapper is gone.
         if (
             source != self._line
-            or e.type() != core.QEvent.Type.KeyPress
+            or e.type()
+            not in (core.QEvent.Type.KeyPress, core.QEvent.Type.ShortcutOverride)
             or not isinstance(e, gui.QKeyEvent)
         ):
             return False
-        if e.modifiers() in (
-            constants.KeyboardModifier.NoModifier,
-            constants.KeyboardModifier.KeypadModifier,
+        if (
+            e.modifiers()
+            not in (
+                constants.KeyboardModifier.NoModifier,
+                constants.KeyboardModifier.KeypadModifier,
+            )
+            or e.key() not in PALETTE_KEYS
         ):
-            match e.key():
-                case constants.Key.Key_Escape:
-                    self.hide()
-                    return True
-                case constants.Key.Key_Return:
-                    self.hide()
-                    self._table.execute_focused()
-                    return True
-                case constants.Key.Key_Up:
-                    self._table.move_row_selection(-1)
-                    return True
-                case constants.Key.Key_Down:
-                    self._table.move_row_selection(1)
-                    return True
-        return False
+            return False
+        if e.type() == core.QEvent.Type.ShortcutOverride:
+            # Qt tries shortcuts before the key press: claim the palette's keys, so
+            # window-level shortcuts on Esc / Enter / arrows don't steal them.
+            if not self.isVisible():
+                return False
+            e.accept()
+            return True
+        self._handle_key(e.key())
+        return True
+
+    def _handle_key(self, key: int):
+        match key:
+            case constants.Key.Key_Escape:
+                self.hide()
+            case constants.Key.Key_Return | constants.Key.Key_Enter:
+                self.hide()
+                self._table.execute_focused()
+            case constants.Key.Key_Up:
+                self._table.move_row_selection(-1)
+            case constants.Key.Key_Down:
+                self._table.move_row_selection(1)
 
     def populate_from_widget(self, widget: widgets.QWidget):
         self.add_actions(widget.actions())

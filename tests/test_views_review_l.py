@@ -1012,3 +1012,36 @@ def test_commandpalette_event_filter_survives_its_destruction(qtbot):
 
         sip.delete(palette)
     assert palette.eventFilter(other, event) is False
+
+
+@skip_palette_on_macos
+@pytest.mark.parametrize(
+    "key",
+    [
+        constants.Key.Key_Escape,
+        constants.Key.Key_Return,
+        constants.Key.Key_Up,
+        constants.Key.Key_Down,
+    ],
+)
+def test_commandpalette_keys_win_over_window_shortcuts(qtbot, key):
+    host, palette, hits = make_palette(qtbot)
+    window_hits: list[str] = []
+    action = gui.Action(
+        text="window action",
+        shortcut=gui.QKeySequence(key),
+        triggered=lambda: window_hits.append("window"),
+    )
+    host.addAction(action)
+    host.activateWindow()
+    qtbot.waitUntil(host.isActiveWindow)
+    # without the palette the window shortcut fires
+    qtbot.keyClick(host, key)
+    assert window_hits == ["window"]
+    palette.show()
+    press(qtbot, palette, key)
+    assert window_hits == ["window"]
+    if key == constants.Key.Key_Escape:
+        assert not palette.isVisible()
+    elif key == constants.Key.Key_Return:
+        assert hits == palette_rows(palette)[:1]
