@@ -2,6 +2,7 @@ import contextlib
 import logging
 import re
 from typing import TYPE_CHECKING, Literal
+import weakref
 
 from prettyqt import core, gui, widgets
 from prettyqt.utils import colors
@@ -27,10 +28,19 @@ REPLACE_REGEX = re.compile(
 
 class TextEditSelecter:
     def __init__(self, widget):
-        self._widget = widget
+        # Weak: the editor holds its selecter, a strong reference back would put
+        # every editor in a reference cycle (freed by a later GC run, not on `del`).
+        self._widget_ref = weakref.ref(widget)
         self._current_block = None
         self.search_buffer: str | None = None
         self.search_flags = None
+
+    @property
+    def _widget(self):
+        if (widget := self._widget_ref()) is None:
+            msg = "The editor of this selecter was deleted."
+            raise RuntimeError(msg)
+        return widget
 
     def __getitem__(self, index: int | slice):
         doc = self._widget.document()

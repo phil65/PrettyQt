@@ -1,3 +1,5 @@
+import weakref
+
 from prettyqt import constants, core, widgets
 
 
@@ -61,14 +63,22 @@ def activate_dock(
     # a child of the dock: never fires after the dock is gone
     timer = core.QTimer(dock)
     timer.setSingleShot(True)
+    timer.timeout.connect(timer.deleteLater)
+    # Weak references only: the timer's connection holds the closure until the timer
+    # is deleted. A strong one could make it the last reference to the dock, which
+    # PySide would then delete inside the timer's destructor (deleting the timer
+    # twice: segfault).
+    dock_ref = weakref.ref(dock)
+    focus_ref = weakref.ref(focus) if isinstance(focus, widgets.QWidget) else None
 
     def focus_widget():
-        timer.deleteLater()
+        if (current_dock := dock_ref()) is None:
+            return
         try:
-            if isinstance(focus, widgets.QWidget):
-                target = focus
+            if focus_ref is not None:
+                target = focus_ref()
             else:
-                target = first_tab_focus_widget(dock.widget() or dock)
+                target = first_tab_focus_widget(current_dock.widget() or current_dock)
             if target is not None:
                 target.setFocus(constants.FocusReason.OtherFocusReason)
         except RuntimeError:  # the target was deleted in the meantime
