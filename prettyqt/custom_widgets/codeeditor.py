@@ -34,12 +34,17 @@ class CodeEditor(widgets.PlainTextEdit):
 
     Line markers (errors / warnings / infos) tint the line and its number;
     hovering the line number or the line shows the marker messages as tooltip.
+    The markers are a layer of their own: `setExtraSelections()` / `extraSelections()`
+    set and return the other extra selections only, and marker changes keep them.
     `set_text()` keeps cursor and scroll position (and the undo history).
+    The line-number gutter takes its colours from the palette.
     """
 
     def __init__(self, language: str = "python", **kwargs):
         super().__init__(**kwargs)
         self._markers: dict[int, list[LineMarker]] = {}
+        self._marker_selections: list[widgets.QTextEdit.ExtraSelection] = []
+        self._extra_selections: list[widgets.QTextEdit.ExtraSelection] = []
         self.line_area = LineNumberArea(self)
         self.blockCountChanged.connect(self.update_line_area_width)
         self.updateRequest.connect(self.update_line_area)
@@ -254,8 +259,22 @@ class CodeEditor(widgets.PlainTextEdit):
             selection.format.setProperty(prop, True)
             selection.cursor = gui.QTextCursor(block)
             selections.append(selection)
-        self.setExtraSelections(selections)
+        self._marker_selections = selections
+        self._apply_extra_selections()
         self.line_area.update()
+
+    def setExtraSelections(self, selections: Iterable[widgets.QTextEdit.ExtraSelection]):
+        """Set the extra selections; the line markers are kept (drawn below them)."""
+        self._extra_selections = list(selections)
+        self._apply_extra_selections()
+
+    def extraSelections(self) -> list[widgets.QTextEdit.ExtraSelection]:
+        """Return the extra selections set via `setExtraSelections()` (no markers)."""
+        return list(self._extra_selections)
+
+    def _apply_extra_selections(self):
+        all_selections = [*self._marker_selections, *self._extra_selections]
+        super().setExtraSelections(all_selections)
 
     def _line_at(self, y: int) -> int | None:
         block = self.firstVisibleBlock()
@@ -306,8 +325,9 @@ class CodeEditor(widgets.PlainTextEdit):
             self.update_line_area_width(0)
 
     def line_area_paintevent(self, event):
+        palette = self.line_area.palette()
         with gui.Painter(self.line_area) as painter:
-            painter.fill_rect(event.rect(), "lightgray")
+            painter.fill_rect(event.rect(), palette.color(gui.QPalette.ColorRole.Window))
 
             block = self.firstVisibleBlock()
             block_number = block.blockNumber()
@@ -315,7 +335,7 @@ class CodeEditor(widgets.PlainTextEdit):
             bottom = top + self.blockBoundingRect(block).height()
             width = self.line_area.width()
             height = self.fontMetrics().height()
-            painter.set_color("black")
+            painter.setPen(palette.color(gui.QPalette.ColorRole.PlaceholderText))
             while block.isValid() and (top <= event.rect().bottom()):
                 if block.isVisible() and (bottom >= event.rect().top()):
                     number = str(block_number + 1)

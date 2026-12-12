@@ -322,16 +322,16 @@ def test_codeeditor_line_markers(qtbot):
     assert editor.get_line_marker_text(2) == (
         "SyntaxError: '(' was never closed\nsecond message"
     )
-    assert len(editor.extraSelections()) == 1
+    assert len(editor._marker_selections) == 1
     editor.set_line_markers({1: "first", 3: "third"}, kind="info")
     assert [(m.line, m.kind) for m in editor.get_line_markers()] == [
         (1, "info"),
         (3, "info"),
     ]
     assert editor.get_line_marker_text(2) == ""
-    assert len(editor.extraSelections()) == 2  # noqa: PLR2004
+    assert len(editor._marker_selections) == 2  # noqa: PLR2004
     editor.set_line_markers([custom_widgets.codeeditor.LineMarker(9, "out of range")])
-    assert editor.extraSelections() == []  # line does not exist
+    assert editor._marker_selections == []  # line does not exist
     editor.clear_line_markers(9)
     assert editor.get_line_markers() == []
     editor.set_line_markers([(1, "x")])
@@ -347,6 +347,53 @@ def test_codeeditor_line_markers(qtbot):
     pos = geom.center().toPoint()
     assert editor.show_marker_tooltip(pos, editor.mapToGlobal(pos))
     assert not editor.show_marker_tooltip(core.QPoint(1, 5000), core.QPoint(1, 1))
+
+
+def test_codeeditor_markers_keep_other_extra_selections(qtbot):
+    editor = custom_widgets.CodeEditor()
+    qtbot.addWidget(editor)
+    editor.set_text("a = 1\nb = 2\nc = 3\n")
+
+    def all_selections():
+        return widgets.QPlainTextEdit.extraSelections(editor)
+
+    highlight = widgets.QTextEdit.ExtraSelection()
+    highlight.format.setBackground(gui.QColor("yellow"))
+    highlight.cursor = gui.QTextCursor(editor.document().findBlockByNumber(2))
+    editor.setExtraSelections([highlight])
+    editor.add_line_marker(1, "boom")
+    assert len(all_selections()) == 2  # noqa: PLR2004
+    # the highlight is drawn on top of the markers
+    assert all_selections()[-1].format.background().color() == gui.QColor("yellow")
+    assert len(editor.extraSelections()) == 1  # markers are not part of it
+    editor.clear_line_markers()
+    assert len(all_selections()) == 1
+    editor.add_line_marker(2, "again")
+    editor.setExtraSelections([])  # clearing the other selections keeps the markers
+    assert len(all_selections()) == 1
+    assert editor.get_line_markers()[0].line == 2  # noqa: PLR2004
+
+
+def test_codeeditor_gutter_uses_palette_colors(qtbot):
+    editor = custom_widgets.CodeEditor()
+    qtbot.addWidget(editor)
+    editor.set_text("a = 1\nb = 2\n")
+    palette = gui.QPalette(editor.palette())
+    window, text = gui.QColor(30, 30, 30), gui.QColor(220, 220, 220)
+    palette.setColor(gui.QPalette.ColorRole.Window, window)
+    palette.setColor(gui.QPalette.ColorRole.PlaceholderText, text)
+    editor.setPalette(palette)
+    editor.resize(200, 100)
+    editor.show()
+    image = editor.line_area.grab().toImage()
+    assert image.pixelColor(1, image.height() - 2) == window
+    colors = {
+        image.pixelColor(x, y).name()
+        for x in range(image.width())
+        for y in range(image.height())
+    }
+    assert gui.QColor("black").name() not in colors
+    assert gui.QColor("lightgray").name() not in colors
 
 
 def test_codeeditor_read_only(qtbot):
