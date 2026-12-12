@@ -73,3 +73,21 @@ def test_fx_highlight_widget(qtbot):
     overlay = container.fx.highlight_widget(child)
     assert overlay is not None
     assert overlay.parent() is container
+
+
+def test_flasheffect_can_flash_again(qtbot):
+    from prettyqt import core
+
+    button = widgets.PushButton("flash me")
+    qtbot.addWidget(button)
+    button.show()
+    effect = animations.FlashEffect(duration=30, color="red", parent=button)
+    button.setGraphicsEffect(effect)
+    for _ in range(2):
+        effect.flash()
+        assert button.graphicsEffect() is effect
+        assert effect.isEnabled()
+        animation = effect._flash_animation
+        assert animation.state() == core.QAbstractAnimation.State.Running
+        qtbot.waitSignal(animation.finished, timeout=2000).wait()
+        qtbot.waitUntil(lambda: not effect.isEnabled())  # widget looks normal again

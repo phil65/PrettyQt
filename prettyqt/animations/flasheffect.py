@@ -1,76 +1,73 @@
-import contextlib
-import functools
-from typing import cast
-import weakref
+from typing import TYPE_CHECKING
 
 from prettyqt import core, widgets
 from prettyqt.qt import QtGui
 
 
+if TYPE_CHECKING:
+    from prettyqt.utils import datatypes
+
+
 class FlashEffect(widgets.GraphicsColorizeEffect):
-    def __init__(self, duration: int = 1000, color="green", **kwargs):
+    """A colorize effect which tints its widget for a moment.
+
+    The effect can flash any number of times. It is disabled (not removed) between
+    flashes: removing a graphics effect from a widget makes Qt delete it. `flash()`
+    installs the effect on its parent widget if it is not installed yet (replacing
+    another graphics effect of that widget).
+    """
+
+    def __init__(
+        self, duration: int = 1000, color: datatypes.ColorType = "green", **kwargs
+    ):
         super().__init__(**kwargs)
         self._duration = duration
         self._color = color
+        self.setEnabled(False)
         self._flash_animation = core.PropertyAnimation(self, b"color")
         self._flash_animation.setDuration(duration)
         self._flash_animation.setStartValue(QtGui.QColor(0, 0, 0, 0))
         self._flash_animation.setKeyValueAt(0.1, QtGui.QColor(color))
         self._flash_animation.setEndValue(QtGui.QColor(0, 0, 0, 0))
         self._flash_animation.setLoopCount(1)
+        # disable when done: a colorize effect left enabled shows the widget in
+        # black and white
+        self._flash_animation.finished.connect(lambda: self.setEnabled(False))
 
-        def remove_flash_animation(widget_ref: weakref.ref[widgets.QWidget]):
-            """Remove flash animation from widget.
+    def get_animation(self) -> core.PropertyAnimation:
+        """Return the animation of the flash."""
+        return self._flash_animation
 
-            Parameters
-            ----------
-            widget_ref : QWidget
-                Any Qt widget.
-            """
-            if (widget := widget_ref()) is None:
-                return
-            with contextlib.suppress(RuntimeError):
-                widget.setGraphicsEffect(None)  # ty: ignore[invalid-argument-type]  # unsets
+    def flash(
+        self, duration: int | None = None, color: datatypes.ColorType | None = None
+    ) -> core.PropertyAnimation:
+        """Tint the widget for a moment.
 
-        # let's make sure to remove the animation from the widget because
-        # if we don't, the widget will actually be black and white.
-        if (parent := self.parent()) is not None:
-            self._flash_animation.finished.connect(
-                functools.partial(
-                    remove_flash_animation,
-                    weakref.ref(cast("widgets.QWidget", parent)),
-                )
-            )
+        Args:
+            duration: duration of the flash in ms (default: the configured one)
+            color: color of the flash (default: the configured one)
 
-    def flash(self, duration: int | None = None, color=None):
-        """Add flash animation to widget to highlight certain action.
-
-        Parameters
-        ----------
-        widget : QWidget
-            Any Qt widget.
-        duration : int
-            Duration of the flash animation.
-        color : Array
-            Color of the flash animation. Defaults to the configured color.
+        Returns:
+            The running animation.
         """
+        widget = self.parent()
+        if isinstance(widget, widgets.QWidget) and widget.graphicsEffect() is not self:
+            widget.setGraphicsEffect(self)
         qcolor = QtGui.QColor(self._color if color is None else color)
-        # now  set an actual time for the flashing and an intermediate color
+        self._flash_animation.stop()
         self._flash_animation.setDuration(
             self._duration if duration is None else duration
         )
         self._flash_animation.setKeyValueAt(0.1, qcolor)
+        self.setEnabled(True)
         self._flash_animation.start()
+        return self._flash_animation
 
 
 if __name__ == "__main__":
-    from prettyqt import widgets
-
     app = widgets.app()
-    btn = widgets.PushButton("ts")
+    btn = widgets.PushButton("Flash")
     effect = FlashEffect(parent=btn)
+    btn.clicked.connect(lambda: effect.flash())
     btn.show()
-    app.sleep(2)
-    btn.setGraphicsEffect(effect)
-    effect.flash()
     app.exec()

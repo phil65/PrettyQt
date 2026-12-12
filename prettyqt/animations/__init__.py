@@ -38,6 +38,8 @@ TODO.
 
 """
 
+from typing import TYPE_CHECKING
+
 from .cursormoveanimation import CursorMoveAnimation
 from .slideanimation import SlideAnimation
 from .textanimation import TextAnimation
@@ -46,11 +48,31 @@ from .fx import Fx
 from .animator import Animator
 
 
+if TYPE_CHECKING:
+    from .flasheffect import FlashEffect
+
+# These need prettyqt.widgets, which imports this package (WidgetMixin.fx):
+# imported on first access.
+_LAZY = {"FlashEffect": "flasheffect"}
+
+
 __all__ = [
     "Animator",
     "CursorMoveAnimation",
+    "FlashEffect",
     "Fx",
     "SlideAnimation",
     "TextAnimation",
     "ZoomAnimation",
 ]
+
+
+def __getattr__(name: str):
+    if (module_name := _LAZY.get(name)) is not None:
+        import importlib
+
+        value = getattr(importlib.import_module(f".{module_name}", __name__), name)
+        globals()[name] = value
+        return value
+    msg = f"module {__name__!r} has no attribute {name!r}"
+    raise AttributeError(msg)

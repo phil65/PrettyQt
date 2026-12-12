@@ -73,7 +73,10 @@ class FlatModuleDoc(mk.MkDoc):
 
 def load_optional_widgets():
     """Import lazily exported widgets so that they get a class page."""
-    from prettyqt import custom_widgets
+    from prettyqt import animations, custom_widgets
+
+    for name in animations._LAZY:
+        getattr(animations, name)
 
     for name in ("PydanticForm", "PydanticDialog"):
         try:
