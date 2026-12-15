@@ -161,6 +161,8 @@ card = ChatCard("Apply the cleaning step?", "Drops **3** rows")
 card.add_action("Apply", apply, primary=True)
 card.add_action("Discard", lambda: card.set_resolved("Discarded"))
 view.add_card(card)
+card.set_note("Another change is in the way")  # a note, the buttons stay
+card.reopen()                                  # after set_resolved: the buttons again
 chat.set_state("idle")
 ```
 

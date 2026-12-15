@@ -759,3 +759,56 @@ def test_freed_by_reference_counting(qtbot):
             assert ref() is None
         finally:
             gc.enable()
+
+
+def test_card_note_and_reopen(qtbot):
+    view = make_view(qtbot)
+    card = ChatCard("Agent changed a step")
+    keep = card.add_action("Keep", primary=True)
+    undo = card.add_action("Undo")
+    hidden = card.add_action("Hidden")
+    hidden.hide()
+    view.add_card(card)
+    card.set_note("A later change is in the way.")
+    assert card.get_note() == "A later change is in the way."
+    assert card.note_label.isVisibleTo(card)
+    assert not card.is_resolved()
+    assert keep.isEnabled()
+    assert keep.isVisibleTo(card)
+    card.set_note("")
+    assert not card.note_label.isVisibleTo(card)
+
+    undo.setEnabled(False)
+    card.set_resolved("Undone")
+    assert card.is_resolved()
+    assert card.get_note() == "Undone"
+    assert not keep.isVisibleTo(card)
+    card.set_resolved("Undone again")  # only the note changes
+    card.reopen()
+    assert not card.is_resolved()
+    assert keep.isEnabled()
+    assert keep.isVisibleTo(card)
+    assert not undo.isEnabled()  # the state before set_resolved
+    assert undo.isVisibleTo(card)
+    assert hidden.isHidden()
+    assert not card.note_label.isVisibleTo(card)
+    card.set_resolved("Kept")
+    card.reopen("Redone")
+    assert card.get_note() == "Redone"
+    assert keep.isEnabled()
+
+    answers = []
+    request = view.add_permission_request("Run?", [("once", "Allow once", "allow_once")])
+    view.permission_selected.connect(lambda *args: answers.append(args))
+    permission = view.get_widget(request)
+    view.resolve_permission(request)
+    assert permission.is_cancelled()
+    assert permission.get_note() == "Cancelled"
+    permission.reopen()
+    assert not permission.is_cancelled()
+    assert permission.get_selected() is None
+    permission.buttons[0].click()
+    assert answers == [(request, "once")]
+    assert permission.get_note() == "✓ Allow once"
+    permission.set_cancelled("Turn ended")
+    assert permission.get_note() == "Turn ended"

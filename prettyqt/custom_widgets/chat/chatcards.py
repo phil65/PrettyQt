@@ -544,7 +544,11 @@ class ChatCard(ChatEntry):
     view.add_card(card)
     ...
     card.set_resolved("Applied")  # hides the buttons, shows the note
+    ...
+    card.reopen()  # the buttons again (e.g. the change was redone)
     ```
+
+    `set_note` shows a note below the text without resolving the card.
     """
 
     action_triggered = core.Signal(str)
@@ -600,6 +604,8 @@ class ChatCard(ChatEntry):
         self._button_row.addStretch()
         layout.addLayout(self._button_row)
         self.buttons: list[QtWidgets.QPushButton] = []
+        self._resolved = False
+        self._button_states: list[tuple[bool, bool]] = []
         self.set_text(text)
         if icon is not None:
             self.set_icon(icon)
@@ -661,18 +667,50 @@ class ChatCard(ChatEntry):
             self.action_triggered.emit(str(button.property("chat_action")))
 
     def set_resolved(self, note: str = ""):
-        """Hide the action buttons and show note instead (e.g. "Applied")."""
+        """Hide the action buttons and show note instead (e.g. "Applied").
+
+        Again on a resolved card: only the note changes. `reopen` undoes it.
+        """
+        if not self._resolved:
+            self._button_states = [(b.isEnabled(), b.isHidden()) for b in self.buttons]
+            self._resolved = True
         for button in self.buttons:
             button.setEnabled(False)
             button.setVisible(False)
+        self.set_note(note)
+
+    def is_resolved(self) -> bool:
+        return self._resolved
+
+    def reopen(self, note: str = ""):
+        """Un-resolve the card: its action buttons come back, the note is note.
+
+        E.g. a resolved "Undone" card whose change was redone. The buttons get the
+        enabled / hidden state they had before `set_resolved`.
+        """
+        if self._resolved:
+            states = self._button_states
+            for i, button in enumerate(self.buttons):
+                enabled, hidden = states[i] if i < len(states) else (True, False)
+                button.setEnabled(enabled)
+                button.setHidden(hidden)
+            self._resolved = False
+            self._button_states = []
+        self.set_note(note)
+
+    def set_note(self, note: str):
+        """Show a (muted) note in the button row, the card stays open ("": none).
+
+        E.g. why an action cannot run right now. `set_resolved` shows its note here.
+        """
         self.note_label.setText(note)
         self.note_label.setVisible(bool(note))
         set_text_role_color(self.note_label, muted_color(self))
         self.updateGeometry()
         self.update()
 
-    def is_resolved(self) -> bool:
-        return bool(self.buttons) and not any(b.isEnabled() for b in self.buttons)
+    def get_note(self) -> str:
+        return self.note_label.text()
 
     def background_color(self) -> QtGui.QColor | None:
         return self._base()
@@ -718,7 +756,8 @@ class PermissionCard(ChatCard):
     """The agent asks for permission: one button per option.
 
     Clicking an option emits `option_selected` with its id and resolves the card
-    (it shows the choice); `set_cancelled` resolves it as cancelled.
+    (it shows the choice); `set_cancelled` resolves it as cancelled. `reopen`
+    asks again.
     """
 
     option_selected = core.Signal(str)
@@ -770,6 +809,12 @@ class PermissionCard(ChatCard):
         """Resolve the request without a choice (e.g. the turn was cancelled)."""
         self._cancelled = True
         self.set_resolved(note)
+
+    def reopen(self, note: str = ""):
+        """Ask again: no choice, not cancelled, the option buttons are back."""
+        self._selected = None
+        self._cancelled = False
+        super().reopen(note)
 
     def get_selected(self) -> str | None:
         """The chosen option's id (None: none yet, or cancelled)."""
