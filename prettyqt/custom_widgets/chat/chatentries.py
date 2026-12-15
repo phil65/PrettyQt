@@ -2,16 +2,24 @@
 
 All are plain Qt widgets (many of them live in one view) with a height for their
 width, so `ChatView` can stack them.
+
+Translation: the widgets' own texts (role names, tooltips, "Thinking…", the "Copy"
+links, ...) are msgids passed through an optional `translate` function (e.g.
+`gettext`); `prettyqt.custom_widgets.chat.MESSAGES` lists them all for a message
+catalog. Texts the application passes (messages, titles, notes) are shown as given.
+`retranslate()` re-applies `translate` after a language change (a Qt
+`LanguageChange` event does it, too).
 """
 
 import math
 import time
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from prettyqt import core, iconprovider
 from prettyqt.custom_widgets.chat import mermaid
 from prettyqt.custom_widgets.chat.markdownrenderer import (
     COPY_SCHEME,
+    COPY_TEXT,
     PENDING_PROPERTY,
     RenderTheme,
     blend,
@@ -21,6 +29,8 @@ from prettyqt.qt import QtCore, QtGui, QtWidgets
 
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from prettyqt.custom_widgets.chat.markdownrenderer import MarkdownRenderer
 
 
@@ -33,9 +43,43 @@ DEFAULT_ROLE_NAMES: dict[RoleStr, str] = {
     "system": "System",
     "tool": "Tool",
 }
+"""Names shown above messages without a name (msgids)."""
+# Texts of the entries (msgids, passed through `translate`). Placeholders in braces.
+COPY_MESSAGE_TEXT = "Copy message"
+COPY_CODE_BLOCK_TEXT = "Copy code block"
+THINKING_TEXT = "Thinking…"
+"""Header of a thinking block while it streams."""
+THOUGHT_TEXT = "Thought"
+"""Header of a finished thinking block (no or a short duration)."""
+THOUGHT_FOR_TEXT = "Thought for {seconds} s"
+"""Header of a finished thinking block; `seconds`: the thinking time."""
+ENTRY_MESSAGES: tuple[str, ...] = (
+    *DEFAULT_ROLE_NAMES.values(),
+    COPY_MESSAGE_TEXT,
+    COPY_CODE_BLOCK_TEXT,
+    THINKING_TEXT,
+    THOUGHT_TEXT,
+    THOUGHT_FOR_TEXT,
+)
+"""The texts of this module passed through `translate`."""
+
+type Translator = Callable[[str], str]
+"""Translation function for the widgets' own texts (msgid -> translated text)."""
 CR = QtGui.QPalette.ColorRole
 TIF = QtCore.Qt.TextInteractionFlag
 SP = QtWidgets.QSizePolicy.Policy
+
+
+def translated(translate: Translator | None, text: str, **kwargs: Any) -> str:
+    """Translate text, then fill in its placeholders (a broken translation: not)."""
+    # gettext("") returns the catalog's header: never translate an empty text
+    result = translate(text) if translate is not None and text else text
+    if not kwargs:
+        return result
+    try:
+        return result.format(**kwargs)
+    except KeyError, IndexError, ValueError:
+        return text.format(**kwargs)
 
 
 def small_font(font: QtGui.QFont, factor: float = 0.9) -> QtGui.QFont:
@@ -106,7 +150,8 @@ class MessageBrowser(QtWidgets.QTextBrowser):
 
     Shows Markdown (through a `MarkdownRenderer`) or plain text. The scroll wheel
     goes to the enclosing view; text can be selected and copied; "Copy" links above
-    code blocks and a context menu entry copy a code block.
+    code blocks and a context menu entry copy a code block. `translate` translates
+    the context menu and the "Copy" links (unless the renderer has its own text).
     """
 
     link_activated = core.Signal(str)
@@ -120,9 +165,11 @@ class MessageBrowser(QtWidgets.QTextBrowser):
         *,
         renderer: MarkdownRenderer | None = None,
         markdown: bool = True,
+        translate: Translator | None = None,
     ):
         super().__init__(parent)
         self._renderer = renderer
+        self._translate = translate
         self._markdown = markdown
         self._text = ""
         self._code_blocks: list[str] = []
@@ -225,9 +272,28 @@ class MessageBrowser(QtWidgets.QTextBrowser):
                 palette.setColor(CR.Text, self._text_color)
             background = self._background_color()
             self._theme = RenderTheme.from_palette(
-                palette, self.font(), background=background
+                palette,
+                self.font(),
+                background=background,
+                copy_text=translated(self._translate, COPY_TEXT),
             )
         return self._theme
+
+    def set_translate(self, translate: Translator | None):
+        """Set the translation function and apply it."""
+        self._translate = translate
+        self.retranslate()
+
+    def get_translate(self) -> Translator | None:
+        return self._translate
+
+    def retranslate(self):
+        """Re-apply `translate`: render again if the "Copy" links change."""
+        copy_text = translated(self._translate, COPY_TEXT)
+        if self._theme is not None and self._theme.copy_text != copy_text:
+            self._theme = None
+            if self._code_blocks:
+                self.render()
 
     def _background_color(self) -> QtGui.QColor:
         parent = self.parentWidget()
@@ -299,6 +365,8 @@ class MessageBrowser(QtWidgets.QTextBrowser):
             self._theme = None
             if self._text:
                 self.render()
+        elif event.type() == QtCore.QEvent.Type.LanguageChange:
+            self.retranslate()
 
     def contextMenuEvent(self, event: QtGui.QContextMenuEvent):
         menu = self.createStandardContextMenu(event.pos())
@@ -306,10 +374,11 @@ class MessageBrowser(QtWidgets.QTextBrowser):
             return
         index = self._code_block_at(event.pos())
         if index is not None:
-            action = menu.addAction("Copy code block")
+            text = translated(self._translate, COPY_CODE_BLOCK_TEXT)
+            action = menu.addAction(text)
             action.triggered.connect(lambda: self.copy_code_block(index))
         menu.addSeparator()
-        action = menu.addAction("Copy message")
+        action = menu.addAction(translated(self._translate, COPY_MESSAGE_TEXT))
         action.triggered.connect(self.copy_message)
         menu.exec(event.globalPos())
         menu.deleteLater()
@@ -371,12 +440,43 @@ class MessageBrowser(QtWidgets.QTextBrowser):
 
 
 class ChatEntry(QtWidgets.QFrame):
-    """Base of the widgets a `ChatView` stacks (it paints a rounded background)."""
+    """Base of the widgets a `ChatView` stacks (it paints a rounded background).
 
-    def __init__(self, entry_id: str, parent: QtWidgets.QWidget | None = None):
+    `translate` translates the entry's own texts; `retranslate()` re-applies it.
+    """
+
+    def __init__(
+        self,
+        entry_id: str,
+        parent: QtWidgets.QWidget | None = None,
+        *,
+        translate: Translator | None = None,
+    ):
         super().__init__(parent)
         self.entry_id = entry_id
+        self._translate = translate
         self.setSizePolicy(_hfw_policy())
+
+    def _tr(self, text: str, **kwargs: Any) -> str:
+        return translated(self._translate, text, **kwargs)
+
+    def set_translate(self, translate: Translator | None):
+        """Set the translation function of the entry's own texts and apply it."""
+        self._translate = translate
+        for browser in self.findChildren(MessageBrowser):
+            browser.set_translate(translate)
+        self.retranslate()
+
+    def get_translate(self) -> Translator | None:
+        return self._translate
+
+    def retranslate(self):
+        """Re-apply `translate` to the entry's own texts (after a language change)."""
+
+    def changeEvent(self, event: QtCore.QEvent):
+        super().changeEvent(event)
+        if event.type() == QtCore.QEvent.Type.LanguageChange:
+            self.retranslate()
 
     def background_color(self) -> QtGui.QColor | None:
         """Fill colour of the entry (None: no background)."""
@@ -425,14 +525,16 @@ class ChatMessageWidget(ChatEntry):
         name: str | None = None,
         markdown: bool | None = None,
         renderer: MarkdownRenderer | None = None,
+        translate: Translator | None = None,
         parent: QtWidgets.QWidget | None = None,
     ):
-        super().__init__(entry_id, parent)
+        super().__init__(entry_id, parent, translate=translate)
         if role not in ROLES:
             msg = f"Invalid role {role!r}, use one of {list(ROLES)}"
             raise ValueError(msg)
         self.role: RoleStr = role
         self.streaming = False
+        self._name = name
         self.setObjectName(f"chat_message_{role}")
         layout = QtWidgets.QVBoxLayout(self)
         if role == "assistant":
@@ -443,14 +545,12 @@ class ChatMessageWidget(ChatEntry):
         header = QtWidgets.QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
         header.setSpacing(4)
-        self.name_label = QtWidgets.QLabel(name or DEFAULT_ROLE_NAMES[role], self)
+        self.name_label = QtWidgets.QLabel(self)
         self.name_label.setObjectName("chat_message_name")
         font = small_font(self.font())
         font.setBold(True)
         self.name_label.setFont(font)
-        self.copy_button = _tool_button(
-            "mdi.content-copy", "Copy message", self, "chat_message_copy"
-        )
+        self.copy_button = _tool_button("mdi.content-copy", "", self, "chat_message_copy")
         self.copy_button.setIconSize(QtCore.QSize(12, 12))
         header.addWidget(self.name_label)
         header.addStretch()
@@ -458,7 +558,9 @@ class ChatMessageWidget(ChatEntry):
         layout.addLayout(header)
         if markdown is None:
             markdown = role != "user"
-        self.browser = MessageBrowser(self, renderer=renderer, markdown=markdown)
+        self.browser = MessageBrowser(
+            self, renderer=renderer, markdown=markdown, translate=translate
+        )
         self.browser.setObjectName("chat_message_text")
         if role == "system":
             self.browser.setFont(small_font(self.font(), 0.95))
@@ -468,8 +570,14 @@ class ChatMessageWidget(ChatEntry):
         """(kind, name or url) of the images and resource links added."""
         self.copy_button.clicked.connect(self.browser.copy_message)
         self._update_colors()
+        self.retranslate()
         if text:
             self.browser.set_message_text(text)
+
+    def retranslate(self):
+        self.name_label.setText(self._name or self._tr(DEFAULT_ROLE_NAMES[self.role]))
+        self.copy_button.setToolTip(self._tr(COPY_MESSAGE_TEXT))
+        self.browser.retranslate()
 
     def _attachment_area(self) -> QtWidgets.QWidget:
         if self._attachments is None:
@@ -544,7 +652,9 @@ class ChatMessageWidget(ChatEntry):
         return f"{type(self).__name__}({self.entry_id!r}, {self.role!r})"
 
     def set_name(self, name: str):
-        self.name_label.setText(name)
+        """Set the name shown above the text ("": the role's name)."""
+        self._name = name
+        self.name_label.setText(name or self._tr(DEFAULT_ROLE_NAMES[self.role]))
 
     def get_name(self) -> str:
         return self.name_label.text()
@@ -618,20 +728,22 @@ class ThinkingBlock(ChatEntry):
         *,
         renderer: MarkdownRenderer | None = None,
         expanded: bool = False,
+        translate: Translator | None = None,
         parent: QtWidgets.QWidget | None = None,
     ):
-        super().__init__(entry_id, parent)
+        super().__init__(entry_id, parent, translate=translate)
         self.setObjectName("chat_thinking")
         self.streaming = False
         self._started = time.monotonic()
         self._duration: float | None = None
+        self._initial_title = True  # "Thinking…" until streamed or finished
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         row = QtWidgets.QHBoxLayout()
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(6)
-        self.header = _ToggleHeader("Thinking…", self)
+        self.header = _ToggleHeader(self._tr(THINKING_TEXT), self)
         self.header.setObjectName("chat_thinking_header")
         self.header.setSizePolicy(SP.Maximum, SP.Fixed)
         self.preview = ElidingLabel("", self)
@@ -645,7 +757,7 @@ class ThinkingBlock(ChatEntry):
         self.body.setObjectName("chat_thinking_body")
         body_layout = QtWidgets.QVBoxLayout(self.body)
         body_layout.setContentsMargins(18, 0, 0, 4)
-        self.browser = MessageBrowser(self.body, renderer=renderer)
+        self.browser = MessageBrowser(self.body, renderer=renderer, translate=translate)
         self.browser.setObjectName("chat_thinking_text")
         body_layout.addWidget(self.browser)
         self.body.setVisible(expanded)
@@ -692,13 +804,21 @@ class ThinkingBlock(ChatEntry):
         self._update_title()
 
     def _update_title(self):
+        self._initial_title = False
         if self.streaming:
-            title = "Thinking…"
+            title = self._tr(THINKING_TEXT)
         elif self._duration is None or self._duration < 1:
-            title = "Thought"
+            title = self._tr(THOUGHT_TEXT)
         else:
-            title = f"Thought for {round(self._duration)} s"
+            title = self._tr(THOUGHT_FOR_TEXT, seconds=round(self._duration))
         self.header.setText(title)
+
+    def retranslate(self):
+        if self._initial_title:
+            self.header.setText(self._tr(THINKING_TEXT))
+        else:
+            self._update_title()
+        self.browser.retranslate()
 
     def _update_colors(self):
         muted = blend(self._base(), self._text_color(), 0.6)

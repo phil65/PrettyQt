@@ -12,6 +12,8 @@ Pygments:
 
 Both add a header line with the language and a "Copy" link (`chat-copy:<index>`)
 above each code block and return the code blocks' text, so a view can copy one.
+The link's text is the renderer's `copy_text`, else the theme's (`RenderTheme.copy_text`,
+which a chat view translates).
 An unclosed code fence (while a message is still streaming) runs to the end of the
 text, as CommonMark says: the partial code is shown as code, not as Markdown.
 """
@@ -44,6 +46,8 @@ PENDING_PROPERTY = "chat_pending_images"
 """Document property: URLs of images still rendering (the view renders again later)."""
 COPY_SCHEME = "chat-copy"
 """URL scheme of the "Copy" links above code blocks (`chat-copy:<index>`)."""
+COPY_TEXT = "Copy"
+"""Default text of the "Copy" links (a msgid: the chat widgets translate it)."""
 
 LIGHT_CODE_STYLE = "default"
 DARK_CODE_STYLE = "github-dark"
@@ -83,6 +87,8 @@ class RenderTheme:
     """Pygments style name."""
     dark: bool
     mermaid_theme: str = mermaid.LIGHT_THEME
+    copy_text: str = COPY_TEXT
+    """Text of the "Copy" links above code blocks (unless the renderer has its own)."""
 
     @classmethod
     def from_palette(
@@ -93,6 +99,7 @@ class RenderTheme:
         background: QtGui.QColor | None = None,
         light_code_style: str = LIGHT_CODE_STYLE,
         dark_code_style: str = DARK_CODE_STYLE,
+        copy_text: str = COPY_TEXT,
     ) -> RenderTheme:
         """Derive the theme from a palette (background: the colour behind the text)."""
         role = QtGui.QPalette.ColorRole
@@ -118,6 +125,7 @@ class RenderTheme:
             code_style=dark_code_style if dark else light_code_style,
             dark=dark,
             mermaid_theme=mermaid.DARK_THEME if dark else mermaid.LIGHT_THEME,
+            copy_text=copy_text,
         )
 
     @functools.cached_property
@@ -188,7 +196,11 @@ class ComrakRenderer:
     """
 
     def __init__(
-        self, *, copy_text: str = "Copy", cache_size: int = 256, mermaid: bool = True
+        self,
+        *,
+        copy_text: str | None = None,
+        cache_size: int = 256,
+        mermaid: bool = True,
     ):
         import comrak
 
@@ -204,6 +216,7 @@ class ComrakRenderer:
         options.tasklist_classes = True
         self._render_options = options
         self.copy_text = copy_text
+        """Text of the "Copy" links (None: the theme's, translated by the view)."""
         self.mermaid = mermaid
         """Render ```mermaid fences as diagrams (if the extra `mermaid` is installed)."""
         self.pending_images: list[str] = []
@@ -234,9 +247,10 @@ class ComrakRenderer:
             if is_diagram and (diagram := self._mermaid(code, index, theme)):
                 return diagram
             body = self._highlight(code, language, theme.code_style)
+            copy_text = theme.copy_text if self.copy_text is None else self.copy_text
             return (
                 '<table class="code" width="100%" cellspacing="0" cellpadding="0">'
-                f"<tr>{_code_header(language, index, self.copy_text)}</tr>"
+                f"<tr>{_code_header(language, index, copy_text)}</tr>"
                 f'<tr><td class="code-body" colspan="2"><pre>{body}</pre></td></tr>'
                 "</table>"
             )
@@ -252,9 +266,10 @@ class ComrakRenderer:
         """HTML of a rendered diagram; None while it renders (shown as code)."""
         cache = mermaid.get_cache()
         url = cache.request(code, theme.mermaid_theme)
+        copy_text = theme.copy_text if self.copy_text is None else self.copy_text
         header = (
             '<table class="code" width="100%" cellspacing="0" cellpadding="0">'
-            f"<tr>{_code_header('mermaid', index, self.copy_text)}</tr></table>"
+            f"<tr>{_code_header('mermaid', index, copy_text)}</tr></table>"
         )
         if (image := cache.get_image(url)) is not None:
             width = round(image.width() / mermaid.SCALE)
@@ -266,7 +281,7 @@ class ComrakRenderer:
             body = html.escape(code)
             return (
                 '<table class="code" width="100%" cellspacing="0" cellpadding="0">'
-                f"<tr>{_code_header('mermaid', index, self.copy_text)}</tr>"
+                f"<tr>{_code_header('mermaid', index, copy_text)}</tr>"
                 f'<tr><td class="code-body" colspan="2"><pre>{body}</pre></td></tr>'
                 f'</table><p class="error">Mermaid: {html.escape(error)}</p>'
             )
@@ -341,8 +356,9 @@ def _token_format(style: str, token: object) -> QtGui.QTextCharFormat | None:
 class QtMarkdownRenderer:
     """Qt's built-in Markdown parser (md4c), styled by walking the document."""
 
-    def __init__(self, *, copy_text: str = "Copy"):
+    def __init__(self, *, copy_text: str | None = None):
         self.copy_text = copy_text
+        """Text of the "Copy" links (None: the theme's, translated by the view)."""
 
     def render(
         self, document: QtGui.QTextDocument, text: str, theme: RenderTheme
@@ -430,7 +446,8 @@ class QtMarkdownRenderer:
         link.setAnchor(True)
         link.setAnchorHref(f"{COPY_SCHEME}:{index}")
         link.setForeground(QtGui.QColor(theme.link))
-        cursor.insertText(self.copy_text, link)
+        copy_text = theme.copy_text if self.copy_text is None else self.copy_text
+        cursor.insertText(copy_text, link)
 
     @staticmethod
     def _highlight(

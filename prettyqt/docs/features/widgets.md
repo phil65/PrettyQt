@@ -161,6 +161,8 @@ card = ChatCard("Apply the cleaning step?", "Drops **3** rows")
 card.add_action("Apply", apply, primary=True)
 card.add_action("Discard", lambda: card.set_resolved("Discarded"))
 view.add_card(card)
+card.set_note("Another change is in the way")  # a note, the buttons stay
+card.reopen()                                  # after set_resolved: the buttons again
 chat.set_state("idle")
 ```
 
@@ -182,6 +184,14 @@ Demo: `python -m prettyqt.custom_widgets.chat`.
   `add_image` / `add_resource_link` (content blocks), `ChatWidget.set_state` (running /
   idle / requires_action), `set_commands` (slash commands), `set_suggestions`,
   `set_footer_text` (usage) and `set_title`.
+- Translation: `ChatWidget(translate=gettext)` (also `ChatView` / `ChatInput`) passes the
+  widgets' own texts through `translate`: role names, tool statuses and section
+  headings, "Thinking…", the plan's title, "Cancelled", "Jump to latest", the "Copy"
+  links, tooltips and placeholders. `chat.MESSAGES` lists these msgids for a message
+  catalog. Texts the application passes (messages, titles, card texts and notes) are
+  shown as given. `retranslate()` re-applies `translate` after a language change; a Qt
+  `LanguageChange` event (a `QTranslator` installed) does it, too. A renderer's own
+  `copy_text` wins over the translated "Copy".
 
 <figure markdown>
   ![Image title](../../images/chatwidget_light.png)

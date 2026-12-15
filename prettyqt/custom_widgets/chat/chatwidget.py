@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from prettyqt import core, widgets
 from prettyqt.custom_widgets.chat.chatcards import ChatCard
-from prettyqt.custom_widgets.chat.chatentries import small_font
+from prettyqt.custom_widgets.chat.chatentries import small_font, translated
 from prettyqt.custom_widgets.chat.chatinput import ChatInput
 from prettyqt.custom_widgets.chat.chatview import ChatView
 from prettyqt.custom_widgets.chat.markdownrenderer import blend
@@ -14,10 +14,13 @@ from prettyqt.qt import QtCore, QtGui, QtWidgets
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Mapping
 
+    from prettyqt.custom_widgets.chat.chatentries import Translator
     from prettyqt.custom_widgets.chat.markdownrenderer import MarkdownRenderer
 
 
 SessionStateStr = Literal["idle", "running", "requires_action"]
+WAITING_PLACEHOLDER = "Waiting for your answer above…"
+"""Placeholder while the session waits for the user ("requires_action"; a msgid)."""
 
 
 class ChatWidget(widgets.Widget):
@@ -42,6 +45,12 @@ class ChatWidget(widgets.Widget):
     chat.link_activated.connect(open_url)
     ```
 
+    Translation: pass `translate` (e.g. `gettext`) to translate the widgets' own
+    texts (role names, tool statuses, "Thinking…", tooltips, placeholders, ...;
+    `chat.MESSAGES` lists them for a message catalog). Texts the application passes
+    (messages, titles, card texts) are shown as given. `retranslate()` re-applies
+    `translate` after a language change (a Qt `LanguageChange` event does it, too).
+
     <figure markdown>
       ![Image title](../../images/chatwidget_light.png)
       ![Image title](../../images/chatwidget_dark.png)
@@ -63,12 +72,15 @@ class ChatWidget(widgets.Widget):
         parent: QtWidgets.QWidget | None = None,
         *,
         renderer: MarkdownRenderer | None = None,
-        placeholder_text: str = "Message…",
+        placeholder_text: str | None = None,
+        translate: Translator | None = None,
         **kwargs: Any,
     ):
         super().__init__(parent, **kwargs)
         self.setObjectName(self.objectName() or "chat_widget")
         self._placeholder = placeholder_text
+        self._translate = translate
+        self._waiting_shown = False
         self._state: str = "idle"
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -80,8 +92,10 @@ class ChatWidget(widgets.Widget):
         font.setBold(True)
         self.title_label.setFont(font)
         self.title_label.setVisible(False)
-        self.view = ChatView(self, renderer=renderer)
-        self.input = ChatInput(self, placeholder_text=placeholder_text)
+        self.view = ChatView(self, renderer=renderer, translate=translate)
+        self.input = ChatInput(
+            self, placeholder_text=placeholder_text, translate=translate
+        )
         layout.addWidget(self.title_label)
         layout.addWidget(self.view, 1)
         bottom = QtWidgets.QVBoxLayout()
@@ -122,9 +136,11 @@ class ChatWidget(widgets.Widget):
         self._state = state
         self.input.set_busy(state in ("running", "requires_action"))
         if state == "requires_action":
-            self.input.set_placeholder_text("Waiting for your answer above…")
+            text = translated(self._translate, WAITING_PLACEHOLDER)
+            self.input.set_placeholder_text(text)
         else:
             self.input.set_placeholder_text(self._placeholder)
+        self._waiting_shown = state == "requires_action"
         if state == "idle":
             self.view.finish_all()
 
@@ -187,6 +203,22 @@ class ChatWidget(widgets.Widget):
         super().changeEvent(event)
         if event.type() == QtCore.QEvent.Type.PaletteChange:
             self._update_footer_color()
+        elif event.type() == QtCore.QEvent.Type.LanguageChange:
+            self._update_texts()  # the view and the input get the event, too
+
+    def get_translate(self) -> Translator | None:
+        return self._translate
+
+    def _update_texts(self):
+        if self._waiting_shown:
+            text = translated(self._translate, WAITING_PLACEHOLDER)
+            self.input.set_placeholder_text(text)
+
+    def retranslate(self):
+        """Re-apply `translate` to the texts of the input, the view and its entries."""
+        self.input.retranslate()
+        self._update_texts()
+        self.view.retranslate()
 
     def set_footer_text(self, text: str):
         """Small text below the input (e.g. token usage; "" hides it)."""
@@ -201,7 +233,12 @@ class ChatWidget(widgets.Widget):
     def set_input_enabled(self, enabled: bool):
         self.input.setEnabled(enabled)
 
-    def set_placeholder_text(self, text: str):
+    def set_placeholder_text(self, text: str | None):
+        """Set the input's placeholder (None: the default, translated).
+
+        Until the next `set_state`: it shows the constructor's placeholder again.
+        """
+        self._waiting_shown = False
         self.input.set_placeholder_text(text)
 
 

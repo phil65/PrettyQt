@@ -17,6 +17,7 @@ from prettyqt.custom_widgets.chat.chatentries import (
     ChatMessageWidget,
     MessageBrowser,
     ThinkingBlock,
+    translated,
 )
 from prettyqt.qt import QtCore, QtGui, QtWidgets
 
@@ -29,7 +30,7 @@ if TYPE_CHECKING:
         PermissionOptionSpec,
         PlanItemSpec,
     )
-    from prettyqt.custom_widgets.chat.chatentries import RoleStr
+    from prettyqt.custom_widgets.chat.chatentries import RoleStr, Translator
     from prettyqt.custom_widgets.chat.markdownrenderer import MarkdownRenderer
 
 
@@ -40,6 +41,8 @@ UNKNOWN_HEIGHT = 60
 IDLE_BUDGET = 0.012
 """Seconds an idle pass may spend measuring entries."""
 BOTTOM_SLACK = 4
+JUMP_TEXT = "Jump to latest"
+"""Text of the button shown while scrolled up (a msgid, passed through `translate`)."""
 
 
 def _measure(widget: QtWidgets.QWidget, width: int) -> int:
@@ -288,6 +291,11 @@ class ChatView(widgets.ScrollArea):
 
     The view follows new content while it is scrolled to the bottom; when the user
     scrolled up, it stays put and shows a "Jump to latest" button.
+
+    `translate` (e.g. `gettext`) translates the view's own texts and those of the
+    entries it adds (role names, tool statuses, "Thinking…", ...; listed in
+    `chat.MESSAGES`), also of a `ChatCard` given to `add_card` without its own.
+    `retranslate()` re-applies it after a language change.
     """
 
     link_activated = core.Signal(str)
@@ -305,10 +313,12 @@ class ChatView(widgets.ScrollArea):
         *,
         renderer: MarkdownRenderer | None = None,
         render_rate: float = 25.0,
+        translate: Translator | None = None,
         **kwargs: Any,
     ):
         super().__init__(parent, **kwargs)
         self.setObjectName(self.objectName() or "chat_view")
+        self._translate = translate
         self.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
         self.setWidgetResizable(False)
         self.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -339,7 +349,7 @@ class ChatView(widgets.ScrollArea):
         bar.rangeChanged.connect(self._on_range_changed)
         self.jump_button = QtWidgets.QToolButton(self)
         self.jump_button.setObjectName("chat_jump_button")
-        self.jump_button.setText("Jump to latest")
+        self._update_texts()
         self.jump_button.setIcon(iconprovider.get_icon("mdi.arrow-down", as_qicon=True))
         self.jump_button.setToolButtonStyle(
             QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon
@@ -350,6 +360,32 @@ class ChatView(widgets.ScrollArea):
 
     def __repr__(self):
         return f"{type(self).__name__}({len(self._entries)} entries)"
+
+    def _tr(self, text: str) -> str:
+        return translated(self._translate, text)
+
+    def _update_texts(self):
+        self.jump_button.setText(self._tr(JUMP_TEXT))
+        if not self.jump_button.isHidden():
+            self._place_jump_button()
+
+    def get_translate(self) -> Translator | None:
+        return self._translate
+
+    def retranslate(self):
+        """Re-apply `translate` to the view's texts and all entries."""
+        self._update_texts()
+        for entry in self._entries.values():
+            if isinstance(entry, _CardContainer):
+                if callable(retranslate := getattr(entry.widget, "retranslate", None)):
+                    retranslate()
+            else:
+                entry.retranslate()
+
+    def changeEvent(self, event: QtCore.QEvent):
+        super().changeEvent(event)
+        if event.type() == QtCore.QEvent.Type.LanguageChange:
+            self._update_texts()  # the entries get the event, too
 
     def __len__(self) -> int:
         return len(self._entries)
@@ -405,6 +441,7 @@ class ChatView(widgets.ScrollArea):
             name=name or self._role_names.get(role),
             markdown=markdown,
             renderer=self._renderer,
+            translate=self._translate,
         )
         self._add(entry)
         return entry_id
@@ -412,7 +449,10 @@ class ChatView(widgets.ScrollArea):
     def add_thinking(self, text: str = "", id: str | None = None) -> str:  # noqa: A002
         """Add a (collapsed) thinking block, return its id; stream it like a message."""
         entry_id = self._new_id("thinking", id)
-        self._add(ThinkingBlock(entry_id, text, renderer=self._renderer))
+        block = ThinkingBlock(
+            entry_id, text, renderer=self._renderer, translate=self._translate
+        )
+        self._add(block)
         return entry_id
 
     def add_tool_call(
@@ -451,6 +491,7 @@ class ChatView(widgets.ScrollArea):
             output=output,
             locations=locations,
             expanded=expanded,
+            translate=self._translate,
         )
         self._add(card)
         return entry_id
@@ -529,13 +570,14 @@ class ChatView(widgets.ScrollArea):
         *,
         markdown: str | None = None,
         id: str = "plan",  # noqa: A002
-        title: str = "Plan",
+        title: str | None = None,
     ) -> str:
         """Show or update a plan card (a checklist, or Markdown text), return its id.
 
         items: `PlanItem`s, strings, (content, status[, priority]) or mappings;
         status: pending, in_progress, completed, cancelled; priority: high,
         medium, low. The first call adds the card, later ones update it in place.
+        title: None: "Plan" (translated).
         """
         if id in self._entries:
             card = self._get(id, PlanCard)
@@ -546,7 +588,12 @@ class ChatView(widgets.ScrollArea):
                 card.set_items(items or ())
             return id
         card = PlanCard(
-            id, items or (), title=title, markdown=markdown, renderer=self._renderer
+            id,
+            items or (),
+            title=title,
+            markdown=markdown,
+            renderer=self._renderer,
+            translate=self._translate,
         )
         self._add(card)
         return id
@@ -566,7 +613,9 @@ class ChatView(widgets.ScrollArea):
         emitted by `permission_selected` (request id, option id).
         """
         entry_id = self._new_id("permission", id)
-        card = PermissionCard(title, options, description=description)
+        card = PermissionCard(
+            title, options, description=description, translate=self._translate
+        )
         card.entry_id = entry_id
         card.answered.connect(self.permission_selected)
         self._add(card)
@@ -584,11 +633,14 @@ class ChatView(widgets.ScrollArea):
         """Add any widget as a card (e.g. a `ChatCard`: Apply / Discard), return its id.
 
         The view sets the widget's width; its height comes from its
-        `heightForWidth` or `sizeHint`.
+        `heightForWidth` or `sizeHint`. A `ChatEntry` without a `translate` function
+        gets the view's.
         """
         entry_id = self._new_id("card", id)
         if isinstance(widget, ChatEntry):
             widget.entry_id = entry_id
+            if widget.get_translate() is None and self._translate is not None:
+                widget.set_translate(self._translate)
             entry = widget
         else:
             entry = _CardContainer(entry_id, widget)

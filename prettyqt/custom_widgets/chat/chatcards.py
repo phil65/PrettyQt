@@ -21,6 +21,7 @@ from prettyqt.qt import QtCore, QtGui, QtWidgets
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
 
+    from prettyqt.custom_widgets.chat.chatentries import Translator
     from prettyqt.custom_widgets.chat.markdownrenderer import MarkdownRenderer
 
 
@@ -53,6 +54,7 @@ STATUS_ICONS: dict[str, str] = {
     "failed": "mdi.alert-circle-outline",
     "cancelled": "mdi.cancel",
 }
+# Texts of the cards (msgids, passed through `translate`). Placeholders in braces.
 STATUS_TEXTS: dict[str, str] = {
     "pending": "Pending",
     "running": "Running",
@@ -61,6 +63,64 @@ STATUS_TEXTS: dict[str, str] = {
     "failed": "Failed",
     "cancelled": "Cancelled",
 }
+"""Texts of the tool call statuses (other statuses are shown as they are)."""
+TOOL_KIND_TEXTS: dict[str, str] = {
+    "read": "Read",
+    "edit": "Edit",
+    "delete": "Delete",
+    "move": "Move",
+    "search": "Search",
+    "execute": "Execute",
+    "think": "Think",
+    "fetch": "Fetch",
+    "switch_mode": "Switch mode",
+    "other": "Other",
+}
+"""Tooltips of the tool kind icons."""
+TOOL_DETAILS_TOOLTIP = "Show input and output"
+TOOL_SECTION_TEXTS: dict[str, str] = {
+    "input": "Input",
+    "output": "Output",
+    "diff": "Changes",
+}
+"""Headings of a tool call's sections."""
+TOOL_CALL_MARKDOWN = "Tool call: {title} ({status})"
+"""A tool call in `to_markdown` (a transcript)."""
+CANCELLED_NOTE = "Cancelled"
+"""Note of a permission request resolved without a choice."""
+SELECTED_NOTE = "✓ {option}"
+"""Note of an answered permission request; `option`: the chosen option's name."""
+PLAN_TITLE = "Plan"
+PLAN_STATUS_TEXTS: dict[str, str] = {
+    "pending": "Pending",
+    "in_progress": "In progress",
+    "completed": "Completed",
+    "cancelled": "Cancelled",
+}
+PLAN_PRIORITY_TEXTS: dict[str, str] = {
+    "high": "high priority",
+    "medium": "medium priority",
+    "low": "low priority",
+}
+PLAN_ITEM_TOOLTIP = "{status}, {priority}"
+"""Tooltip of a plan item: its status and priority texts."""
+PLAN_PROGRESS = "{done} / {total}"
+"""Progress of a plan: completed items, all items."""
+CARD_MESSAGES: tuple[str, ...] = (
+    *STATUS_TEXTS.values(),
+    *TOOL_KIND_TEXTS.values(),
+    TOOL_DETAILS_TOOLTIP,
+    *TOOL_SECTION_TEXTS.values(),
+    TOOL_CALL_MARKDOWN,
+    CANCELLED_NOTE,
+    SELECTED_NOTE,
+    PLAN_TITLE,
+    *PLAN_STATUS_TEXTS.values(),
+    *PLAN_PRIORITY_TEXTS.values(),
+    PLAN_ITEM_TOOLTIP,
+    PLAN_PROGRESS,
+)
+"""The texts of this module passed through `translate`."""
 TOOL_KIND_ICONS: dict[str, str] = {
     "read": "mdi.file-eye-outline",
     "edit": "mdi.file-edit-outline",
@@ -293,9 +353,10 @@ class ToolCallCard(ChatEntry):
         output: str = "",
         locations: Iterable[LocationSpec] = (),
         expanded: bool = False,
+        translate: Translator | None = None,
         parent: QtWidgets.QWidget | None = None,
     ):
-        super().__init__(entry_id, parent)
+        super().__init__(entry_id, parent, translate=translate)
         self.setObjectName("chat_tool_call")
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(4, 2, 8, 3)
@@ -308,7 +369,6 @@ class ToolCallCard(ChatEntry):
         self.toggle.setAutoRaise(True)
         self.toggle.setCheckable(True)
         self.toggle.setArrowType(QtCore.Qt.ArrowType.RightArrow)
-        self.toggle.setToolTip("Show input and output")
         self.status_icon = StatusIcon(self)
         self.kind_icon = QtWidgets.QLabel(self)
         self.kind_icon.setObjectName("chat_tool_call_kind")
@@ -337,13 +397,13 @@ class ToolCallCard(ChatEntry):
         body_layout = QtWidgets.QVBoxLayout(self.body)
         body_layout.setContentsMargins(24, 0, 0, 4)
         body_layout.setSpacing(2)
-        self.input_label = QtWidgets.QLabel("Input", self.body)
+        self.input_label = QtWidgets.QLabel(self.body)
         self.input_text = CodeText(self.body, max_lines=8)
         self.input_text.setObjectName("chat_tool_call_input")
-        self.output_label = QtWidgets.QLabel("Output", self.body)
+        self.output_label = QtWidgets.QLabel(self.body)
         self.output_text = CodeText(self.body)
         self.output_text.setObjectName("chat_tool_call_output")
-        self.diff_label = QtWidgets.QLabel("Changes", self.body)
+        self.diff_label = QtWidgets.QLabel(self.body)
         self.diff_text = CodeText(self.body, max_lines=16)
         self.diff_text.setObjectName("chat_tool_call_diff")
         self._section_labels = (self.input_label, self.output_label, self.diff_label)
@@ -370,8 +430,19 @@ class ToolCallCard(ChatEntry):
         self._update_sections()
         self.set_locations(locations)
         self.set_status(status)
+        self._update_texts()
         if expanded:
             self.set_expanded(True)
+
+    def _update_texts(self):
+        self.toggle.setToolTip(self._tr(TOOL_DETAILS_TOOLTIP))
+        for label, key in zip(self._section_labels, TOOL_SECTION_TEXTS, strict=True):
+            label.setText(self._tr(TOOL_SECTION_TEXTS[key]))
+
+    def retranslate(self):
+        self._update_texts()
+        self.set_status(self._status)
+        self.set_kind(self._kind)
 
     def __repr__(self):
         return f"{type(self).__name__}({self.entry_id!r}, {self.get_title()!r})"
@@ -386,13 +457,16 @@ class ToolCallCard(ChatEntry):
         """Set the status (`ToolStatusStr`, an ACP status, or any other text)."""
         self._status = normalize_status(status)
         self.status_icon.set_status(self._status)
-        default = self._status.strip("_").replace("_", " ").capitalize()
-        text = STATUS_TEXTS.get(self._status, default)
-        self.status_label.setText(text)
+        self.status_label.setText(self._status_text())
         self._update_colors()
 
     def get_status(self) -> str:
         return self._status
+
+    def _status_text(self) -> str:
+        if (text := STATUS_TEXTS.get(self._status)) is not None:
+            return self._tr(text)
+        return self._status.strip("_").replace("_", " ").capitalize()
 
     def set_kind(self, kind: str | None):
         """Set the tool kind (ACP: read, edit, execute, search, fetch, ...): its icon."""
@@ -403,7 +477,8 @@ class ToolCallCard(ChatEntry):
             return
         icon = iconprovider.get_icon(name, color=muted_color(self, 0.7).name())
         self.kind_icon.setPixmap(icon.pixmap(14, 14))
-        self.kind_icon.setToolTip(kind or "")
+        text = TOOL_KIND_TEXTS.get(kind or "")
+        self.kind_icon.setToolTip(self._tr(text) if text else kind or "")
         self.kind_icon.setVisible(True)
 
     def get_kind(self) -> str | None:
@@ -520,8 +595,10 @@ class ToolCallCard(ChatEntry):
             self.set_kind(self._kind)
 
     def to_markdown(self) -> str:
-        status = STATUS_TEXTS.get(self._status, self._status)
-        parts = [f"*Tool call: {self.get_title()} ({status})*"]
+        heading = self._tr(
+            TOOL_CALL_MARKDOWN, title=self.get_title(), status=self._status_text()
+        )
+        parts = [f"*{heading}*"]
         for text, lang in (
             (self.get_input(), ""),
             (self.get_output(), ""),
@@ -544,7 +621,12 @@ class ChatCard(ChatEntry):
     view.add_card(card)
     ...
     card.set_resolved("Applied")  # hides the buttons, shows the note
+    ...
+    card.reopen()  # the buttons again (e.g. the change was redone)
     ```
+
+    `set_note` shows a note below the text without resolving the card. Titles, texts
+    and notes are shown as given (the application translates them).
     """
 
     action_triggered = core.Signal(str)
@@ -557,9 +639,10 @@ class ChatCard(ChatEntry):
         text: str = "",
         *,
         icon: str | QtGui.QIcon | None = None,
+        translate: Translator | None = None,
         parent: QtWidgets.QWidget | None = None,
     ):
-        super().__init__("", parent)
+        super().__init__("", parent, translate=translate)
         self.setObjectName("chat_card")
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(10, 8, 10, 8)
@@ -600,6 +683,8 @@ class ChatCard(ChatEntry):
         self._button_row.addStretch()
         layout.addLayout(self._button_row)
         self.buttons: list[QtWidgets.QPushButton] = []
+        self._resolved = False
+        self._button_states: list[tuple[bool, bool]] = []
         self.set_text(text)
         if icon is not None:
             self.set_icon(icon)
@@ -661,18 +746,50 @@ class ChatCard(ChatEntry):
             self.action_triggered.emit(str(button.property("chat_action")))
 
     def set_resolved(self, note: str = ""):
-        """Hide the action buttons and show note instead (e.g. "Applied")."""
+        """Hide the action buttons and show note instead (e.g. "Applied").
+
+        Again on a resolved card: only the note changes. `reopen` undoes it.
+        """
+        if not self._resolved:
+            self._button_states = [(b.isEnabled(), b.isHidden()) for b in self.buttons]
+            self._resolved = True
         for button in self.buttons:
             button.setEnabled(False)
             button.setVisible(False)
+        self.set_note(note)
+
+    def is_resolved(self) -> bool:
+        return self._resolved
+
+    def reopen(self, note: str = ""):
+        """Un-resolve the card: its action buttons come back, the note is note.
+
+        E.g. a resolved "Undone" card whose change was redone. The buttons get the
+        enabled / hidden state they had before `set_resolved`.
+        """
+        if self._resolved:
+            states = self._button_states
+            for i, button in enumerate(self.buttons):
+                enabled, hidden = states[i] if i < len(states) else (True, False)
+                button.setEnabled(enabled)
+                button.setHidden(hidden)
+            self._resolved = False
+            self._button_states = []
+        self.set_note(note)
+
+    def set_note(self, note: str):
+        """Show a (muted) note in the button row, the card stays open ("": none).
+
+        E.g. why an action cannot run right now. `set_resolved` shows its note here.
+        """
         self.note_label.setText(note)
         self.note_label.setVisible(bool(note))
         set_text_role_color(self.note_label, muted_color(self))
         self.updateGeometry()
         self.update()
 
-    def is_resolved(self) -> bool:
-        return bool(self.buttons) and not any(b.isEnabled() for b in self.buttons)
+    def get_note(self) -> str:
+        return self.note_label.text()
 
     def background_color(self) -> QtGui.QColor | None:
         return self._base()
@@ -718,7 +835,8 @@ class PermissionCard(ChatCard):
     """The agent asks for permission: one button per option.
 
     Clicking an option emits `option_selected` with its id and resolves the card
-    (it shows the choice); `set_cancelled` resolves it as cancelled.
+    (it shows the choice); `set_cancelled` resolves it as cancelled. `reopen`
+    asks again.
     """
 
     option_selected = core.Signal(str)
@@ -732,15 +850,22 @@ class PermissionCard(ChatCard):
         options: Iterable[PermissionOptionSpec],
         *,
         description: str = "",
+        translate: Translator | None = None,
         parent: QtWidgets.QWidget | None = None,
     ):
         super().__init__(
-            title, description, icon="mdi.shield-alert-outline", parent=parent
+            title,
+            description,
+            icon="mdi.shield-alert-outline",
+            translate=translate,
+            parent=parent,
         )
         self.setObjectName("chat_permission")
         self.options = [to_permission_option(o) for o in options]
         self._selected: str | None = None
         self._cancelled = False
+        self._default_note = False
+        """The note is the card's own (translated, see `retranslate`)."""
         first_allow = next((o for o in self.options if o.kind.startswith("allow")), None)
         for option in self.options:
             button = self.add_action(
@@ -762,14 +887,40 @@ class PermissionCard(ChatCard):
         if self.is_resolved():
             return
         self._selected = option_id
-        self.set_resolved(f"✓ {option.name}")
+        self.set_resolved(self._tr(SELECTED_NOTE, option=option.name))
+        self._default_note = True
         self.option_selected.emit(option_id)
         self.answered.emit(self.entry_id, option_id)
 
-    def set_cancelled(self, note: str = "Cancelled"):
-        """Resolve the request without a choice (e.g. the turn was cancelled)."""
+    def set_cancelled(self, note: str | None = None):
+        """Resolve the request without a choice (e.g. the turn was cancelled).
+
+        note: shown instead of the buttons (None: "Cancelled", translated).
+        """
         self._cancelled = True
-        self.set_resolved(note)
+        self._selected = None
+        self.set_resolved(self._tr(CANCELLED_NOTE) if note is None else note)
+        self._default_note = note is None
+
+    def set_note(self, note: str):
+        self._default_note = False
+        super().set_note(note)
+
+    def reopen(self, note: str = ""):
+        """Ask again: no choice, not cancelled, the option buttons are back."""
+        self._selected = None
+        self._cancelled = False
+        super().reopen(note)
+
+    def retranslate(self):
+        if not self._default_note:
+            return
+        if self._cancelled:
+            note = self._tr(CANCELLED_NOTE)
+        else:
+            name = next(o.name for o in self.options if o.option_id == self._selected)
+            note = self._tr(SELECTED_NOTE, option=name)
+        self.note_label.setText(note)
 
     def get_selected(self) -> str | None:
         """The chosen option's id (None: none yet, or cancelled)."""
@@ -823,13 +974,15 @@ class PlanCard(ChatEntry):
         entry_id: str,
         items: Iterable[PlanItemSpec] = (),
         *,
-        title: str = "Plan",
+        title: str | None = None,
         markdown: str | None = None,
         renderer: MarkdownRenderer | None = None,
+        translate: Translator | None = None,
         parent: QtWidgets.QWidget | None = None,
     ):
-        super().__init__(entry_id, parent)
+        super().__init__(entry_id, parent, translate=translate)
         self.setObjectName("chat_plan")
+        self._title = title
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(10, 6, 10, 8)
         layout.setSpacing(3)
@@ -837,7 +990,7 @@ class PlanCard(ChatEntry):
         row.setSpacing(6)
         icon = QtWidgets.QLabel(self)
         icon.setPixmap(iconprovider.get_icon("mdi.format-list-checks").pixmap(16, 16))
-        self.title_label = QtWidgets.QLabel(title, self)
+        self.title_label = QtWidgets.QLabel(title or self._tr(PLAN_TITLE), self)
         self.title_label.setObjectName("chat_plan_title")
         font = self.title_label.font()
         font.setBold(True)
@@ -855,7 +1008,7 @@ class PlanCard(ChatEntry):
         self._items_layout.setVerticalSpacing(3)
         self._items_layout.setColumnStretch(1, 1)
         layout.addLayout(self._items_layout)
-        self.browser = MessageBrowser(self, renderer=renderer)
+        self.browser = MessageBrowser(self, renderer=renderer, translate=translate)
         self.browser.setObjectName("chat_plan_text")
         self.browser.setVisible(False)
         layout.addWidget(self.browser)
@@ -870,8 +1023,19 @@ class PlanCard(ChatEntry):
     def __repr__(self):
         return f"{type(self).__name__}({self.entry_id!r}, {len(self.items)} items)"
 
-    def set_title(self, title: str):
-        self.title_label.setText(title)
+    def set_title(self, title: str | None):
+        """Set the title (None or "": "Plan", translated)."""
+        self._title = title
+        self.title_label.setText(title or self._tr(PLAN_TITLE))
+
+    def get_title(self) -> str:
+        return self.title_label.text()
+
+    def retranslate(self):
+        self.set_title(self._title)
+        if not self._markdown_mode:
+            self.set_items(self.items)
+        self.browser.retranslate()
 
     def set_items(self, items: Iterable[PlanItemSpec]):
         """Show items as a checklist (replaces the previous content)."""
@@ -900,7 +1064,7 @@ class PlanCard(ChatEntry):
             font.setBold(item.priority == "high")
             font.setStrikeOut(item.status == "cancelled")
             label.setFont(font)
-            label.setToolTip(f"{item.status.replace('_', ' ')}, {item.priority} priority")
+            label.setToolTip(self._item_tooltip(item))
             done = item.status in ("completed", "cancelled")
             if done:
                 set_text_role_color(label, muted_color(self))
@@ -909,9 +1073,19 @@ class PlanCard(ChatEntry):
             icon.setVisible(True)
             label.setVisible(True)
         done = sum(i.status == "completed" for i in self.items)
-        self.progress_label.setText(f"{done} / {len(self.items)}" if self.items else "")
+        progress = self._tr(PLAN_PROGRESS, done=done, total=len(self.items))
+        self.progress_label.setText(progress if self.items else "")
         set_text_role_color(self.progress_label, muted_color(self))
         self.updateGeometry()
+
+    def _item_tooltip(self, item: PlanItem) -> str:
+        status = PLAN_STATUS_TEXTS.get(item.status)
+        priority = PLAN_PRIORITY_TEXTS.get(item.priority)
+        return self._tr(
+            PLAN_ITEM_TOOLTIP,
+            status=self._tr(status) if status else item.status.replace("_", " "),
+            priority=self._tr(priority) if priority else item.priority,
+        )
 
     def set_markdown(self, text: str):
         """Show the plan as Markdown text (replaces the checklist)."""
