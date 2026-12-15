@@ -1602,7 +1602,9 @@ widget (e.g. Apply / Discard) are native cards between the messages.</p>
 </span><span id="__span-7-20"><a id="__codelineno-7-20" name="__codelineno-7-20" href="#__codelineno-7-20"></a><span class="n">card</span><span class="o">.</span><span class="n">add_action</span><span class="p">(</span><span class="s2">"Apply"</span><span class="p">,</span> <span class="n">apply</span><span class="p">,</span> <span class="n">primary</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
 </span><span id="__span-7-21"><a id="__codelineno-7-21" name="__codelineno-7-21" href="#__codelineno-7-21"></a><span class="n">card</span><span class="o">.</span><span class="n">add_action</span><span class="p">(</span><span class="s2">"Discard"</span><span class="p">,</span> <span class="k">lambda</span><span class="p">:</span> <span class="n">card</span><span class="o">.</span><span class="n">set_resolved</span><span class="p">(</span><span class="s2">"Discarded"</span><span class="p">))</span>
 </span><span id="__span-7-22"><a id="__codelineno-7-22" name="__codelineno-7-22" href="#__codelineno-7-22"></a><span class="n">view</span><span class="o">.</span><span class="n">add_card</span><span class="p">(</span><span class="n">card</span><span class="p">)</span>
-</span><span id="__span-7-23"><a id="__codelineno-7-23" name="__codelineno-7-23" href="#__codelineno-7-23"></a><span class="n">chat</span><span class="o">.</span><span class="n">set_state</span><span class="p">(</span><span class="s2">"idle"</span><span class="p">)</span>
+</span><span id="__span-7-23"><a id="__codelineno-7-23" name="__codelineno-7-23" href="#__codelineno-7-23"></a><span class="n">card</span><span class="o">.</span><span class="n">set_note</span><span class="p">(</span><span class="s2">"Another change is in the way"</span><span class="p">)</span>  <span class="c1"># a note, the buttons stay</span>
+</span><span id="__span-7-24"><a id="__codelineno-7-24" name="__codelineno-7-24" href="#__codelineno-7-24"></a><span class="n">card</span><span class="o">.</span><span class="n">reopen</span><span class="p">()</span>                                  <span class="c1"># after set_resolved: the buttons again</span>
+</span><span id="__span-7-25"><a id="__codelineno-7-25" name="__codelineno-7-25" href="#__codelineno-7-25"></a><span class="n">chat</span><span class="o">.</span><span class="n">set_state</span><span class="p">(</span><span class="s2">"idle"</span><span class="p">)</span>
 </span></code></pre></div>
 <p>Demo: <code>python -m prettyqt.custom_widgets.chat</code>.</p>
 <ul>
@@ -1622,6 +1624,14 @@ widget (e.g. Apply / Discard) are native cards between the messages.</p>
   <code>add_image</code> / <code>add_resource_link</code> (content blocks), <code>ChatWidget.set_state</code> (running /
   idle / requires_action), <code>set_commands</code> (slash commands), <code>set_suggestions</code>,
   <code>set_footer_text</code> (usage) and <code>set_title</code>.</li>
+<li>Translation: <code>ChatWidget(translate=gettext)</code> (also <code>ChatView</code> / <code>ChatInput</code>) passes the
+  widgets' own texts through <code>translate</code>: role names, tool statuses and section
+  headings, "Thinking…", the plan's title, "Cancelled", "Jump to latest", the "Copy"
+  links, tooltips and placeholders. <code>chat.MESSAGES</code> lists these msgids for a message
+  catalog. Texts the application passes (messages, titles, card texts and notes) are
+  shown as given. <code>retranslate()</code> re-applies <code>translate</code> after a language change; a Qt
+  <code>LanguageChange</code> event (a <code>QTranslator</code> installed) does it, too. A renderer's own
+  <code>copy_text</code> wins over the translated "Copy".</li>
 </ul>
 <figure markdown>
   ![Image title](../../images/chatwidget_light.png)
