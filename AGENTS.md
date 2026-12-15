@@ -167,4 +167,8 @@ Look at a widget instead of guessing: everything runs headless (`QT_QPA_PLATFORM
   loads them so they get class pages.
 - Import order in package `__init__.py` files matters (bases before subclasses).
 - Tests need a display: set `QT_QPA_PLATFORM=offscreen` (or run under xvfb).
+- Apps with worker threads: CPython's automatic gc can run on a worker and free Qt
+  objects held in reference cycles there (PySide6 segfaults). Apps call
+  `prettyqt.utils.guithreadgc.enable()` after creating the application; it collects
+  from a GUI-thread timer instead (`prettyqt/docs/features/threads.md`).
 - `prettyqt/qt/` and `docs/` are excluded from ruff.
