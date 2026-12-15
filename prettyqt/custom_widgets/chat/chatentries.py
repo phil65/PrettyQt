@@ -1,0 +1,710 @@
+"""The entries of a chat view: messages, thinking blocks, tool calls and cards.
+
+All are plain Qt widgets (many of them live in one view) with a height for their
+width, so `ChatView` can stack them.
+"""
+
+import math
+import time
+from typing import TYPE_CHECKING, Literal
+
+from prettyqt import core, iconprovider
+from prettyqt.custom_widgets.chat import mermaid
+from prettyqt.custom_widgets.chat.markdownrenderer import (
+    COPY_SCHEME,
+    PENDING_PROPERTY,
+    RenderTheme,
+    blend,
+    get_default_renderer,
+)
+from prettyqt.qt import QtCore, QtGui, QtWidgets
+
+
+if TYPE_CHECKING:
+    from prettyqt.custom_widgets.chat.markdownrenderer import MarkdownRenderer
+
+
+RoleStr = Literal["user", "assistant", "system", "tool"]
+
+ROLES: tuple[RoleStr, ...] = ("user", "assistant", "system", "tool")
+DEFAULT_ROLE_NAMES: dict[RoleStr, str] = {
+    "user": "You",
+    "assistant": "Assistant",
+    "system": "System",
+    "tool": "Tool",
+}
+CR = QtGui.QPalette.ColorRole
+TIF = QtCore.Qt.TextInteractionFlag
+SP = QtWidgets.QSizePolicy.Policy
+
+
+def small_font(font: QtGui.QFont, factor: float = 0.9) -> QtGui.QFont:
+    font = QtGui.QFont(font)
+    if font.pointSizeF() > 0:
+        font.setPointSizeF(font.pointSizeF() * factor)
+    else:
+        font.setPixelSize(max(1, round(font.pixelSize() * factor)))
+    return font
+
+
+def _hfw_policy(horizontal: QtWidgets.QSizePolicy.Policy = SP.Preferred):
+    policy = QtWidgets.QSizePolicy(horizontal, SP.Preferred)
+    policy.setHeightForWidth(True)
+    return policy
+
+
+def _copy_to_clipboard(text: str):
+    if clipboard := QtGui.QGuiApplication.clipboard():
+        clipboard.setText(text)
+
+
+def _tool_button(
+    icon: str, tooltip: str, parent: QtWidgets.QWidget, object_name: str
+) -> QtWidgets.QToolButton:
+    button = QtWidgets.QToolButton(parent)
+    button.setObjectName(object_name)
+    button.setIcon(iconprovider.get_icon(icon, as_qicon=True))
+    button.setToolTip(tooltip)
+    button.setAutoRaise(True)
+    button.setIconSize(QtCore.QSize(14, 14))
+    button.setFocusPolicy(QtCore.Qt.FocusPolicy.TabFocus)
+    return button
+
+
+class ElidingLabel(QtWidgets.QLabel):
+    """A one-line label which elides its text (full text in the tooltip)."""
+
+    def __init__(self, text: str = "", parent: QtWidgets.QWidget | None = None):
+        super().__init__(parent)
+        self._full_text = ""
+        self.setSizePolicy(SP.Ignored, SP.Preferred)
+        self.set_full_text(text)
+
+    def set_full_text(self, text: str):
+        self._full_text = " ".join(text.split())
+        self.setToolTip(self._full_text if len(self._full_text) > 40 else "")  # noqa: PLR2004
+        self._elide()
+
+    def get_full_text(self) -> str:
+        return self._full_text
+
+    def _elide(self):
+        metrics = self.fontMetrics()
+        mode = QtCore.Qt.TextElideMode.ElideRight
+        self.setText(metrics.elidedText(self._full_text, mode, max(self.width(), 10)))
+
+    def minimumSizeHint(self) -> QtCore.QSize:
+        return QtCore.QSize(10, super().minimumSizeHint().height())
+
+    def resizeEvent(self, event: QtGui.QResizeEvent):
+        super().resizeEvent(event)
+        self._elide()
+
+
+class MessageBrowser(QtWidgets.QTextBrowser):
+    """Rich text of one message: its height follows its width, links never navigate.
+
+    Shows Markdown (through a `MarkdownRenderer`) or plain text. The scroll wheel
+    goes to the enclosing view; text can be selected and copied; "Copy" links above
+    code blocks and a context menu entry copy a code block.
+    """
+
+    link_activated = core.Signal(str)
+    """A link other than a code block's "Copy" link was clicked."""
+    copied = core.Signal(str)
+    """Text was copied to the clipboard by an action of the message."""
+
+    def __init__(
+        self,
+        parent: QtWidgets.QWidget | None = None,
+        *,
+        renderer: MarkdownRenderer | None = None,
+        markdown: bool = True,
+    ):
+        super().__init__(parent)
+        self._renderer = renderer
+        self._markdown = markdown
+        self._text = ""
+        self._code_blocks: list[str] = []
+        self._hfw_cache: dict[int, int] = {}
+        self._theme: RenderTheme | None = None
+        self._text_color: QtGui.QColor | None = None
+        self._setting_palette = False
+        self._images: dict[str, QtGui.QImage] = {}
+        self._pending_images: set[str] = set()
+        self._waiting_for_images = False
+        self.render_count = 0
+        """Number of renders so far (tests, profiling)."""
+        self.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        self.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.setOpenLinks(False)
+        self.setOpenExternalLinks(False)
+        self.setTextInteractionFlags(
+            TIF.TextBrowserInteraction | TIF.TextSelectableByKeyboard
+        )
+        self.setFocusPolicy(QtCore.Qt.FocusPolicy.ClickFocus)
+        self.setSizePolicy(_hfw_policy())
+        self.setAutoFillBackground(False)
+        if viewport := self.viewport():
+            viewport.setAutoFillBackground(False)
+        option = QtGui.QTextOption()
+        option.setWrapMode(QtGui.QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+        self.document().setDefaultTextOption(option)
+        self.document().setDocumentMargin(2)
+        self.document().setIndentWidth(20)
+        self.anchorClicked.connect(self._on_anchor)
+
+    def __repr__(self):
+        return f"{type(self).__name__}({self._text[:40]!r})"
+
+    # --- content ---------------------------------------------------------------
+
+    def set_message_text(self, text: str, *, render: bool = True):
+        """Set the (Markdown or plain) text and render it (unless render is False)."""
+        self._text = text
+        if render:
+            self.render()
+
+    def get_message_text(self) -> str:
+        return self._text
+
+    def set_markdown_enabled(self, enabled: bool):
+        self._markdown = enabled
+        self.render()
+
+    def is_markdown_enabled(self) -> bool:
+        return self._markdown
+
+    def set_renderer(self, renderer: MarkdownRenderer | None):
+        """Set the renderer (None: the default one) and render again."""
+        self._renderer = renderer
+        self.render()
+
+    def set_text_color(self, color: QtGui.QColor | None):
+        """Colour of the text (None: the palette's text colour)."""
+        self._text_color = color
+        palette = self.palette()
+        palette.setColor(
+            CR.Text, color or QtWidgets.QApplication.palette(self).color(CR.Text)
+        )
+        self._setting_palette = True
+        self.setPalette(palette)
+        self._setting_palette = False
+        self._theme = None
+        if self._text:
+            self.render()
+
+    def add_image(self, image: QtGui.QImage) -> str:
+        """Register an image for the text, return its URL (`chat-image:<n>`)."""
+        url = f"chat-image:{len(self._images)}"
+        self._images[url] = image
+        return url
+
+    def _on_image_ready(self, url: str):
+        if url in self._pending_images:
+            self.render()
+
+    def loadResource(self, type: int, name: QtCore.QUrl) -> object:  # noqa: A002
+        url = name.toString()
+        if url in self._images:
+            return self._images[url]
+        if url.startswith("mermaid:") and (image := mermaid.get_image(url)) is not None:
+            return image
+        if name.scheme() in ("http", "https", "file", "ftp"):
+            return None  # never load anything from outside
+        return super().loadResource(type, name)
+
+    def get_code_blocks(self) -> list[str]:
+        """The text of the code blocks of the rendered Markdown."""
+        return list(self._code_blocks)
+
+    def theme(self) -> RenderTheme:
+        if self._theme is None:
+            palette = self.palette()
+            if self._text_color is not None:
+                palette = QtGui.QPalette(palette)
+                palette.setColor(CR.Text, self._text_color)
+            background = self._background_color()
+            self._theme = RenderTheme.from_palette(
+                palette, self.font(), background=background
+            )
+        return self._theme
+
+    def _background_color(self) -> QtGui.QColor:
+        parent = self.parentWidget()
+        color = getattr(parent, "background_color", None)
+        if callable(color) and (c := color()) is not None:
+            return c
+        return self.palette().color(CR.Base)
+
+    def render(self):
+        """Render the text again (e.g. after the palette changed)."""
+        self.render_count += 1
+        doc = self.document()
+        if self._markdown:
+            renderer = self._renderer or get_default_renderer()
+            self._code_blocks = renderer.render(doc, self._text, self.theme())
+            pending = doc.property(PENDING_PROPERTY) or []
+            self._pending_images = set(pending)
+            if pending and not self._waiting_for_images:
+                mermaid.get_cache().ready.connect(self._on_image_ready)
+                self._waiting_for_images = True
+        else:
+            self._code_blocks = []
+            doc.setPlainText(self._text)
+        self._hfw_cache.clear()
+        self.updateGeometry()
+
+    # --- size --------------------------------------------------------------------
+
+    def hasHeightForWidth(self) -> bool:
+        return True
+
+    def heightForWidth(self, width: int) -> int:
+        if (height := self._hfw_cache.get(width)) is not None:
+            return height
+        doc = self.document()
+        if doc.textWidth() != width:
+            doc.setTextWidth(width)
+        size = doc.size()
+        height = math.ceil(size.height())
+        if size.width() > width + 1:  # a wide table: room for the scroll bar
+            style = self.style()
+            height += style.pixelMetric(QtWidgets.QStyle.PixelMetric.PM_ScrollBarExtent)
+        self._hfw_cache[width] = height
+        return height
+
+    def sizeHint(self) -> QtCore.QSize:
+        width = max(self.width(), 200)
+        return QtCore.QSize(width, self.heightForWidth(width))
+
+    def minimumSizeHint(self) -> QtCore.QSize:
+        return QtCore.QSize(40, 0)
+
+    # --- events ------------------------------------------------------------------
+
+    def wheelEvent(self, event: QtGui.QWheelEvent):
+        # the enclosing view scrolls (horizontal wheel scrolls a wide table)
+        bar = self.horizontalScrollBar()
+        delta = event.angleDelta()
+        if bar and bar.maximum() > 0 and abs(delta.x()) > abs(delta.y()):
+            super().wheelEvent(event)
+            return
+        event.ignore()
+
+    def changeEvent(self, event: QtCore.QEvent):
+        super().changeEvent(event)
+        kinds = (QtCore.QEvent.Type.PaletteChange, QtCore.QEvent.Type.FontChange)
+        if event.type() in kinds and not self._setting_palette:
+            self._theme = None
+            if self._text:
+                self.render()
+
+    def contextMenuEvent(self, event: QtGui.QContextMenuEvent):
+        menu = self.createStandardContextMenu(event.pos())
+        if menu is None:
+            return
+        index = self._code_block_at(event.pos())
+        if index is not None:
+            action = menu.addAction("Copy code block")
+            action.triggered.connect(lambda: self.copy_code_block(index))
+        menu.addSeparator()
+        action = menu.addAction("Copy message")
+        action.triggered.connect(self.copy_message)
+        menu.exec(event.globalPos())
+        menu.deleteLater()
+
+    def _code_block_at(self, pos: QtCore.QPoint) -> int | None:
+        """Index of the code block at pos (the next "Copy" link before it)."""
+        if not self._code_blocks:
+            return None
+        cursor = self.cursorForPosition(pos)
+        block = cursor.block()
+        # walk back to the code block's header line with the copy link
+        for _ in range(500):
+            if not block.isValid():
+                return None
+            it = block.begin()
+            while not it.atEnd():
+                fragment = it.fragment()
+                href = fragment.charFormat().anchorHref() if fragment.isValid() else ""
+                if href.startswith(f"{COPY_SCHEME}:"):
+                    index = int(href.split(":", 1)[1])
+                    return self._index_if_inside(index, cursor.block(), block)
+                it += 1
+            if not self._looks_like_code(block):
+                return None
+            block = block.previous()
+        return None
+
+    def _index_if_inside(
+        self, index: int, block: QtGui.QTextBlock, header: QtGui.QTextBlock
+    ) -> int | None:
+        if block == header or self._looks_like_code(block):
+            return index
+        return None
+
+    @staticmethod
+    def _looks_like_code(block: QtGui.QTextBlock) -> bool:
+        if block.blockFormat().nonBreakableLines():
+            return True
+        cursor = QtGui.QTextCursor(block)
+        return cursor.currentTable() is not None and block.charFormat().fontFixedPitch()
+
+    def copy_code_block(self, index: int):
+        """Copy the code block with the given index to the clipboard."""
+        if 0 <= index < len(self._code_blocks):
+            text = self._code_blocks[index]
+            _copy_to_clipboard(text)
+            self.copied.emit(text)
+
+    def copy_message(self):
+        """Copy the message's source text (Markdown) to the clipboard."""
+        _copy_to_clipboard(self._text)
+        self.copied.emit(self._text)
+
+    def _on_anchor(self, url: QtCore.QUrl):
+        if url.scheme() == COPY_SCHEME:
+            self.copy_code_block(int(url.path() or 0))
+        else:
+            self.link_activated.emit(url.toString())
+
+
+class ChatEntry(QtWidgets.QFrame):
+    """Base of the widgets a `ChatView` stacks (it paints a rounded background)."""
+
+    def __init__(self, entry_id: str, parent: QtWidgets.QWidget | None = None):
+        super().__init__(parent)
+        self.entry_id = entry_id
+        self.setSizePolicy(_hfw_policy())
+
+    def background_color(self) -> QtGui.QColor | None:
+        """Fill colour of the entry (None: no background)."""
+        return None
+
+    def border_color(self) -> QtGui.QColor | None:
+        return None
+
+    def paintEvent(self, event: QtGui.QPaintEvent):
+        fill = self.background_color()
+        border = self.border_color()
+        if fill is None and border is None:
+            return
+        painter = QtGui.QPainter(self)
+        painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        rect = QtCore.QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        painter.setPen(QtGui.QPen(border, 1) if border else QtCore.Qt.PenStyle.NoPen)
+        painter.setBrush(fill if fill is not None else QtCore.Qt.BrushStyle.NoBrush)
+        painter.drawRoundedRect(rect, 6, 6)
+        painter.end()
+
+    def _base(self) -> QtGui.QColor:
+        return self.palette().color(CR.Base)
+
+    def _text_color(self) -> QtGui.QColor:
+        return self.palette().color(CR.Text)
+
+    def to_markdown(self) -> str:
+        """The entry as Markdown (for a transcript)."""
+        return ""
+
+
+class ChatMessageWidget(ChatEntry):
+    """A message: a header (name, copy button) above the rendered text.
+
+    The role sets the look: "user" on a tinted background, "assistant" plain,
+    "system" muted with a border, "tool" on a neutral background.
+    """
+
+    def __init__(
+        self,
+        entry_id: str,
+        role: RoleStr,
+        text: str = "",
+        *,
+        name: str | None = None,
+        markdown: bool | None = None,
+        renderer: MarkdownRenderer | None = None,
+        parent: QtWidgets.QWidget | None = None,
+    ):
+        super().__init__(entry_id, parent)
+        if role not in ROLES:
+            msg = f"Invalid role {role!r}, use one of {list(ROLES)}"
+            raise ValueError(msg)
+        self.role: RoleStr = role
+        self.streaming = False
+        self.setObjectName(f"chat_message_{role}")
+        layout = QtWidgets.QVBoxLayout(self)
+        if role == "assistant":
+            layout.setContentsMargins(2, 2, 2, 4)
+        else:
+            layout.setContentsMargins(10, 6, 10, 6)
+        layout.setSpacing(2)
+        header = QtWidgets.QHBoxLayout()
+        header.setContentsMargins(0, 0, 0, 0)
+        header.setSpacing(4)
+        self.name_label = QtWidgets.QLabel(name or DEFAULT_ROLE_NAMES[role], self)
+        self.name_label.setObjectName("chat_message_name")
+        font = small_font(self.font())
+        font.setBold(True)
+        self.name_label.setFont(font)
+        self.copy_button = _tool_button(
+            "mdi.content-copy", "Copy message", self, "chat_message_copy"
+        )
+        self.copy_button.setIconSize(QtCore.QSize(12, 12))
+        header.addWidget(self.name_label)
+        header.addStretch()
+        header.addWidget(self.copy_button)
+        layout.addLayout(header)
+        if markdown is None:
+            markdown = role != "user"
+        self.browser = MessageBrowser(self, renderer=renderer, markdown=markdown)
+        self.browser.setObjectName("chat_message_text")
+        if role == "system":
+            self.browser.setFont(small_font(self.font(), 0.95))
+        layout.addWidget(self.browser)
+        self._attachments: QtWidgets.QWidget | None = None
+        self.attachments: list[tuple[str, str]] = []
+        """(kind, name or url) of the images and resource links added."""
+        self.copy_button.clicked.connect(self.browser.copy_message)
+        self._update_colors()
+        if text:
+            self.browser.set_message_text(text)
+
+    def _attachment_area(self) -> QtWidgets.QWidget:
+        if self._attachments is None:
+            from prettyqt.custom_widgets.layouts.flowlayout import FlowLayout
+
+            self._attachments = QtWidgets.QWidget(self)
+            self._attachments.setObjectName("chat_message_attachments")
+            flow = FlowLayout(self._attachments)
+            flow.setContentsMargins(0, 2, 0, 2)
+            layout = self.layout()
+            assert layout is not None
+            layout.addWidget(self._attachments)
+        return self._attachments
+
+    def add_image(
+        self, image: QtGui.QImage | bytes, *, name: str = "", max_size: int = 240
+    ) -> QtWidgets.QLabel:
+        """Show an image (a thumbnail up to max_size px) below the text."""
+        if isinstance(image, bytes):
+            image = QtGui.QImage.fromData(image)
+        area = self._attachment_area()
+        label = QtWidgets.QLabel(area)
+        label.setObjectName(f"chat_message_image_{len(self.attachments)}")
+        pixmap = QtGui.QPixmap.fromImage(image)
+        if pixmap.width() > max_size or pixmap.height() > max_size:
+            pixmap = pixmap.scaled(
+                max_size,
+                max_size,
+                QtCore.Qt.AspectRatioMode.KeepAspectRatio,
+                QtCore.Qt.TransformationMode.SmoothTransformation,
+            )
+        label.setPixmap(pixmap)
+        label.setToolTip(name or f"{image.width()} x {image.height()}")
+        area_layout = area.layout()
+        assert area_layout is not None
+        area_layout.addWidget(label)
+        self.attachments.append(("image", name))
+        self.updateGeometry()
+        return label
+
+    def add_resource_link(
+        self, uri: str, name: str = "", *, description: str = "", icon: str | None = None
+    ) -> QtWidgets.QToolButton:
+        """Show a link to a resource (a file, a URL) as a chip below the text.
+
+        Clicking it emits `link_activated` (with the uri).
+        """
+        area = self._attachment_area()
+        chip = QtWidgets.QToolButton(area)
+        chip.setObjectName(f"chat_message_link_{len(self.attachments)}")
+        chip.setText(name or uri.rstrip("/").rsplit("/", 1)[-1] or uri)
+        chip.setToolTip(f"{description}\n{uri}".strip())
+        chip.setIcon(
+            iconprovider.get_icon(icon or "mdi.file-document-outline", as_qicon=True)
+        )
+        chip.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        chip.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
+        chip.clicked.connect(lambda: self.browser.link_activated.emit(uri))
+        area_layout = area.layout()
+        assert area_layout is not None
+        area_layout.addWidget(chip)
+        self.attachments.append(("link", uri))
+        self.updateGeometry()
+        return chip
+
+    def __repr__(self):
+        return f"{type(self).__name__}({self.entry_id!r}, {self.role!r})"
+
+    def set_name(self, name: str):
+        self.name_label.setText(name)
+
+    def get_name(self) -> str:
+        return self.name_label.text()
+
+    def set_text(self, text: str):
+        self.browser.set_message_text(text)
+
+    def get_text(self) -> str:
+        return self.browser.get_message_text()
+
+    def background_color(self) -> QtGui.QColor | None:
+        palette = self.palette()
+        match self.role:
+            case "user":
+                return blend(self._base(), palette.color(CR.Highlight), 0.13)
+            case "tool":
+                return blend(self._base(), self._text_color(), 0.04)
+        return None
+
+    def border_color(self) -> QtGui.QColor | None:
+        if self.role in ("system", "tool"):
+            return blend(self._base(), self._text_color(), 0.2)
+        return None
+
+    def _update_colors(self):
+        palette = self.name_label.palette()
+        muted = blend(self._base(), self._text_color(), 0.6)
+        palette.setColor(CR.WindowText, muted)
+        self.name_label.setPalette(palette)
+        if self.role == "system":
+            self.browser.set_text_color(muted)
+
+    def changeEvent(self, event: QtCore.QEvent):
+        super().changeEvent(event)
+        if event.type() == QtCore.QEvent.Type.PaletteChange:
+            self._update_colors()
+
+    def to_markdown(self) -> str:
+        return f"**{self.get_name()}:**\n\n{self.get_text()}"
+
+
+class _ToggleHeader(QtWidgets.QToolButton):
+    """A flat header button with an arrow which opens / closes a section."""
+
+    def __init__(self, text: str, parent: QtWidgets.QWidget):
+        super().__init__(parent)
+        self.setText(text)
+        self.setCheckable(True)
+        self.setAutoRaise(True)
+        self.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.setArrowType(QtCore.Qt.ArrowType.RightArrow)
+        self.setSizePolicy(SP.Expanding, SP.Fixed)
+        self.toggled.connect(self._on_toggled)
+
+    def _on_toggled(self, checked: bool):
+        arrow = (
+            QtCore.Qt.ArrowType.DownArrow if checked else QtCore.Qt.ArrowType.RightArrow
+        )
+        self.setArrowType(arrow)
+
+
+class ThinkingBlock(ChatEntry):
+    """The model's reasoning: a collapsed header, the text (muted) when opened."""
+
+    toggled = core.Signal(bool)
+
+    def __init__(
+        self,
+        entry_id: str,
+        text: str = "",
+        *,
+        renderer: MarkdownRenderer | None = None,
+        expanded: bool = False,
+        parent: QtWidgets.QWidget | None = None,
+    ):
+        super().__init__(entry_id, parent)
+        self.setObjectName("chat_thinking")
+        self.streaming = False
+        self._started = time.monotonic()
+        self._duration: float | None = None
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        row = QtWidgets.QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(6)
+        self.header = _ToggleHeader("Thinking…", self)
+        self.header.setObjectName("chat_thinking_header")
+        self.header.setSizePolicy(SP.Maximum, SP.Fixed)
+        self.preview = ElidingLabel("", self)
+        self.preview.setObjectName("chat_thinking_preview")
+        self.preview.setVisible(False)
+        row.addWidget(self.header, 0, QtCore.Qt.AlignmentFlag.AlignLeft)
+        row.addWidget(self.preview, 1)
+        layout.addLayout(row)
+        self.browser = MessageBrowser(self, renderer=renderer)
+        self.browser.setObjectName("chat_thinking_text")
+        self.browser.setContentsMargins(18, 0, 0, 4)
+        self.browser.setVisible(expanded)
+        layout.addWidget(self.browser)
+        self.header.setChecked(expanded)
+        self.header.toggled.connect(self.set_expanded)
+        self._update_colors()
+        if text:
+            self.set_text(text)
+
+    def __repr__(self):
+        return f"{type(self).__name__}({self.entry_id!r})"
+
+    def set_text(self, text: str):
+        self.browser.set_message_text(text)
+        lines = [line for line in text.splitlines() if line.strip()]
+        self.preview.set_full_text(lines[-1] if lines else "")
+
+    def get_text(self) -> str:
+        return self.browser.get_message_text()
+
+    def set_expanded(self, expanded: bool):
+        if self.header.isChecked() != expanded:
+            self.header.setChecked(expanded)  # calls back here
+            return
+        self.browser.setVisible(expanded)
+        self.preview.setVisible(not expanded and self.streaming)
+        self.updateGeometry()
+        self.toggled.emit(expanded)
+
+    def is_expanded(self) -> bool:
+        return self.header.isChecked()
+
+    def set_streaming(self, streaming: bool):
+        self.streaming = streaming
+        if not streaming and self._duration is None:
+            self._duration = time.monotonic() - self._started
+        self.preview.setVisible(streaming and not self.is_expanded())
+        self._update_title()
+
+    def set_duration(self, seconds: float | None):
+        """Set the thinking time shown in the header (None: no time)."""
+        self._duration = seconds
+        self._update_title()
+
+    def _update_title(self):
+        if self.streaming:
+            title = "Thinking…"
+        elif self._duration is None or self._duration < 1:
+            title = "Thought"
+        else:
+            title = f"Thought for {round(self._duration)} s"
+        self.header.setText(title)
+
+    def _update_colors(self):
+        muted = blend(self._base(), self._text_color(), 0.6)
+        for widget in (self.header, self.preview):
+            palette = widget.palette()
+            palette.setColor(CR.WindowText, muted)
+            palette.setColor(CR.ButtonText, muted)
+            widget.setPalette(palette)
+        self.browser.set_text_color(muted)
+
+    def changeEvent(self, event: QtCore.QEvent):
+        super().changeEvent(event)
+        if event.type() == QtCore.QEvent.Type.PaletteChange:
+            self._update_colors()
+
+    def to_markdown(self) -> str:
+        quoted = "\n".join(f"> {line}" for line in self.get_text().splitlines())
+        return f"*{self.header.text()}*\n\n{quoted}"

@@ -81,6 +81,15 @@ from .scrollareatocwidget import ScrollAreaTocWidget
 from .timeline import Timeline, VideoSample
 from .standardiconswidget import StandardIconsWidget
 
+from .chat import (
+    ChatCard,
+    ChatInput,
+    ChatView,
+    ChatWidget,
+    ThinkingBlock,
+    ToolCallCard,
+)
+
 from .itemviews.filetree import FileTree
 from .itemviews.filterheader import FilterHeader
 
@@ -95,6 +104,10 @@ __all__ = [
     "BoolDictToolButton",
     "BorderLayout",
     "BrushEdit",
+    "ChatCard",
+    "ChatInput",
+    "ChatView",
+    "ChatWidget",
     "ClickableLabel",
     "CodeEditor",
     "CollapsibleFrame",
@@ -167,7 +180,9 @@ __all__ = [
     "StringListEdit",
     "StringOrNumberWidget",
     "SubsequenceCompleter",
+    "ThinkingBlock",
     "Timeline",
+    "ToolCallCard",
     "UrlLineEdit",
     "VideoSample",
     "WaitingSpinner",
