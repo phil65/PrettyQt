@@ -534,6 +534,65 @@ def test_json_serializable_choice_pairs(qtbot):
     assert form.get_value() == CsvOptions(sep=";", header=0)
 
 
+def test_editable_choice_cleared_text_is_none(qtbot):
+    encodings = [[None, "Auto (UTF-8)"], ["utf-8", "UTF-8"], ["cp1252", "cp1252"]]
+
+    class Csv(pydantic.BaseModel):
+        encoding: str | None = pydantic.Field(
+            None,
+            json_schema_extra={
+                "choices": encodings,
+                "editable": True,
+                "section": "More options",
+            },
+        )
+        quote: str | None = pydantic.Field(
+            None,
+            json_schema_extra={
+                "choices": ['"', "'"],
+                "editable": True,
+                "empty_as_none": True,
+                "section": "More options",
+            },
+        )
+        sep: str = pydantic.Field(
+            ",", json_schema_extra={"choices": [",", ";"], "editable": True}
+        )
+
+    form = pf.PydanticForm(Csv, debounce_ms=0)
+    qtbot.addWidget(form)
+    encoding = form.get_editor("encoding")
+    quote = form.get_editor("quote")
+    sep = form.get_editor("sep")
+    assert isinstance(encoding, pf.ChoiceEditor)
+    assert isinstance(quote, pf.ChoiceEditor)  # empty_as_none: no check box
+    section = form.get_section("More options")
+    assert section.get_modified_count() == 0
+    for editor in (encoding, quote):
+        editor.setEditText("latin-1")
+        assert editor.get_value() == "latin-1"
+        editor.setEditText("")  # the user clears the text
+        assert editor.get_value() is None
+    assert section.get_modified_count() == 0
+    assert form.get_value() == Csv()
+    quote.set_value(None)
+    assert quote.currentText() == ""
+    assert quote.get_value() is None
+    encoding.set_value("cp1252")
+    assert section.get_modified_count() == 1
+    encoding.set_value(None)
+    assert encoding.currentText() == "Auto (UTF-8)"
+    assert section.get_modified_count() == 0
+    # no None among the choices, no empty_as_none: "" as before
+    sep.setEditText("")
+    assert sep.get_value() == ""
+    assert not pf.ChoiceEditor(
+        [("a", "a")], editable=True, empty_as_none=False
+    ).handles_none
+    plain = pf.ChoiceEditor([("a", "a")], empty_as_none=True)  # not editable
+    assert not plain.handles_none
+
+
 def test_optional_editor_opt_out(qtbot):
     class NullableCustom(pf.ChoiceEditor):
         handles_none = True

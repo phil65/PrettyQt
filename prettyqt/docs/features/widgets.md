@@ -192,6 +192,12 @@ Demo: `python -m prettyqt.custom_widgets.chat`.
   shown as given. `retranslate()` re-applies `translate` after a language change; a Qt
   `LanguageChange` event (a `QTranslator` installed) does it, too. A renderer's own
   `copy_text` wins over the translated "Copy".
+- Placeholder: `ChatWidget.set_placeholder_text()` sets the input's placeholder, which
+  stays across `set_state()` (None: the default "Message…", which follows
+  `retranslate()`). While the state is "requires_action" the input says "Waiting for
+  your answer above…" (translated); a `set_placeholder_text()` call during that state
+  replaces this text until the next `set_state()` and keeps the base placeholder;
+  `base=True` (for a language switch) sets the base placeholder in every state.
 
 <figure markdown>
   ![Image title](../../images/chatwidget_light.png)

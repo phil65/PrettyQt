@@ -57,7 +57,8 @@ UI hints go into `json_schema_extra`: `widget`, `placeholder`, `multiline`, `ste
 combo box), `choices` (flat list or JSON-serializable `[[value, label], ...]` pairs),
 `editable`, `optional_checkbox` (`False` to omit the `OptionalEditor` check box),
 `none_text` (`specialValueText` for `int | None` spin boxes), `empty_as_none` (empty
-`list[str] | None` becomes `None`), `section` / `section_expanded` (collapsible group
+`list[str] | None` and cleared text of an editable combo box of an `X | None` field
+become `None`; an editable combo box whose choices include `None` does that anyway), `section` / `section_expanded` (collapsible group
 with a modified-count badge that auto-expands on non-default values or validation
 errors), `file_mode`, `mode`, `extensions`, `readonly`, `hidden`, `when` (see below),
 `placeholder_format` (row cells, see below). App-specific editors

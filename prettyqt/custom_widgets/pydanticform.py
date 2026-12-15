@@ -18,13 +18,15 @@ Widget selection and UI hints come from the field's `json_schema_extra`:
   and labels
 - `choices`: list of allowed values, or `[[value, label], ...]` pairs (JSON-serializable):
   combo box
-- `editable`: combo box (from `mapping` / `choices`) also accepts free text
+- `editable`: combo box (from `mapping` / `choices`) also accepts free text; cleared
+  text is `None` if `None` is one of the choices (else `""`, see `empty_as_none`)
 - `optional_checkbox`: set to `False` to omit the `OptionalEditor` check box for
   `X | None` fields (combo boxes whose choices include `None`, spin boxes with
-  `none_text`, string lists with `empty_as_none`, and custom editors with
-  `handles_none = True` omit it automatically)
+  `none_text`, string lists and editable combo boxes with `empty_as_none`, and
+  custom editors with `handles_none = True` omit it automatically)
 - `none_text`: `specialValueText` for `int | None` spin boxes (minimum represents `None`)
-- `empty_as_none`: treat empty input in `list[str] | None` (`StringListEditor`) as `None`
+- `empty_as_none`: treat empty input in `list[str] | None` (`StringListEditor`) and
+  cleared text in an editable combo box of an `X | None` field as `None`
 - `section`: group the field into a collapsible section with this title (shows a
   modified-count badge and auto-expands on non-default values or validation errors)
 - `section_expanded`: start the field's section expanded (default `False`)
@@ -483,17 +485,30 @@ def simple_item_model(annotation: Any) -> type[pydantic.BaseModel] | None:
 
 
 class ChoiceEditor(widgets.ComboBox):
-    """Combo box over a fixed list of Python values (Literal / Enum / mapping)."""
+    """Combo box over a fixed list of Python values (Literal / Enum / mapping).
+
+    Editable, it returns free text as typed; cleared text is `None` when `None` is
+    one of the choices or with `empty_as_none` (else `""`).
+    """
 
     value_changed = core.Signal(object)
 
-    def __init__(self, choices: Sequence[tuple[str, Any]], editable: bool = False):
+    def __init__(
+        self,
+        choices: Sequence[tuple[str, Any]],
+        editable: bool = False,
+        *,
+        empty_as_none: bool = False,
+    ):
         super().__init__()
         self._values: list[Any] = []
         for label, value in choices:
             self._values.append(value)
             self.addItem(label)
-        self.handles_none = any(v is None for v in self._values)
+        self._empty_as_none = empty_as_none
+        self.handles_none = any(v is None for v in self._values) or (
+            editable and empty_as_none
+        )
         if editable:
             self.set_editable(True)
             self.set_insert_policy("no_insert")
@@ -524,7 +539,11 @@ class ChoiceEditor(widgets.ComboBox):
     def get_value(self) -> Any:
         idx = self.currentIndex()
         if self.isEditable() and (idx < 0 or self.currentText() != self.itemText(idx)):
-            return self.currentText()
+            if not (text := self.currentText()) and (
+                self._empty_as_none or any(v is None for v in self._values)
+            ):
+                return None
+            return text
         return self._values[idx] if 0 <= idx < len(self._values) else None
 
     def set_value(self, value: Any):
@@ -1067,7 +1086,11 @@ class ModelListEditor(widgets.Widget):
         if widget_name in self._factories:
             return self._factories[widget_name](spec.name, spec.info, spec.hints)
         if (parsed := _parse_choice_hints(spec.hints)) is not None:
-            return ChoiceEditor(parsed[0], editable=spec.hints.get("editable", False))
+            return ChoiceEditor(
+                parsed[0],
+                editable=spec.hints.get("editable", False),
+                empty_as_none=spec.optional and bool(spec.hints.get("empty_as_none")),
+            )
         if (choices := _choices_for(annotation)) is not None:
             return ChoiceEditor(choices)
         if annotation is str and spec.info.examples:
@@ -1441,7 +1464,11 @@ class PydanticForm[M: pydantic.BaseModel](widgets.Widget):
         origin = get_origin(ann)
         if (parsed := _parse_choice_hints(hints)) is not None:
             choices, _ = parsed
-            return ChoiceEditor(choices, editable=hints.get("editable", False))
+            return ChoiceEditor(
+                choices,
+                editable=hints.get("editable", False),
+                empty_as_none=spec.optional and bool(hints.get("empty_as_none")),
+            )
         match widget_name:
             case "line_edit":
                 return self._text_editor(spec, multiline=False)

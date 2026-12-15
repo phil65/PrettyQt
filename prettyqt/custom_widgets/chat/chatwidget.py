@@ -51,6 +51,20 @@ class ChatWidget(widgets.Widget):
     (messages, titles, card texts) are shown as given. `retranslate()` re-applies
     `translate` after a language change (a Qt `LanguageChange` event does it, too).
 
+    Placeholder of the input, highest precedence first:
+
+    1. text passed to `set_placeholder_text()` while the state is "requires_action":
+       shown until the next `set_state()` (it replaces the waiting text only);
+    2. the waiting text of "requires_action" ("Waiting for your answer above…",
+       translated);
+    3. the base placeholder: the last `set_placeholder_text()` made in another state
+       or with `base=True`, else the constructor's `placeholder_text`. It stays
+       across `set_state()`; None is the input's default ("Message…"), which
+       follows `retranslate()`.
+
+    A language switch passes `base=True`, so it does not hide the waiting text:
+    `chat.set_placeholder_text(_("Ask…"), base=True)`.
+
     <figure markdown>
       ![Image title](../../images/chatwidget_light.png)
       ![Image title](../../images/chatwidget_dark.png)
@@ -79,8 +93,8 @@ class ChatWidget(widgets.Widget):
         super().__init__(parent, **kwargs)
         self.setObjectName(self.objectName() or "chat_widget")
         self._placeholder = placeholder_text
+        self._state_placeholder: str | None = None
         self._translate = translate
-        self._waiting_shown = False
         self._state: str = "idle"
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -131,16 +145,13 @@ class ChatWidget(widgets.Widget):
         """Set the session state: "running" and "requires_action" are busy.
 
         "requires_action" (e.g. a permission request is open) also says so in the
-        input's placeholder. Other states (ACP's "unknown") count as idle.
+        input's placeholder; the other states show the base placeholder (see the
+        class docs). Other states (ACP's "unknown") count as idle.
         """
         self._state = state
+        self._state_placeholder = None
         self.input.set_busy(state in ("running", "requires_action"))
-        if state == "requires_action":
-            text = translated(self._translate, WAITING_PLACEHOLDER)
-            self.input.set_placeholder_text(text)
-        else:
-            self.input.set_placeholder_text(self._placeholder)
-        self._waiting_shown = state == "requires_action"
+        self._apply_placeholder()
         if state == "idle":
             self.view.finish_all()
 
@@ -210,9 +221,15 @@ class ChatWidget(widgets.Widget):
         return self._translate
 
     def _update_texts(self):
-        if self._waiting_shown:
-            text = translated(self._translate, WAITING_PLACEHOLDER)
-            self.input.set_placeholder_text(text)
+        self._apply_placeholder()
+
+    def _apply_placeholder(self):
+        text = self._placeholder  # None: the input's default, translated by it
+        if self._state == "requires_action":
+            text = self._state_placeholder
+            if text is None:
+                text = translated(self._translate, WAITING_PLACEHOLDER)
+        self.input.set_placeholder_text(text)
 
     def retranslate(self):
         """Re-apply `translate` to the texts of the input, the view and its entries."""
@@ -233,13 +250,23 @@ class ChatWidget(widgets.Widget):
     def set_input_enabled(self, enabled: bool):
         self.input.setEnabled(enabled)
 
-    def set_placeholder_text(self, text: str | None):
-        """Set the input's placeholder (None: the default, translated).
+    def set_placeholder_text(self, text: str | None, *, base: bool = False):
+        """Set the input's placeholder (None: the default "Message…", translated).
 
-        Until the next `set_state`: it shows the constructor's placeholder again.
+        It stays across `set_state()`. While the state is "requires_action" the text
+        replaces the waiting text until the next `set_state()` instead (None: the
+        waiting text again), and the base placeholder is kept; `base=True` sets the
+        base placeholder in every state (the waiting text stays while it lasts).
         """
-        self._waiting_shown = False
-        self.input.set_placeholder_text(text)
+        if self._state == "requires_action" and not base:
+            self._state_placeholder = text
+        else:
+            self._placeholder = text
+        self._apply_placeholder()
+
+    def get_placeholder_text(self) -> str:
+        """Return the placeholder the input shows now."""
+        return self.input.get_placeholder_text()
 
 
 DEMO_ANSWER = """\

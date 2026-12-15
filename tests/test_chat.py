@@ -854,6 +854,64 @@ def test_translate_and_retranslate(qtbot):
     assert set(tr.calls) <= set(chat.MESSAGES)
 
 
+def test_placeholder_sticks_across_states(qtbot):
+    widget = ChatWidget(placeholder_text="Ask (en)")
+    qtbot.addWidget(widget)
+    assert widget.get_placeholder_text() == "Ask (en)"
+    widget.set_placeholder_text("Frag (de)")  # e.g. after a language switch
+    for state in ("running", "idle", "unknown"):
+        widget.set_state(state)
+        assert widget.get_placeholder_text() == "Frag (de)"
+    widget.set_state("requires_action")  # the state's own text while it lasts
+    assert widget.get_placeholder_text() == "Waiting for your answer above…"
+    widget.set_state("running")
+    assert widget.get_placeholder_text() == "Frag (de)"
+    # a call while waiting replaces the waiting text for this state only
+    widget.set_state("requires_action")
+    widget.set_placeholder_text("Warte auf deine Antwort")
+    assert widget.get_placeholder_text() == "Warte auf deine Antwort"
+    widget.retranslate()
+    assert widget.get_placeholder_text() == "Warte auf deine Antwort"
+    widget.set_placeholder_text(None)  # back to the waiting text
+    assert widget.get_placeholder_text() == "Waiting for your answer above…"
+    widget.set_placeholder_text("")
+    assert widget.get_placeholder_text() == ""
+    widget.set_state("idle")
+    assert widget.get_placeholder_text() == "Frag (de)"
+    widget.set_state("requires_action")  # the override did not outlive its state
+    assert widget.get_placeholder_text() == "Waiting for your answer above…"
+    widget.set_placeholder_text("Ask (fr)", base=True)  # language switch while waiting
+    assert widget.get_placeholder_text() == "Waiting for your answer above…"
+    widget.set_state("running")
+    assert widget.get_placeholder_text() == "Ask (fr)"
+
+
+def test_default_placeholder_follows_retranslate(qtbot):
+    tr = FakeTranslator()
+    widget = ChatWidget(translate=tr, renderer=QtMarkdownRenderer())
+    qtbot.addWidget(widget)
+    assert widget.get_placeholder_text() == "[de] Message…"
+    widget.set_placeholder_text("Own text")
+    widget.set_state("running")
+    tr.language = "fr"
+    widget.retranslate()
+    assert widget.get_placeholder_text() == "Own text"  # given texts stay as given
+    widget.set_placeholder_text(None)
+    widget.set_state("idle")
+    assert widget.get_placeholder_text() == "[fr] Message…"
+    tr.language = "it"
+    QtWidgets.QApplication.sendEvent(
+        widget, QtCore.QEvent(QtCore.QEvent.Type.LanguageChange)
+    )
+    assert widget.get_placeholder_text() == "[it] Message…"
+    widget.set_state("requires_action")
+    tr.language = "es"
+    widget.retranslate()
+    assert widget.get_placeholder_text() == "[es] Waiting for your answer above…"
+    widget.set_state("idle")
+    assert widget.get_placeholder_text() == "[es] Message…"
+
+
 def test_untranslated_defaults_and_own_copy_text(qtbot):
     view = make_view(qtbot, renderer=QtMarkdownRenderer(copy_text="Kopieren"))
     msg = view.add_message("assistant", "```py\nx = 1\n```")
