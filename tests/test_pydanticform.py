@@ -3,7 +3,7 @@
 import enum
 import json
 import pathlib
-from typing import Annotated, Literal, assert_type
+from typing import Annotated, Any, Literal, assert_type
 
 import pytest
 
@@ -741,16 +741,12 @@ def test_union_errors_collapse_to_the_field(qtbot):
     form.get_editor("bins").set_value("abc")
     errors = form.get_errors()
     assert set(errors) == {"bins"}
-    assert errors["bins"] == (
-        "Input should be a valid integer, unable to parse string as an integer"
-    )
+    assert errors["bins"] == "Enter a whole number."
     assert form._error_labels["bins"].isVisible()
     assert not form._root_error.isVisible()
     # a list with a bad item: the item's error is the relevant one
     form.get_editor("bins").set_value([1, "x"])
-    assert form.get_errors() == {
-        "bins": "Input should be a valid number, unable to parse string as a number"
-    }
+    assert form.get_errors() == {"bins": "Enter a number."}
     form.get_editor("bins").set_value(5)
     assert form.get_errors() == {}
 
@@ -760,8 +756,8 @@ def test_empty_union_field_says_enter_a_value(qtbot):
     qtbot.addWidget(form)
     form.show()
     form.get_editor("value").set_value(None)
-    assert form.get_errors() == {"value": "ENTER A VALUE"}
-    assert form._error_labels["value"].text() == "ENTER A VALUE"
+    assert form.get_errors() == {"value": "ENTER A VALUE."}
+    assert form._error_labels["value"].text() == "ENTER A VALUE."
     assert not form._root_error.isVisible()
     form.get_editor("value").set_value(1.5)
     assert form.get_errors() == {}
@@ -780,3 +776,397 @@ def test_nested_union_errors_collapse(qtbot):
     assert sub.get_errors().keys() == {"bins"}
     assert sub._error_labels["bins"].isVisible()
     assert not sub._root_error.isVisible()
+
+
+# --- list[Model] rows ---------------------------------------------------------------
+
+
+class Agg(pydantic.BaseModel):
+    column: str = pydantic.Field(title="Column", json_schema_extra={"widget": "column"})
+    func: Literal["sum", "mean"] = pydantic.Field("sum", title="Function")
+    name: str | None = pydantic.Field(
+        None,
+        title="Result name",
+        json_schema_extra={"placeholder_format": "{column}_{func}"},
+    )
+
+
+class Grouping(pydantic.BaseModel):
+    by: list[str] = pydantic.Field(min_length=1)
+    aggs: list[Agg] = pydantic.Field(min_length=1, title="Aggregations")
+
+
+def test_list_of_models_gets_rows(qtbot):
+    form = pf.PydanticForm(Grouping, debounce_ms=0)
+    qtbot.addWidget(form)
+    rows = form.get_editor("aggs")
+    assert isinstance(rows, pf.ModelListEditor)
+    assert rows.row_count() == 1  # min_length: a first row, ready to fill in
+    assert rows.fresh_rows() == {0}
+    assert [label.text() for label in rows._headers] == [
+        "Column",
+        "Function",
+        "Result name",
+    ]
+    assert isinstance(rows.cell(0, "column"), pf.TextCell)  # no factory: plain text
+    assert isinstance(rows.cell(0, "func"), pf.ChoiceEditor)
+    assert not rows._removers[0].isEnabled()  # min_length rows stay
+    form.get_editor("by").set_value(["g"])
+    rows.cell(0, "column").set_value("x")
+    assert rows.cell(0, "name").placeholderText() == "x_sum"
+    assert rows.fresh_rows() == set()
+    rows.add_row()
+    assert rows._removers[0].isEnabled()
+    rows.cell(1, "column").set_value("n")
+    rows.cell(1, "func").set_value("mean")
+    rows.cell(1, "name").set_value("avg")
+    expected = Grouping(
+        by=["g"], aggs=[Agg(column="x"), Agg(column="n", func="mean", name="avg")]
+    )
+    assert form.get_value() == expected
+    rows.remove_row(0)
+    assert rows.row_count() == 1
+    assert rows.cell(0, "column").objectName() == "column-0"
+    assert form.get_value() == expected.model_copy(update={"aggs": expected.aggs[1:]})
+    # loading a value replaces the rows
+    form.set_raw_value(expected)
+    assert rows.get_value() == [
+        {"column": "x", "func": "sum", "name": None},
+        {"column": "n", "func": "mean", "name": "avg"},
+    ]
+    assert rows.fresh_rows() == set()
+
+
+def test_row_cells_use_the_widget_factories(qtbot):
+    def column_factory(name, info, hints):
+        return pf.ChoiceEditor([(c, c) for c in ["x", "n"]], editable=True)
+
+    form = pf.PydanticForm(
+        Grouping, debounce_ms=0, widget_factories={"column": column_factory}
+    )
+    qtbot.addWidget(form)
+    rows = form.get_editor("aggs")
+    assert isinstance(rows, pf.ModelListEditor)
+    rows.add_row()
+    cells = rows.get_cells("column")
+    assert len(cells) == 2  # noqa: PLR2004
+    assert all(isinstance(cell, pf.ChoiceEditor) for cell in cells)
+    cells[1].set_value("n")
+    assert rows.get_value()[1]["column"] == "n"
+
+
+def test_row_errors_name_the_row_and_wait_for_new_rows(qtbot):
+    form = pf.PydanticForm(Grouping, debounce_ms=0)
+    qtbot.addWidget(form)
+    form.show()
+    rows = form.get_editor("aggs")
+    assert isinstance(rows, pf.ModelListEditor)
+    form.get_editor("by").set_value(["g"])
+    rows.cell(0, "column").set_value("x")
+    rows.add_row()  # a new empty row: its error is not shown yet
+    form.get_value()
+    assert form.get_errors() == {"aggs": "Row 2: Enter a value."}
+    assert form.visible_errors() == {}
+    assert not form._error_labels["aggs"].isVisible()
+    rows.cell(1, "func").set_value("mean")  # edited: not fresh any more
+    assert form.visible_errors() == {"aggs": "Row 2: Enter a value."}
+    assert form._error_labels["aggs"].text() == "Row 2: Enter a value."
+    rows.cell(1, "column").set_value("n")
+    assert form.get_errors() == {}
+    rows.add_row()
+    form.reveal_errors()  # e.g. OK pressed
+    assert form.visible_errors() == {"aggs": "Row 3: Enter a value."}
+
+
+def test_optional_list_of_models(qtbot):
+    class Model(pydantic.BaseModel):
+        aggs: list[Agg] | None = None
+
+    form = pf.PydanticForm(Model, debounce_ms=0)
+    qtbot.addWidget(form)
+    editor = form.get_editor("aggs")
+    assert isinstance(editor, pf.OptionalEditor)
+    assert isinstance(editor.editor, pf.ModelListEditor)
+    assert form.get_value() == Model()
+    editor.checkbox.setChecked(True)
+    editor.editor.add_row()
+    editor.editor.cell(0, "column").set_value("a")
+    assert form.get_value() == Model(aggs=[Agg(column="a")])
+
+
+def test_simple_item_model():
+    class Nullable(pydantic.BaseModel):
+        limit: int | None = None
+
+    class Nested(pydantic.BaseModel):
+        inner: Inner = Inner()
+
+    assert pf.simple_item_model(list[Agg]) is Agg
+    assert pf.simple_item_model(list[Agg] | None) is Agg
+    assert pf.simple_item_model(Annotated[list[Agg], pydantic.Field(min_length=1)]) is Agg
+    assert pf.simple_item_model(list[Inner]) is Inner
+    assert pf.simple_item_model(tuple[Agg, int]) is None
+    assert pf.simple_item_model(list[Nullable]) is None  # a spin box cannot be empty
+    assert pf.simple_item_model(list[Nested]) is None
+    assert pf.simple_item_model(list[str]) is None
+
+
+def test_row_editor_texts_are_translated(qtbot):
+    form = pf.PydanticForm(Grouping, debounce_ms=0, translate=str.upper)
+    qtbot.addWidget(form)
+    rows = form.get_editor("aggs")
+    assert isinstance(rows, pf.ModelListEditor)
+    assert rows.add_button.text() == "+ ADD ROW"
+    assert rows._headers[0].text() == "COLUMN"
+    assert rows._removers[0].toolTip() == "REMOVE THIS ROW"
+
+
+# --- error texts ----------------------------------------------------------------------
+
+
+class Texts(pydantic.BaseModel):
+    count: int = pydantic.Field(1, ge=1)
+    ratio: float = pydantic.Field(0.5, lt=1)
+    raw: Any = 0
+    tags: list[str] = pydantic.Field(default_factory=lambda: ["a"], min_length=1)
+    colors: list[Color] = pydantic.Field(
+        default_factory=lambda: [Color.RED], min_length=2
+    )
+    how: Literal["left", "right"] = "left"
+    code: str = pydantic.Field("ab", min_length=2, max_length=3)
+    hidden: str = pydantic.Field("x", title="Secret", json_schema_extra={"hidden": True})
+
+    @pydantic.field_validator("raw")
+    @classmethod
+    def check_raw(cls, value):
+        if value == "bad":
+            msg = "That is bad."
+            raise ValueError(msg)
+        return value
+
+
+def test_error_texts(qtbot):
+    form = pf.PydanticForm(Texts, debounce_ms=0)
+    qtbot.addWidget(form)
+    form.get_editor("raw").set_value("bad")
+    form.get_editor("tags").set_value([])
+    form.get_editor("code").set_value("a")
+    form.get_editor("how").set_value(None)
+    form.set_raw_value({"hidden": 5})
+    form.get_value()
+    assert form.get_errors() == {
+        "raw": "That is bad.",  # validator text without "Value error, "
+        "tags": "Enter at least one value.",
+        "colors": "Choose at least 2 values.",
+        "how": "Choose a value.",
+        "code": "Enter at least 2 characters.",
+        "hidden": "Secret: Enter text.",  # no editor: with the field's title
+    }
+    text = form.error_text
+    bound = {"type": "greater_than_equal", "loc": ("count",), "msg": "", "input": 0}
+    assert text(bound | {"ctx": {"ge": 1}}) == "Enter 1 or more."  # ty: ignore[invalid-argument-type]
+    lt = {"type": "less_than", "loc": ("ratio",), "msg": "", "input": 2, "ctx": {"lt": 1}}
+    assert text(lt) == "Enter a value less than 1."  # ty: ignore[invalid-argument-type]
+    parse = {"type": "int_parsing", "loc": ("count",), "msg": "", "input": "a"}
+    assert text(parse) == "Enter a whole number."  # ty: ignore[invalid-argument-type]
+    other = {"type": "url_parsing", "loc": ("x",), "msg": "Pydantic's text", "input": "a"}
+    assert text(other) == "Pydantic's text"  # ty: ignore[invalid-argument-type]
+    none_required = {
+        "type": "none_required",
+        "loc": ("x",),
+        "msg": "Input should be None",
+    }
+    assert not pf.is_empty_error(none_required | {"input": "a"})
+    assert set(pf.ERROR_MESSAGES.values()) <= set(pf.MESSAGES)
+
+
+def test_error_texts_translated_and_overridden(qtbot):
+    class Form(pf.PydanticForm):
+        def error_text(self, error, spec=None, editor=None):
+            if pf.is_empty_error(error) and spec is not None and spec.name == "column":
+                return "Choose a column."
+            return super().error_text(error, spec, editor)
+
+    german = {
+        "Row {row}: {message}": "Zeile {row}: {message}",
+        "Enter at least one value.": "Mindestens einen Wert eingeben.",
+    }
+    form = Form(Grouping, debounce_ms=0, translate=lambda text: german.get(text, text))
+    qtbot.addWidget(form)
+    form.get_editor("by").set_value([])
+    form.reveal_errors()
+    form.get_value()
+    assert form.get_errors() == {
+        "by": "Mindestens einen Wert eingeben.",
+        "aggs": "Zeile 1: Choose a column.",  # the row cell's spec reaches error_text
+    }
+    # a translation which breaks the placeholders: the untranslated text
+    broken = Form(Grouping, debounce_ms=0, translate=str.upper)
+    qtbot.addWidget(broken)
+    broken.reveal_errors()
+    broken.get_value()
+    assert broken.get_errors()["aggs"] == "Row 1: Choose a column."
+
+
+# --- deferred errors ------------------------------------------------------------------
+
+
+class Required(pydantic.BaseModel):
+    name: str = pydantic.Field(min_length=1, title="Name")
+    count: int = 1
+    tags: list[str] = pydantic.Field(min_length=1)
+
+
+def test_deferred_errors_wait_for_an_edit(qtbot):
+    form = pf.PydanticForm(Required, debounce_ms=0, defer_errors=True)
+    qtbot.addWidget(form)
+    form.show()
+    edited = []
+    form.field_edited.connect(edited.append)
+    assert form.get_value() is None
+    assert form.get_errors() == {
+        "name": "Enter a value.",
+        "tags": "Enter at least one value.",
+    }
+    assert form.visible_errors() == {}
+    assert not form._error_labels["name"].isVisible()
+    form.get_editor("name").set_value("a")
+    form.get_editor("name").set_value("")  # edited and empty again: the error shows
+    assert edited == ["name", "name"]
+    assert form.visible_errors() == {"name": "Enter a value."}
+    assert form._error_labels["name"].isVisible()
+    assert not form._error_labels["tags"].isVisible()
+    form.reveal_errors()
+    assert form.visible_errors() == form.get_errors()
+    assert form._error_labels["tags"].isVisible()
+
+
+def test_errors_show_at_once_without_defer(qtbot):
+    form = pf.PydanticForm(Required, debounce_ms=0)
+    qtbot.addWidget(form)
+    form.show()
+    form.get_value()
+    assert form.visible_errors() == form.get_errors() != {}
+    assert form._error_labels["name"].isVisible()
+
+
+# --- conditional fields ---------------------------------------------------------------
+
+
+class Clustering(pydantic.BaseModel):
+    algorithm: Literal["kmeans", "dbscan"] = "kmeans"
+    color: Color = Color.RED
+    n_clusters: int = pydantic.Field(
+        3, json_schema_extra={"when": {"algorithm": "kmeans"}}
+    )
+    eps: float = pydantic.Field(
+        0.5, json_schema_extra={"when": {"algorithm": ["dbscan"]}}
+    )
+    label: str = pydantic.Field(
+        "cluster",
+        min_length=1,
+        json_schema_extra={"when": {"algorithm": ["kmeans"], "unknown": [1]}},
+    )
+    shade: str = pydantic.Field(
+        "dark", json_schema_extra={"when": {"color": "green"}, "section": "More"}
+    )
+    inner: Inner = pydantic.Field(
+        default_factory=Inner, json_schema_extra={"when": {"algorithm": "dbscan"}}
+    )
+
+
+def test_conditional_fields_follow_their_control(qtbot):
+    form = pf.PydanticForm(Clustering, debounce_ms=0)
+    qtbot.addWidget(form)
+    form.show()
+    assert form.is_field_shown("n_clusters")
+    assert form.is_field_shown("label")  # "unknown" is not a field: ignored
+    assert not form.is_field_shown("eps")
+    assert not form.get_editor("eps").isVisibleTo(form)
+    assert not form.get_editor("inner").isVisibleTo(form)
+    assert not form.get_section("More").isVisibleTo(form)  # all its fields are hidden
+    form.get_editor("algorithm").set_value("dbscan")
+    assert form.get_editor("eps").isVisibleTo(form)
+    assert form.get_editor("inner").isVisibleTo(form)
+    assert not form.get_editor("n_clusters").isVisibleTo(form)
+    assert not form._labels["n_clusters"].isVisibleTo(form)
+    form.get_editor("color").set_value(Color.GREEN)  # Enum: compared by its value
+    assert form.is_field_shown("shade")
+    assert form.get_section("More").isVisibleTo(form)
+    # values load: conditions follow
+    form.set_raw_value({"algorithm": "kmeans"})
+    assert form.is_field_shown("n_clusters")
+    assert not form.is_field_shown("eps")
+
+
+def test_hiding_an_invalid_field_resets_it(qtbot):
+    form = pf.PydanticForm(Clustering, debounce_ms=0)
+    qtbot.addWidget(form)
+    errors = []
+    form.errors_changed.connect(errors.append)
+    form.set_raw_value({"algorithm": "dbscan", "label": ""})  # loading: no reset
+    assert form.get_raw_value()["label"] == ""
+    assert errors == []
+    form.set_raw_value({"algorithm": "kmeans"})
+    form.get_value()
+    assert "label" in form.get_errors()
+    form.get_editor("algorithm").set_value("dbscan")
+    assert not form.is_field_shown("label")
+    assert form.get_errors() == {}
+    assert form.get_raw_value()["label"] == "cluster"
+
+
+def test_hidden_required_field_error_shows_at_the_bottom(qtbot):
+    class Model(pydantic.BaseModel):
+        mode: Literal["a", "b"] = "a"
+        name: str = pydantic.Field(
+            min_length=1, title="Name", json_schema_extra={"when": {"mode": "a"}}
+        )
+
+    form = pf.PydanticForm(Model, debounce_ms=0)
+    qtbot.addWidget(form)
+    form.show()
+    form.get_editor("mode").set_value("b")
+    assert form.get_errors() == {"name": "Enter a value."}  # required: not reset
+    assert form._root_error.isVisible()
+    assert form._root_error.text() == "Name: Enter a value."
+    assert not form._error_labels["name"].isVisible()
+
+
+# --- list heights -----------------------------------------------------------------------
+
+
+def test_list_editors_grow_with_their_rows(qtbot):
+    class Two(enum.Enum):
+        A = 1
+        B = 2
+
+    many = enum.Enum("Many", {f"M{i}": i for i in range(30)})
+    short = pf.MultiChoiceEditor([(m.name, m) for m in Two])
+    longer = pf.MultiChoiceEditor([(m.name, m) for m in many][: pf.LIST_MAX_ROWS])
+    longest = pf.MultiChoiceEditor([(m.name, m) for m in many])
+    for widget in (short, longer, longest):
+        qtbot.addWidget(widget)
+    assert short.height() < longer.height() == longest.height()
+    assert short.height() >= 2 * short.sizeHintForRow(0)  # both rows, no scroll bar
+    lines = pf.StringListEditor(multiline=True)
+    qtbot.addWidget(lines)
+    lines.resize(300, lines.height())
+    low = lines.editor.height()
+    lines.set_value([str(i) for i in range(pf.LIST_MAX_ROWS)])
+    grown = lines.editor.height()
+    lines.set_value([str(i) for i in range(30)])
+    assert low < grown == lines.editor.height()
+
+
+def test_label_goes_above_a_list_in_a_narrow_form(qtbot):
+    form = pf.PydanticForm(Params, debounce_ms=0)
+    qtbot.addWidget(form)
+    form.show()
+    form.resize(800, 900)
+    qtbot.wait(10)
+    label, editor = form._labels["colors"], form.get_editor("colors")
+    assert label.y() == editor.parentWidget().y()
+    form.resize(220, 900)
+    qtbot.wait(10)
+    assert label.geometry().bottom() <= editor.parentWidget().y()
