@@ -1484,6 +1484,10 @@ and validates the input with the model. Install the <code>pydantic</code> extra
 <td>checkable list</td>
 </tr>
 <tr>
+<td><code>list[Model]</code> (simple fields)</td>
+<td>rows: one editor per field, "+ Add row", remove per row</td>
+</tr>
+<tr>
 <td><code>pathlib.Path</code></td>
 <td>file chooser button</td>
 </tr>
@@ -1508,7 +1512,8 @@ combo box), <code>choices</code> (flat list or JSON-serializable <code>[[value, 
 <code>none_text</code> (<code>specialValueText</code> for <code>int | None</code> spin boxes), <code>empty_as_none</code> (empty
 <code>list[str] | None</code> becomes <code>None</code>), <code>section</code> / <code>section_expanded</code> (collapsible group
 with a modified-count badge that auto-expands on non-default values or validation
-errors), <code>file_mode</code>, <code>mode</code>, <code>extensions</code>, <code>readonly</code>, <code>hidden</code>. App-specific editors
+errors), <code>file_mode</code>, <code>mode</code>, <code>extensions</code>, <code>readonly</code>, <code>hidden</code>, <code>when</code> (see below),
+<code>placeholder_format</code> (row cells, see below). App-specific editors
 (e.g. a column chooser) are passed as <code>widget_factories={"column": factory}</code> and
 selected with <code>json_schema_extra={"widget": "column"}</code>; a factory gets
 <code>(field_name, field_info, hints)</code> and returns a widget with <code>get_value()</code>,
@@ -1525,9 +1530,74 @@ with <code>N_()</code>). After a language change, <code>retranslate()</code> upd
 </span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="n">i18n</span><span class="o">.</span><span class="n">set_language</span><span class="p">(</span><span class="s2">"de"</span><span class="p">)</span>
 </span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="n">form</span><span class="o">.</span><span class="n">retranslate</span><span class="p">()</span>
 </span></code></pre></div>
+<p>List editors grow with their content: checkable lists and one-item-per-line text
+lists show 3 to 8 rows without a scroll bar of their own (a long list scrolls from 8
+rows on; <code>fit_rows(view, rows)</code> does the same for your own item views). In a narrow
+form, a field too wide for the space next to its label goes below the label.</p>
+<h3 id="rows-for-lists-of-models">Rows for lists of models</h3>
+<p>A <code>list[Model]</code> field whose model has only simple fields (<code>str</code>, <code>int</code>, <code>float</code>,
+<code>bool</code>, <code>Literal</code>, <code>Enum</code>, <code>str | None</code>) is edited as rows (<code>ModelListEditor</code>): a
+header with the field titles, one editor per field, a remove button per row and
+"+ Add row". A new list starts with <code>min_length</code> empty rows; those rows can't be
+removed. Cells use the same <code>widget_factories</code> as the form, so a factory for
+<code>"widget": "column"</code> also gives the column cells of each row; <code>get_cells("column")</code>
+returns them. The <code>placeholder_format</code> hint shows what an empty text cell stands for:</p>
+<div class="language-py highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="k">class</span><span class="w"> </span><span class="nc">Aggregation</span><span class="p">(</span><span class="n">pydantic</span><span class="o">.</span><span class="n">BaseModel</span><span class="p">):</span>
+</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>    <span class="n">column</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="n">pydantic</span><span class="o">.</span><span class="n">Field</span><span class="p">(</span><span class="n">title</span><span class="o">=</span><span class="s2">"Column"</span><span class="p">,</span> <span class="n">json_schema_extra</span><span class="o">=</span><span class="p">{</span><span class="s2">"widget"</span><span class="p">:</span> <span class="s2">"column"</span><span class="p">})</span>
+</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>    <span class="n">func</span><span class="p">:</span> <span class="n">Literal</span><span class="p">[</span><span class="s2">"sum"</span><span class="p">,</span> <span class="s2">"mean"</span><span class="p">,</span> <span class="s2">"max"</span><span class="p">]</span> <span class="o">=</span> <span class="n">pydantic</span><span class="o">.</span><span class="n">Field</span><span class="p">(</span><span class="s2">"sum"</span><span class="p">,</span> <span class="n">title</span><span class="o">=</span><span class="s2">"Function"</span><span class="p">)</span>
+</span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>    <span class="n">name</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="n">pydantic</span><span class="o">.</span><span class="n">Field</span><span class="p">(</span>
+</span><span id="__span-2-5"><a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>        <span class="kc">None</span><span class="p">,</span> <span class="n">title</span><span class="o">=</span><span class="s2">"Result name"</span><span class="p">,</span> <span class="n">json_schema_extra</span><span class="o">=</span><span class="p">{</span><span class="s2">"placeholder_format"</span><span class="p">:</span> <span class="s2">"</span><span class="si">{column}</span><span class="s2">_</span><span class="si">{func}</span><span class="s2">"</span><span class="p">}</span>
+</span><span id="__span-2-6"><a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>    <span class="p">)</span>
+</span><span id="__span-2-7"><a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>
+</span><span id="__span-2-8"><a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>
+</span><span id="__span-2-9"><a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a><span class="k">class</span><span class="w"> </span><span class="nc">GroupBy</span><span class="p">(</span><span class="n">pydantic</span><span class="o">.</span><span class="n">BaseModel</span><span class="p">):</span>
+</span><span id="__span-2-10"><a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a>    <span class="n">by</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="n">pydantic</span><span class="o">.</span><span class="n">Field</span><span class="p">(</span><span class="n">min_length</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+</span><span id="__span-2-11"><a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a>    <span class="n">aggregations</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="n">Aggregation</span><span class="p">]</span> <span class="o">=</span> <span class="n">pydantic</span><span class="o">.</span><span class="n">Field</span><span class="p">(</span><span class="n">min_length</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+</span><span id="__span-2-12"><a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a>
+</span><span id="__span-2-13"><a id="__codelineno-2-13" name="__codelineno-2-13" href="#__codelineno-2-13"></a>
+</span><span id="__span-2-14"><a id="__codelineno-2-14" name="__codelineno-2-14" href="#__codelineno-2-14"></a><span class="n">form</span> <span class="o">=</span> <span class="n">custom_widgets</span><span class="o">.</span><span class="n">PydanticForm</span><span class="p">(</span><span class="n">GroupBy</span><span class="p">,</span> <span class="n">widget_factories</span><span class="o">=</span><span class="p">{</span><span class="s2">"column"</span><span class="p">:</span> <span class="n">make_column_combo</span><span class="p">})</span>
+</span></code></pre></div>
+<h3 id="conditional-fields">Conditional fields</h3>
+<p><code>json_schema_extra={"when": {"algorithm": ["dbscan", "optics"]}}</code> shows the field only
+while <code>algorithm</code> holds one of these values (a single value works too; <code>Enum</code> members
+match their value). A section whose fields are all hidden is hidden too. When a choice
+hides a non-required field whose value is invalid, the field goes back to its default,
+so no invisible error keeps the form invalid; the error of a hidden required field
+shows at the bottom of the form, with the field's title.</p>
+<div class="language-py highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="k">class</span><span class="w"> </span><span class="nc">Cluster</span><span class="p">(</span><span class="n">pydantic</span><span class="o">.</span><span class="n">BaseModel</span><span class="p">):</span>
+</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>    <span class="n">algorithm</span><span class="p">:</span> <span class="n">Literal</span><span class="p">[</span><span class="s2">"kmeans"</span><span class="p">,</span> <span class="s2">"dbscan"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"kmeans"</span>
+</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>    <span class="n">n_clusters</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="n">pydantic</span><span class="o">.</span><span class="n">Field</span><span class="p">(</span><span class="mi">3</span><span class="p">,</span> <span class="n">ge</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span> <span class="n">json_schema_extra</span><span class="o">=</span><span class="p">{</span><span class="s2">"when"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"algorithm"</span><span class="p">:</span> <span class="s2">"kmeans"</span><span class="p">}})</span>
+</span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>    <span class="n">eps</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="n">pydantic</span><span class="o">.</span><span class="n">Field</span><span class="p">(</span><span class="mf">0.5</span><span class="p">,</span> <span class="n">gt</span><span class="o">=</span><span class="mi">0</span><span class="p">,</span> <span class="n">json_schema_extra</span><span class="o">=</span><span class="p">{</span><span class="s2">"when"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"algorithm"</span><span class="p">:</span> <span class="s2">"dbscan"</span><span class="p">}})</span>
+</span></code></pre></div>
+<h3 id="errors">Errors</h3>
 <p>Validation errors are shown below the field, model-level errors below the form.
 <code>get_value()</code> validates and returns the model (or <code>None</code>), <code>set_value()</code> takes a
 model instance or a dict.</p>
+<p>Errors are plain sentences instead of pydantic's messages: "Enter a whole number.",
+"Enter 1 or more.", "Choose a value.", "Add at least one row.", "Enter at most 3
+characters."; a row editor names the row ("Row 2: Enter a value."). Errors raised by
+your validators keep their text (without pydantic's "Value error, " prefix); error types
+without a text of their own keep pydantic's message. The texts are msgids passed
+through <code>translate</code> (<code>pydanticform.MESSAGES</code> lists them all for a message catalog).
+For own wordings, override <code>error_text()</code>; it gets the error, the field (also the
+field of a row cell) and its editor:</p>
+<div class="language-py highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">prettyqt.custom_widgets</span><span class="w"> </span><span class="kn">import</span> <span class="n">pydanticform</span>
+</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>
+</span><span id="__span-4-3"><a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>
+</span><span id="__span-4-4"><a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="k">class</span><span class="w"> </span><span class="nc">ParamsForm</span><span class="p">(</span><span class="n">custom_widgets</span><span class="o">.</span><span class="n">PydanticForm</span><span class="p">):</span>
+</span><span id="__span-4-5"><a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">error_text</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">error</span><span class="p">,</span> <span class="n">spec</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">editor</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+</span><span id="__span-4-6"><a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>        <span class="k">if</span> <span class="n">pydanticform</span><span class="o">.</span><span class="n">is_empty_error</span><span class="p">(</span><span class="n">error</span><span class="p">)</span> <span class="ow">and</span> <span class="n">spec</span> <span class="ow">and</span> <span class="n">spec</span><span class="o">.</span><span class="n">hints</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"widget"</span><span class="p">)</span> <span class="o">==</span> <span class="s2">"column"</span><span class="p">:</span>
+</span><span id="__span-4-7"><a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a>            <span class="k">return</span> <span class="n">_</span><span class="p">(</span><span class="s2">"Choose a column."</span><span class="p">)</span>  <span class="c1"># your gettext</span>
+</span><span id="__span-4-8"><a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a>        <span class="k">return</span> <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="n">error_text</span><span class="p">(</span><span class="n">error</span><span class="p">,</span> <span class="n">spec</span><span class="p">,</span> <span class="n">editor</span><span class="p">)</span>
+</span></code></pre></div>
+<p>A form for a new object should not greet the user with red text: with
+<code>defer_errors=True</code>, a field shows its error only once the user edited it.
+<code>get_errors()</code> still returns every error (so an OK / Apply button can stay disabled),
+<code>visible_errors()</code> the shown ones; <code>reveal_errors()</code> shows all of them (call it when the
+user presses OK on an invalid form). Rows just added by "+ Add row" keep their errors
+quiet until a cell of the row is edited or <code>reveal_errors()</code> is called, also without
+<code>defer_errors</code>. <code>field_edited(name)</code> is emitted on every user edit, with the field's
+name.</p>
 <p><code>custom_widgets.PydanticDialog(model)</code> wraps the form with OK / Cancel; OK is
 enabled only while the input is valid.
 <code>PydanticDialog.get_model_instance(FillParams)</code> runs it modally.
@@ -1536,24 +1606,24 @@ It takes <code>translate</code> as well (also applied to the window title) and h
 <h2 id="code-editor">Code editor</h2>
 <p><code>custom_widgets.CodeEditor</code> is a plain text editor with line numbers and Pygments
 syntax highlighting (<code>language="python"</code> by default):</p>
-<div class="language-py highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="n">editor</span> <span class="o">=</span> <span class="n">custom_widgets</span><span class="o">.</span><span class="n">CodeEditor</span><span class="p">()</span>
-</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="n">editor</span><span class="o">.</span><span class="n">set_text</span><span class="p">(</span><span class="n">code</span><span class="p">)</span>  <span class="c1"># keeps cursor / scroll position, undoable</span>
-</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="n">editor</span><span class="o">.</span><span class="n">add_line_marker</span><span class="p">(</span><span class="mi">3</span><span class="p">,</span> <span class="s2">"SyntaxError: invalid syntax"</span><span class="p">)</span>  <span class="c1"># kind: error / warning / info</span>
-</span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="n">editor</span><span class="o">.</span><span class="n">set_line_markers</span><span class="p">({</span><span class="mi">1</span><span class="p">:</span> <span class="s2">"unused import"</span><span class="p">},</span> <span class="n">kind</span><span class="o">=</span><span class="s2">"warning"</span><span class="p">)</span>  <span class="c1"># replace all markers</span>
-</span><span id="__span-2-5"><a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="n">editor</span><span class="o">.</span><span class="n">clear_line_markers</span><span class="p">()</span>
-</span><span id="__span-2-6"><a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="n">editor</span><span class="o">.</span><span class="n">set_read_only</span><span class="p">()</span>
+<div class="language-py highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="n">editor</span> <span class="o">=</span> <span class="n">custom_widgets</span><span class="o">.</span><span class="n">CodeEditor</span><span class="p">()</span>
+</span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="n">editor</span><span class="o">.</span><span class="n">set_text</span><span class="p">(</span><span class="n">code</span><span class="p">)</span>  <span class="c1"># keeps cursor / scroll position, undoable</span>
+</span><span id="__span-5-3"><a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="n">editor</span><span class="o">.</span><span class="n">add_line_marker</span><span class="p">(</span><span class="mi">3</span><span class="p">,</span> <span class="s2">"SyntaxError: invalid syntax"</span><span class="p">)</span>  <span class="c1"># kind: error / warning / info</span>
+</span><span id="__span-5-4"><a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="n">editor</span><span class="o">.</span><span class="n">set_line_markers</span><span class="p">({</span><span class="mi">1</span><span class="p">:</span> <span class="s2">"unused import"</span><span class="p">},</span> <span class="n">kind</span><span class="o">=</span><span class="s2">"warning"</span><span class="p">)</span>  <span class="c1"># replace all markers</span>
+</span><span id="__span-5-5"><a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="n">editor</span><span class="o">.</span><span class="n">clear_line_markers</span><span class="p">()</span>
+</span><span id="__span-5-6"><a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="n">editor</span><span class="o">.</span><span class="n">set_read_only</span><span class="p">()</span>
 </span></code></pre></div>
 <p>Marked lines are tinted; hovering them (or their line number) shows the messages.</p>
 <h2 id="command-palette">Command palette</h2>
 <p><code>custom_widgets.CommandPalette</code> is a frameless popup with a fuzzy-filtered list of
 <code>QAction</code>s (Enter triggers the selected one, Escape closes it):</p>
-<div class="language-py highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="n">palette</span> <span class="o">=</span> <span class="n">custom_widgets</span><span class="o">.</span><span class="n">CommandPalette</span><span class="p">()</span>
-</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="n">palette</span><span class="o">.</span><span class="n">install_to</span><span class="p">(</span><span class="n">window</span><span class="p">)</span>
-</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="n">window</span><span class="o">.</span><span class="n">add_shortcut</span><span class="p">(</span><span class="s2">"Ctrl+Shift+P"</span><span class="p">,</span> <span class="n">palette</span><span class="o">.</span><span class="n">show</span><span class="p">)</span>
-</span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="n">palette</span><span class="o">.</span><span class="n">add_actions</span><span class="p">(</span><span class="n">actions</span><span class="p">)</span>  <span class="c1"># append</span>
-</span><span id="__span-3-5"><a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="n">palette</span><span class="o">.</span><span class="n">set_actions</span><span class="p">(</span><span class="n">other_actions</span><span class="p">)</span>  <span class="c1"># replace all (e.g. after the registry changed)</span>
-</span><span id="__span-3-6"><a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="n">palette</span><span class="o">.</span><span class="n">clear</span><span class="p">()</span>
-</span><span id="__span-3-7"><a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="n">palette</span><span class="o">.</span><span class="n">get_actions</span><span class="p">()</span>
+<div class="language-py highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="n">palette</span> <span class="o">=</span> <span class="n">custom_widgets</span><span class="o">.</span><span class="n">CommandPalette</span><span class="p">()</span>
+</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="n">palette</span><span class="o">.</span><span class="n">install_to</span><span class="p">(</span><span class="n">window</span><span class="p">)</span>
+</span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="n">window</span><span class="o">.</span><span class="n">add_shortcut</span><span class="p">(</span><span class="s2">"Ctrl+Shift+P"</span><span class="p">,</span> <span class="n">palette</span><span class="o">.</span><span class="n">show</span><span class="p">)</span>
+</span><span id="__span-6-4"><a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="n">palette</span><span class="o">.</span><span class="n">add_actions</span><span class="p">(</span><span class="n">actions</span><span class="p">)</span>  <span class="c1"># append</span>
+</span><span id="__span-6-5"><a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="n">palette</span><span class="o">.</span><span class="n">set_actions</span><span class="p">(</span><span class="n">other_actions</span><span class="p">)</span>  <span class="c1"># replace all (e.g. after the registry changed)</span>
+</span><span id="__span-6-6"><a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="n">palette</span><span class="o">.</span><span class="n">clear</span><span class="p">()</span>
+</span><span id="__span-6-7"><a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="n">palette</span><span class="o">.</span><span class="n">get_actions</span><span class="p">()</span>
 </span></code></pre></div>
 <p>Action texts are read when the list is shown; after re-texting actions (language
 change), call <code>set_actions(palette.get_actions())</code> to refresh the list.</p>
