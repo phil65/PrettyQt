@@ -8,7 +8,7 @@ from prettyqt.custom_widgets.chat.chatentries import small_font
 from prettyqt.custom_widgets.chat.chatinput import ChatInput
 from prettyqt.custom_widgets.chat.chatview import ChatView
 from prettyqt.custom_widgets.chat.markdownrenderer import blend
-from prettyqt.qt import QtCore, QtWidgets
+from prettyqt.qt import QtCore, QtGui, QtWidgets
 
 
 if TYPE_CHECKING:
@@ -149,6 +149,8 @@ class ChatWidget(widgets.Widget):
         assert layout is not None
         while (item := layout.takeAt(0)) is not None:
             if widget := item.widget():
+                widget.hide()
+                widget.setParent(None)  # gone from findChildren at once
                 widget.deleteLater()
         texts = list(suggestions)
         for i, text in enumerate(texts):
@@ -169,17 +171,23 @@ class ChatWidget(widgets.Widget):
         self.input.setFocus()
         self.suggestion_activated.emit(text)
 
+    def _update_footer_color(self):
+        palette = QtGui.QPalette(self.palette())  # derived from ours: no compounding
+        role = palette.ColorRole
+        muted = blend(palette.color(role.Window), palette.color(role.WindowText), 0.6)
+        palette.setColor(role.WindowText, muted)
+        self.footer_label.setPalette(palette)
+
+    def changeEvent(self, event: QtCore.QEvent):
+        super().changeEvent(event)
+        if event.type() == QtCore.QEvent.Type.PaletteChange:
+            self._update_footer_color()
+
     def set_footer_text(self, text: str):
         """Small text below the input (e.g. token usage; "" hides it)."""
         self.footer_label.setText(text)
         self.footer_label.setVisible(bool(text))
-        palette = self.footer_label.palette()
-        base = palette.color(palette.ColorRole.Window)
-        palette.setColor(
-            palette.ColorRole.WindowText,
-            blend(base, palette.color(palette.ColorRole.WindowText), 0.6),
-        )
-        self.footer_label.setPalette(palette)
+        self._update_footer_color()
         self.footer_label.setFont(small_font(self.font()))
 
     def is_busy(self) -> bool:

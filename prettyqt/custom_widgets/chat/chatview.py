@@ -215,7 +215,13 @@ class _Column(QtWidgets.QWidget):
         else:
             total = 0
         if self.height() != total or self.width() != self._width:
-            self.resize(self._width, total)
+            # a shrinking column clamps the scroll value: not a scroll by the user
+            adjusting = self._view._adjusting
+            self._view._adjusting = True
+            try:
+                self.resize(self._width, total)
+            finally:
+                self._view._adjusting = adjusting
 
     def _measure_idle(self):
         width = self.content_width()
@@ -468,12 +474,40 @@ class ChatView(widgets.ScrollArea):
         if append_output:
             card.append_output(append_output)
 
-    def upsert_tool_call(self, id: str, title: str | None = None, **fields: Any) -> str:  # noqa: A002
-        """Add the tool call if it is new, else update it (for incremental updates)."""
-        if id in self._entries:
-            self.update_tool_call(id, title=title, **fields)
-        else:
-            self.add_tool_call(title or "", id, **fields)
+    def upsert_tool_call(
+        self,
+        id: str,  # noqa: A002
+        title: str | None = None,
+        *,
+        kind: str | None = None,
+        status: str | None = None,
+        input: str | None = None,  # noqa: A002
+        output: str | None = None,
+        append_output: str | None = None,
+        diff: str | None = None,
+        locations: Iterable[LocationSpec] | None = None,
+        expanded: bool | None = None,
+    ) -> str:
+        """Add the tool call if it is new, else update it (None: leave unchanged).
+
+        For incremental protocol updates (e.g. ACP's tool_call_update).
+        """
+        if id not in self._entries:
+            self.add_tool_call(title or "", id, kind=kind, status=status or "pending")
+            title = None
+        self.update_tool_call(
+            id,
+            title=title,
+            kind=kind,
+            status=status,
+            input=input,
+            output=output,
+            append_output=append_output,
+            diff=diff,
+            locations=locations,
+        )
+        if expanded is not None:
+            self._get(id, ToolCallCard).set_expanded(expanded)
         return id
 
     def set_plan(

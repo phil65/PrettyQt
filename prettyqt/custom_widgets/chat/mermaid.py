@@ -7,17 +7,23 @@ then the messages using it render again (`ready`). Images are cached by source,
 theme and scale. A code fence still open (a message streaming) is not rendered.
 """
 
-import atexit
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 import functools
 import hashlib
 import importlib.util
 import json
 import logging
-from typing import Any
+import threading
+from typing import TYPE_CHECKING
+import weakref
 
 from prettyqt import core
 from prettyqt.qt import QtCore, QtGui
+
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 logger = logging.getLogger(__name__)
@@ -41,8 +47,9 @@ def options_json(theme: str) -> str:
     return json.dumps({"version": 4, "site_config": config})
 
 
-_thread_state: dict[str, Any] = {}
-atexit.register(_thread_state.clear)  # free merman while its module still exists
+_local = threading.local()
+"""One merman instance per thread (freed when its thread ends)."""
+MAX_IMAGES = 64
 
 
 def render_png(source: str, theme: str, scale: float = SCALE) -> bytes:
@@ -50,9 +57,9 @@ def render_png(source: str, theme: str, scale: float = SCALE) -> bytes:
     import merman
     import resvg_py
 
-    if "merman" not in _thread_state:  # one instance, used by the worker thread only
-        _thread_state["merman"] = merman.Merman()
-    svg = _thread_state["merman"].render_svg(source, options_json(theme))
+    if (renderer := getattr(_local, "merman", None)) is None:
+        renderer = _local.merman = merman.Merman()
+    svg = renderer.render_svg(source, options_json(theme))
     return bytes(resvg_py.svg_to_bytes(svg_string=svg, zoom=scale))
 
 
@@ -71,9 +78,14 @@ class MermaidCache(core.Object):
     def __init__(self, parent: QtCore.QObject | None = None):
         super().__init__(parent)
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mermaid")
-        self._images: dict[str, QtGui.QImage] = {}
+        self._images: OrderedDict[str, QtGui.QImage] = OrderedDict()
         self._errors: dict[str, str] = {}
         self._pending: set[str] = set()
+        self._listeners: dict[str, list[weakref.WeakMethod]] = {}
+        self._closing = False
+        app = QtCore.QCoreApplication.instance()
+        if app is not None:
+            app.aboutToQuit.connect(self.shutdown)
         self._finished.connect(self._on_finished)
         self.render_count = 0
         """Number of diagrams rendered (tests)."""
@@ -90,11 +102,25 @@ class MermaidCache(core.Object):
         url = self.url_for(source, theme, scale)
         if url in self._images or url in self._errors or url in self._pending:
             return url
+        if self._closing:
+            return url
         self._pending.add(url)
         self._executor.submit(self._work, url, source, theme, scale)
         return url
 
+    def add_listener(self, url: str, callback: Callable[[str], object]):
+        """Call callback (a bound method, held weakly) once url is ready."""
+        listeners = self._listeners.setdefault(url, [])
+        listeners.append(weakref.WeakMethod(callback))
+
+    def shutdown(self):
+        """Stop the worker (pending diagrams are dropped)."""
+        self._closing = True
+        self._executor.shutdown(wait=False, cancel_futures=True)
+
     def _work(self, url: str, source: str, theme: str, scale: float):
+        if self._closing:
+            return
         try:
             png = render_png(source, theme, scale)
         except Exception as error:  # noqa: BLE001  # a diagram error is shown, not raised
@@ -106,14 +132,24 @@ class MermaidCache(core.Object):
         self._pending.discard(url)
         self.render_count += 1
         if png is not None:
-            image = QtGui.QImage.fromData(png)
-            self._images[url] = image
+            self._images[url] = QtGui.QImage.fromData(png)
+            while len(self._images) > MAX_IMAGES:
+                self._images.popitem(last=False)
         else:
             self._errors[url] = error or "unknown error"
         self.ready.emit(url)
+        for ref in self._listeners.pop(url, []):
+            if (callback := ref()) is None:
+                continue
+            try:
+                callback(url)
+            except RuntimeError:  # its widget was deleted meanwhile
+                logger.debug("listener of %s is gone", url)
 
     def get_image(self, url: str) -> QtGui.QImage | None:
-        return self._images.get(url)
+        if (image := self._images.get(url)) is not None:
+            self._images.move_to_end(url)
+        return image
 
     def get_error(self, url: str) -> str | None:
         return self._errors.get(url)

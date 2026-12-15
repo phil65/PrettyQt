@@ -620,3 +620,109 @@ def test_mermaid_diagram(qtbot):
     assert not image.isNull()
     assert "Mermaid:" in browser.toPlainText()  # the broken one shows its error
     assert browser.get_code_blocks() == [source, "not a diagram"]
+
+
+# --- review regressions -------------------------------------------------------------
+
+
+def test_upsert_tool_call_fields(qtbot):
+    view = make_view(qtbot)
+    view.upsert_tool_call("c1", "Edit", diff="@@ -1 +1 @@\n-a\n+b", expanded=True)
+    card = view.get_widget("c1")
+    assert card.get_status() == "pending"
+    assert card.get_diff().endswith("+b")
+    assert card.is_expanded()
+    view.upsert_tool_call("c2", "Run", append_output="line\n", status="in_progress")
+    view.upsert_tool_call("c2", append_output="more\n", expanded=False)
+    assert view.get_widget("c2").get_output() == "line\nmore\n"
+    assert view.get_widget("c2").get_title() == "Run"
+
+
+def test_tool_card_initial_state(qtbot):
+    view = make_view(qtbot)
+    empty = view.get_widget(view.add_tool_call("Ping"))
+    assert not empty.toggle.isEnabled()  # nothing to show
+    opened = view.get_widget(view.add_tool_call("Read", input="{}", expanded=True))
+    assert opened.toggle.arrowType() == QtCore.Qt.ArrowType.DownArrow
+    assert opened.input_text.isVisibleTo(opened)
+    assert not opened.output_text.isVisibleTo(opened)
+    assert not opened.diff_text.isVisibleTo(opened)
+
+
+def test_shrinking_above_keeps_scrolled_up(qtbot):
+    view = make_view(qtbot, width=400, height=300)
+    tall = view.add_tool_call(
+        "tall", output="\n".join(map(str, range(12))), expanded=True
+    )
+    fill(view, 40)
+    view.flush()
+    view.scroll_to(view.get_ids()[20])
+    assert not view.is_following()
+    view.get_widget(tall).set_expanded(False)
+    view.flush()
+    assert not view.is_following()
+    assert view.jump_button.isVisible()
+
+
+def test_suggestions_replace_at_once(qtbot):
+    widget = ChatWidget()
+    qtbot.addWidget(widget)
+    widget.set_suggestions(["A", "B"])
+    widget.set_suggestions(["C"])
+    assert widget.get_suggestions() == ["C"]
+
+
+def test_footer_color_does_not_fade(qtbot):
+    widget = ChatWidget()
+    qtbot.addWidget(widget)
+    role = QtGui.QPalette.ColorRole.WindowText
+    widget.set_footer_text("1k")
+    first = widget.footer_label.palette().color(role)
+    for i in range(10):
+        widget.set_footer_text(f"{i}k")
+    assert widget.footer_label.palette().color(role) == first
+
+
+def test_plan_markdown_while_hidden(qtbot):
+    view = ChatView()
+    qtbot.addWidget(view)
+    view.set_plan(["a", "b"])
+    view.set_plan(markdown="1. Inspect\n2. Fix")  # never shown
+    assert "1. Inspect" in view.to_markdown()
+    card = view.get_widget("plan")
+    assert card.findChild(QtWidgets.QLabel, "chat_plan_item_1") is None or not (
+        card.findChild(QtWidgets.QLabel, "chat_plan_item_1").isVisibleTo(card)
+    )
+
+
+def test_no_local_files_loaded(qtbot, tmp_path):
+    view = make_view(qtbot)
+    image = QtGui.QImage(10, 10, QtGui.QImage.Format.Format_RGB32)
+    path = tmp_path / "secret.png"
+    image.save(str(path))
+    msg = view.add_message("assistant", f"![x]({path}) ![y](secret.png)")
+    browser = view.get_widget(msg).browser
+    kind = QtGui.QTextDocument.ResourceType.ImageResource.value
+    assert browser.loadResource(kind, QtCore.QUrl(str(path))) is None
+    assert browser.loadResource(kind, QtCore.QUrl("secret.png")) is None
+
+
+def test_browser_margins_in_height(qapp):
+    browser = chat.MessageBrowser()
+    browser.set_message_text("word " * 50)
+    plain = browser.heightForWidth(300)
+    browser.setContentsMargins(18, 0, 0, 4)
+    browser.render()
+    assert browser.heightForWidth(300) >= plain + 4
+
+
+def test_thinking_text_not_clipped(qtbot):
+    view = make_view(qtbot, width=300)
+    thinking = view.add_thinking("line of reasoning " * 30)
+    view.finish(thinking)
+    block = view.get_widget(thinking)
+    block.set_expanded(True)
+    view.flush()
+    browser = block.browser
+    assert browser.height() >= browser.heightForWidth(browser.width())
+    assert browser.document().textWidth() == browser.viewport().width()

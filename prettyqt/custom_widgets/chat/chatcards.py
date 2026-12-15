@@ -358,9 +358,8 @@ class ToolCallCard(ChatEntry):
             self.diff_text,
         ):
             body_layout.addWidget(widget)
-        self.body.setVisible(expanded)
+        self.body.setVisible(False)
         layout.addWidget(self.body)
-        self.toggle.setChecked(expanded)
         self.toggle.toggled.connect(self.set_expanded)
         self._status = "running"
         self._kind: str | None = None
@@ -368,8 +367,11 @@ class ToolCallCard(ChatEntry):
         self.set_kind(kind)
         self.input_text.set_content(input)
         self.output_text.set_content(output)
+        self._update_sections()
         self.set_locations(locations)
         self.set_status(status)
+        if expanded:
+            self.set_expanded(True)
 
     def __repr__(self):
         return f"{type(self).__name__}({self.entry_id!r}, {self.get_title()!r})"
@@ -845,6 +847,7 @@ class PlanCard(ChatEntry):
         self.browser.setVisible(False)
         layout.addWidget(self.browser)
         self.items: list[PlanItem] = []
+        self._markdown_mode = False
         self._rows: list[tuple[StatusIcon, QtWidgets.QLabel]] = []
         if markdown is not None:
             self.set_markdown(markdown)
@@ -860,11 +863,13 @@ class PlanCard(ChatEntry):
     def set_items(self, items: Iterable[PlanItemSpec]):
         """Show items as a checklist (replaces the previous content)."""
         self.items = [to_plan_item(i) for i in items]
+        self._markdown_mode = False
         self.browser.setVisible(False)
         while len(self._rows) > len(self.items):
-            icon, label = self._rows.pop()
-            icon.deleteLater()
-            label.deleteLater()
+            for widget in self._rows.pop():
+                self._items_layout.removeWidget(widget)
+                widget.hide()
+                widget.deleteLater()
         while len(self._rows) < len(self.items):
             icon = StatusIcon(self, size=14)
             label = QtWidgets.QLabel(self)
@@ -900,6 +905,7 @@ class PlanCard(ChatEntry):
         self.set_items([])
         self.progress_label.setText("")
         self.browser.set_message_text(text)
+        self._markdown_mode = True
         self.browser.setVisible(True)
         self.updateGeometry()
 
@@ -916,7 +922,7 @@ class PlanCard(ChatEntry):
 
     def to_markdown(self) -> str:
         marks = {"completed": "[x]", "cancelled": "[-]"}
-        if self.browser.isVisible():
+        if self._markdown_mode:
             return f"**{self.title_label.text()}**\n\n{self.browser.get_message_text()}"
         lines = [f"- {marks.get(i.status, '[ ]')} {i.content}" for i in self.items]
         return f"**{self.title_label.text()}**\n\n" + "\n".join(lines)

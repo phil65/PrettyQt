@@ -132,7 +132,6 @@ class MessageBrowser(QtWidgets.QTextBrowser):
         self._setting_palette = False
         self._images: dict[str, QtGui.QImage] = {}
         self._pending_images: set[str] = set()
-        self._waiting_for_images = False
         self.render_count = 0
         """Number of renders so far (tests, profiling)."""
         self.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
@@ -203,17 +202,16 @@ class MessageBrowser(QtWidgets.QTextBrowser):
 
     def _on_image_ready(self, url: str):
         if url in self._pending_images:
+            self._pending_images.discard(url)
             self.render()
 
     def loadResource(self, type: int, name: QtCore.QUrl) -> object:  # noqa: A002
         url = name.toString()
         if url in self._images:
             return self._images[url]
-        if url.startswith("mermaid:") and (image := mermaid.get_image(url)) is not None:
-            return image
-        if name.scheme() in ("http", "https", "file", "ftp"):
-            return None  # never load anything from outside
-        return super().loadResource(type, name)
+        if url.startswith("mermaid:"):
+            return mermaid.get_image(url)
+        return None  # never load anything else (remote or local files)
 
     def get_code_blocks(self) -> list[str]:
         """The text of the code blocks of the rendered Markdown."""
@@ -247,9 +245,8 @@ class MessageBrowser(QtWidgets.QTextBrowser):
             self._code_blocks = renderer.render(doc, self._text, self.theme())
             pending = doc.property(PENDING_PROPERTY) or []
             self._pending_images = set(pending)
-            if pending and not self._waiting_for_images:
-                mermaid.get_cache().ready.connect(self._on_image_ready)
-                self._waiting_for_images = True
+            for url in pending:  # weakly: a deleted message is not called back
+                mermaid.get_cache().add_listener(url, self._on_image_ready)
         else:
             self._code_blocks = []
             doc.setPlainText(self._text)
@@ -264,12 +261,14 @@ class MessageBrowser(QtWidgets.QTextBrowser):
     def heightForWidth(self, width: int) -> int:
         if (height := self._hfw_cache.get(width)) is not None:
             return height
+        margins = self.contentsMargins()
+        text_width = max(width - margins.left() - margins.right(), 1)
         doc = self.document()
-        if doc.textWidth() != width:
-            doc.setTextWidth(width)
+        if doc.textWidth() != text_width:
+            doc.setTextWidth(text_width)
         size = doc.size()
-        height = math.ceil(size.height())
-        if size.width() > width + 1:  # a wide table: room for the scroll bar
+        height = math.ceil(size.height()) + margins.top() + margins.bottom()
+        if size.width() > text_width + 1:  # a wide table: room for the scroll bar
             style = self.style()
             height += style.pixelMetric(QtWidgets.QStyle.PixelMetric.PM_ScrollBarExtent)
         self._hfw_cache[width] = height
@@ -636,11 +635,16 @@ class ThinkingBlock(ChatEntry):
         row.addWidget(self.header, 0, QtCore.Qt.AlignmentFlag.AlignLeft)
         row.addWidget(self.preview, 1)
         layout.addLayout(row)
-        self.browser = MessageBrowser(self, renderer=renderer)
+        # indented by a container: Qt resets the margins of a shown scroll area
+        self.body = QtWidgets.QWidget(self)
+        self.body.setObjectName("chat_thinking_body")
+        body_layout = QtWidgets.QVBoxLayout(self.body)
+        body_layout.setContentsMargins(18, 0, 0, 4)
+        self.browser = MessageBrowser(self.body, renderer=renderer)
         self.browser.setObjectName("chat_thinking_text")
-        self.browser.setContentsMargins(18, 0, 0, 4)
-        self.browser.setVisible(expanded)
-        layout.addWidget(self.browser)
+        body_layout.addWidget(self.browser)
+        self.body.setVisible(expanded)
+        layout.addWidget(self.body)
         self.header.setChecked(expanded)
         self.header.toggled.connect(self.set_expanded)
         self._update_colors()
@@ -662,7 +666,7 @@ class ThinkingBlock(ChatEntry):
         if self.header.isChecked() != expanded:
             self.header.setChecked(expanded)  # calls back here
             return
-        self.browser.setVisible(expanded)
+        self.body.setVisible(expanded)
         self.preview.setVisible(not expanded and self.streaming)
         self.updateGeometry()
         self.toggled.emit(expanded)
