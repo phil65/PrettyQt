@@ -58,6 +58,18 @@
         <loc>https://phil65.github.io/PrettyQt/Additional%20modules/custom_widgets/BrushEdit/</loc>
       </url>
       <url>
+        <loc>https://phil65.github.io/PrettyQt/Additional%20modules/custom_widgets/ChatCard/</loc>
+      </url>
+      <url>
+        <loc>https://phil65.github.io/PrettyQt/Additional%20modules/custom_widgets/ChatInput/</loc>
+      </url>
+      <url>
+        <loc>https://phil65.github.io/PrettyQt/Additional%20modules/custom_widgets/ChatView/</loc>
+      </url>
+      <url>
+        <loc>https://phil65.github.io/PrettyQt/Additional%20modules/custom_widgets/ChatWidget/</loc>
+      </url>
+      <url>
         <loc>https://phil65.github.io/PrettyQt/Additional%20modules/custom_widgets/ClickableLabel/</loc>
       </url>
       <url>
@@ -274,7 +286,13 @@
         <loc>https://phil65.github.io/PrettyQt/Additional%20modules/custom_widgets/SubsequenceCompleter/</loc>
       </url>
       <url>
+        <loc>https://phil65.github.io/PrettyQt/Additional%20modules/custom_widgets/ThinkingBlock/</loc>
+      </url>
+      <url>
         <loc>https://phil65.github.io/PrettyQt/Additional%20modules/custom_widgets/Timeline/</loc>
+      </url>
+      <url>
+        <loc>https://phil65.github.io/PrettyQt/Additional%20modules/custom_widgets/ToolCallCard/</loc>
       </url>
       <url>
         <loc>https://phil65.github.io/PrettyQt/Additional%20modules/custom_widgets/UrlLineEdit/</loc>
