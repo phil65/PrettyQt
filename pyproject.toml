@@ -63,15 +63,20 @@ hook-dirs = "prettyqt.__pyinstaller:get_hook_dirs"
 
 [project.optional-dependencies]
 addons = [
+  "comrak>=0.0.16",
   "fsspec",
   "ipython",
   "lxml",
+  "merman>=0.12.4",
   "numpy",
   "orjson",
   "pillow",
   "pydantic>=2.11",
   "qtconsole",
+  "resvg-py",
 ]
+markdown = ["comrak>=0.0.16"]  # chat widgets: fast GFM rendering (else Qt's md4c)
+mermaid = ["comrak>=0.0.16", "merman>=0.12.4", "resvg-py"]  # chat: ```mermaid diagrams
 pydantic = ["pydantic>=2.11"]
 pyqt6 = ["PyQt6", "PyQt6-Charts", "PyQt6-Pdf", "PyQt6-WebEngine", "PyQt6-QScintilla"]
 pyside6 = ["pyside6", "PySide6-Addons"]

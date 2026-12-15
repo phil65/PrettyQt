@@ -126,3 +126,65 @@ tree.blocked_item_activated.connect(show_reason)  # item id, reason
 tree.set_disabled_reasons({"undo": "Nothing to undo"})
 tree.set_matcher(custom_widgets.FuzzyMatcher())   # characters in order, like CommandPalette
 ```
+
+
+## Chat
+
+`custom_widgets.ChatWidget` is a conversation view (`ChatView`) above a prompt field
+(`ChatInput`), for agent and assistant UIs. It knows no agent framework or model: a
+backend feeds it through ids. Messages are Markdown (GitHub flavour: tables, task lists,
+fenced code with Pygments highlighting and a "Copy" link per block), streamed text is
+rendered at most ~25 times a second, links never navigate inside the view
+(`link_activated`). Tool calls, thinking blocks, plans, permission requests and any
+widget (e.g. Apply / Discard) are native cards between the messages.
+
+```py
+from prettyqt.custom_widgets import ChatCard, ChatWidget
+
+chat = ChatWidget()
+chat.submitted.connect(on_prompt)          # Enter sends, Shift+Enter: new line
+chat.stop_requested.connect(cancel)        # the Send button is Stop while busy
+view = chat.view
+view.add_message("user", "Clean up the data")
+chat.set_state("running")
+msg = view.add_message("assistant")
+view.append_text(msg, "Here is **what I found**…")   # streaming
+view.finish(msg)
+call = view.add_tool_call("Read sales.csv", kind="read", locations=["/data/sales.csv"])
+view.update_tool_call(call, status="completed", output="3 rows")
+view.set_plan([("Read the file", "completed"), ("Propose a step", "in_progress")])
+request = view.add_permission_request(
+    "Run clean.py?", [("once", "Allow once", "allow_once"), ("no", "Reject", "reject_once")]
+)
+view.permission_selected.connect(answer)   # (request id, option id)
+card = ChatCard("Apply the cleaning step?", "Drops **3** rows")
+card.add_action("Apply", apply, primary=True)
+card.add_action("Discard", lambda: card.set_resolved("Discarded"))
+view.add_card(card)
+chat.set_state("idle")
+```
+
+Demo: `python -m prettyqt.custom_widgets.chat`.
+
+- Markdown: with the extra `markdown` (comrak, Rust) the text becomes HTML, styled by a
+  palette-derived style sheet; without it Qt's own parser (md4c) is used and the document
+  is styled afterwards. An unclosed code fence (while streaming) is shown as code.
+- Mermaid: with the extra `mermaid` (merman + resvg-py), ```` ```mermaid ```` fences become
+  diagrams once the fence is closed, rendered on a worker thread (the source is shown
+  until then) and cached.
+- The view follows new content while it is scrolled to the bottom; when the user scrolled
+  up it keeps its place and shows "Jump to latest". After a width change only the visible
+  entries are measured at once, the rest in idle passes, so long conversations resize
+  fast.
+- The entries map to the Agent Client Protocol's session updates: `append_text(id, chunk,
+  role=...)` creates a message on its first chunk, `upsert_message` / `upsert_tool_call`
+  take whole-message and tool call updates, `set_plan`, `add_permission_request`,
+  `add_image` / `add_resource_link` (content blocks), `ChatWidget.set_state` (running /
+  idle / requires_action), `set_commands` (slash commands), `set_suggestions`,
+  `set_footer_text` (usage) and `set_title`.
+
+<figure markdown>
+  ![Image title](../../images/chatwidget_light.png)
+  ![Image title](../../images/chatwidget_dark.png)
+  <figcaption>ChatWidget in a side dock, in a light and a dark palette</figcaption>
+</figure>

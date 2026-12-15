@@ -62,11 +62,18 @@ class MkNodesModel(itemmodels.TreeModel):
             case self.Roles.MarkdownRole, _:
                 return node.to_markdown()
 
+    @staticmethod
+    def _children(node) -> list:
+        # mknodes 6 has get_children() instead of the children attribute
+        if (getter := getattr(node, "get_children", None)) is not None:
+            return list(getter())
+        return list(getattr(node, "children", []))
+
     def _fetch_object_children(self, item) -> list[MkNodesModel.TreeItem]:
-        return [self.TreeItem(i) for i in item.obj.children]
+        return [self.TreeItem(i) for i in self._children(item.obj)]
 
     def _has_children(self, item) -> bool:
-        return len(item.obj.children) > 0
+        return len(self._children(item.obj)) > 0
 
 
 if __name__ == "__main__":
