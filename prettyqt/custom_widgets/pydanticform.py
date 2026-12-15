@@ -449,7 +449,11 @@ def _is_simple_cell(spec: FieldSpec) -> bool:
     """A field a row cell can edit; only plain text cells can be empty (`str | None`)."""
     annotation = spec.annotation
     if spec.optional:
-        return annotation is str and not spec.info.examples
+        return (
+            annotation is str
+            and not spec.info.examples
+            and _parse_choice_hints(spec.hints) is None
+        )
     return (
         annotation in (str, int, float, bool)
         or get_origin(annotation) is Literal
@@ -466,7 +470,7 @@ def simple_item_model(annotation: Any) -> type[pydantic.BaseModel] | None:
     annotation = _strip_annotation(annotation)
     if get_origin(annotation) is not list or not (args := get_args(annotation)):
         return None
-    item = _strip_annotation(args[0])
+    item, _ = _unwrap_annotated(args[0])  # `Model | None` items: no rows (no None row)
     if not _is_model(item):
         return None
     specs = [resolve_field(name, info) for name, info in item.model_fields.items()]
@@ -937,7 +941,8 @@ class ModelListEditor(widgets.Widget):
         self._update_removers()
 
     def _tr(self, text: str) -> str:
-        return self._translate(text) if self._translate is not None else text
+        # gettext("") returns the catalog's header: never translate an empty text
+        return self._translate(text) if self._translate is not None and text else text
 
     # --- value ------------------------------------------------------------
 
@@ -992,6 +997,7 @@ class ModelListEditor(widgets.Widget):
         self.value_changed.emit(self.get_value())
 
     def _take_row(self, index: int):
+        index = range(len(self._rows))[index]  # negative: from the end
         row = self._rows.pop(index)
         del self._fresh[index]
         remover = self._removers.pop(index)
@@ -1022,7 +1028,8 @@ class ModelListEditor(widgets.Widget):
                     if spec.info.is_required()
                     else spec.info.get_default(call_default_factory=True)
                 )
-                if (value := item.get(spec.name, default)) is not None:
+                value = item.get(spec.name, default)
+                if value is not None or spec.optional:  # cells of `str | None` take None
                     cast("_Editor", editor).set_value(value)
                 cast("_Editor", editor).value_changed.connect(
                     functools.partial(self._on_cell_changed, row)
@@ -1231,6 +1238,7 @@ class PydanticForm[M: pydantic.BaseModel](widgets.Widget):
             str, tuple[widgets.QFormLayout, list[widgets.QWidget]]
         ] = {}
         self._conditions: dict[str, dict[str, list[Any]]] = {}
+        self._controls: set[str] = set()  # fields named in `when` hints
         self._shown: dict[str, bool] = {}
         self._loading = False
         self._auto_validate = True  # False for nested forms: the parent validates
@@ -1249,9 +1257,7 @@ class PydanticForm[M: pydantic.BaseModel](widgets.Widget):
             self._add_field(resolve_field(name, info))
         self._layout.addRow(self._root_error)
         self._conditions = self._read_conditions()
-        for control in {f for when in self._conditions.values() for f in when}:
-            editor = cast("_Editor", self._editors[control])
-            editor.value_changed.connect(self._update_conditions)
+        self._controls = {f for when in self._conditions.values() for f in when}
         self._load_defaults()
         if instance is not None:
             self.set_raw_value(instance)
@@ -1271,7 +1277,8 @@ class PydanticForm[M: pydantic.BaseModel](widgets.Widget):
         return label
 
     def _tr(self, text: str) -> str:
-        return self._translate(text) if self._translate is not None else text
+        # gettext("") returns the catalog's header: never translate an empty text
+        return self._translate(text) if self._translate is not None and text else text
 
     def _tr_format(self, text: str, **kwargs: Any) -> str:
         """Translate `text`, then fill in its placeholders (a broken translation: not)."""
@@ -1390,6 +1397,8 @@ class PydanticForm[M: pydantic.BaseModel](widgets.Widget):
             self._apply_texts(spec)
         for section_name, section in self._sections.items():
             section.set_title(self._tr(section_name))
+        if self._errors and self._auto_validate:  # error texts in the new language
+            self._validate()
 
     def _should_wrap_optional(self, spec: FieldSpec, editor: widgets.QWidget) -> bool:
         if not spec.optional:
@@ -1640,6 +1649,8 @@ class PydanticForm[M: pydantic.BaseModel](widgets.Widget):
         if self._loading:
             return
         self._touched.add(name)  # its error shows from the next validation on
+        if name in self._controls:  # before validating: hidden invalid fields reset
+            self._apply_conditions(reset=True)
         self._update_sections(auto_expand=False)
         self.edited.emit()
         self.field_edited.emit(name)
@@ -1807,7 +1818,11 @@ class PydanticForm[M: pydantic.BaseModel](widgets.Widget):
             own = [e for e in errors if len(e["loc"]) == 1]
             own = [e | {"msg": self.error_text(e, spec, editor)} for e in own]
             sub = [e | {"loc": e["loc"][1:]} for e in errors if len(e["loc"]) > 1]
+            editor.form._quiet = set()
             collapsed = editor.form._collapse_field_errors(sub)
+            # the parent decides what shows: quiet rows of the sub-form count here
+            self._quiet |= {f"{name}.{path}" for path in editor.form._quiet}
+            editor.form._quiet = set()
             return own + [e | {"loc": (name, *e["loc"])} for e in collapsed]
         inner = editor.editor if isinstance(editor, OptionalEditor) else editor
         if isinstance(inner, ModelListEditor) and not all(
@@ -1867,9 +1882,18 @@ class PydanticForm[M: pydantic.BaseModel](widgets.Widget):
         return {k: v for k, v in self._errors.items() if self._is_error_visible(k)}
 
     def reveal_errors(self):
-        """Show every error from now on (e.g. the user pressed OK / Apply)."""
+        """Show every error from now on (e.g. the user pressed OK / Apply).
+
+        Validates the current input first (a pending debounced validation runs now).
+        """
         self._revealed = True
-        self._update_error_labels()
+        if not self._auto_validate:
+            self._update_error_labels()
+        elif self._timer.isActive():
+            self._timer.stop()
+            self.validate()
+        else:
+            self._validate()
 
     def _is_error_visible(self, path: str) -> bool:
         if self._revealed:
@@ -1950,16 +1974,13 @@ class PydanticForm[M: pydantic.BaseModel](widgets.Widget):
             for w in wanted
         )
 
-    def _update_conditions(self, *_):
-        """Show / hide the rows of conditional fields (a control field changed)."""
-        self._apply_conditions(reset=not self._loading)
-
     def _apply_conditions(self, *, reset: bool):
         """Show / hide the rows of conditional fields.
 
-        With `reset` (a user edit): a non-required field which the user's choice hides
-        while its value is invalid goes back to its default: an error nobody can see
-        must not keep the form invalid.
+        With `reset` (a user edit, validation follows): a non-required field which
+        the user's choice hides while its value is invalid goes back to its default:
+        an error nobody can see must not keep the form invalid. Without it (values
+        loaded) the error labels follow at once.
         """
         if not self._conditions:
             return
@@ -1977,27 +1998,28 @@ class PydanticForm[M: pydantic.BaseModel](widgets.Widget):
             self._sections[section_name].setVisible(
                 any(self.is_field_shown(n) for n in field_names)
             )
-        if hidden_now and reset and self._auto_validate:
-            self._timer.stop()
-            self.validate()
-            reset = False
-            for name in hidden_now:
-                info = self._model_cls.model_fields[name]
-                if info.is_required() or not any(
-                    path == name or path.startswith(f"{name}.") for path in self._errors
-                ):
-                    continue
-                self._loading = True
-                try:
-                    default = info.get_default(call_default_factory=True)
-                    cast("_Editor", self._editors[name]).set_value(default)
-                finally:
-                    self._loading = False
-                reset = True
-            if reset:
-                self._update_sections(auto_expand=False)
-                self.validate()
-        self._update_error_labels()
+        if not reset:
+            self._update_error_labels()
+            return
+        invalid = self._invalid_fields() if hidden_now else set()
+        for name in hidden_now:
+            info = self._model_cls.model_fields[name]
+            if info.is_required() or name not in invalid:
+                continue
+            self._loading = True
+            try:
+                default = info.get_default(call_default_factory=True)
+                cast("_Editor", self._editors[name]).set_value(default)
+            finally:
+                self._loading = False
+
+    def _invalid_fields(self) -> set[str]:
+        """Names of the fields whose current value has an error (nothing shown)."""
+        try:
+            self._model_cls.model_validate(self.get_raw_value(), by_name=True)
+        except pydantic.ValidationError as e:
+            return {str(err["loc"][0]) for err in e.errors() if err["loc"]}
+        return set()
 
 
 class PydanticDialog[M: pydantic.BaseModel](widgets.Dialog):

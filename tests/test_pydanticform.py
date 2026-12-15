@@ -1170,3 +1170,104 @@ def test_label_goes_above_a_list_in_a_narrow_form(qtbot):
     form.resize(220, 900)
     qtbot.wait(10)
     assert label.geometry().bottom() <= editor.parentWidget().y()
+
+
+# --- review follow-ups ------------------------------------------------------------------
+
+
+def test_nested_rows_stay_quiet_then_show(qtbot):
+    class Outer(pydantic.BaseModel):
+        child: Grouping
+
+    form = pf.PydanticForm(Outer, debounce_ms=0)
+    qtbot.addWidget(form)
+    form.show()
+    sub = form.get_editor("child").form
+    sub.get_editor("by").set_value(["g"])
+    form.get_value()
+    assert form.get_errors() == {"child.aggs": "Row 1: Enter a value."}
+    assert form.visible_errors() == {}  # the fresh row of the sub-form is quiet
+    assert not sub._error_labels["aggs"].isVisible()
+    sub.get_editor("aggs").cell(0, "func").set_value("mean")  # edited: not fresh
+    assert form.visible_errors() == {"child.aggs": "Row 1: Enter a value."}
+    assert sub._error_labels["aggs"].isVisible()
+
+
+def test_hiding_resets_in_a_nested_form(qtbot):
+    class Outer(pydantic.BaseModel):
+        cluster: Clustering = pydantic.Field(default_factory=Clustering)
+
+    form = pf.PydanticForm(Outer, debounce_ms=0)
+    qtbot.addWidget(form)
+    sub = form.get_editor("cluster").form
+    sub.get_editor("label").set_value("")
+    assert "cluster.label" in form.get_errors()
+    sub.get_editor("algorithm").set_value("dbscan")
+    assert form.get_errors() == {}
+    assert sub.get_raw_value()["label"] == "cluster"
+
+
+def test_hiding_does_not_announce_the_hidden_error(qtbot):
+    form = pf.PydanticForm(Clustering, debounce_ms=200)
+    qtbot.addWidget(form)
+    errors = []
+    form.errors_changed.connect(errors.append)
+    form.get_editor("label").set_value("")  # validation pending
+    form.get_editor("algorithm").set_value("dbscan")
+    assert form.get_value() is not None
+    assert errors == []
+
+
+def test_empty_texts_are_not_translated(qtbot):
+    def gettext(text):
+        assert text, "gettext('') returns the catalog header"
+        return text
+
+    form = pf.PydanticForm(Grouping, debounce_ms=0, translate=gettext)
+    qtbot.addWidget(form)
+    assert form.get_editor("aggs").cell(0, "column").placeholderText() == ""
+
+
+def test_row_editor_edge_cases(qtbot):
+    class Tagged(pydantic.BaseModel):
+        tag: str | None = pydantic.Field(None, json_schema_extra={"choices": ["a", "b"]})
+
+    class Note(pydantic.BaseModel):
+        text: str | None = "x"
+
+    assert pf.simple_item_model(list[Agg | None]) is None  # no row for None
+    assert pf.simple_item_model(list[Tagged]) is None  # a combo box cannot be empty
+    rows = pf.ModelListEditor(Note)
+    qtbot.addWidget(rows)
+    rows.set_value([Note(text=None), Note()])
+    assert rows.get_value() == [{"text": None}, {"text": "x"}]
+    rows.remove_row(-1)
+    assert rows.get_value() == [{"text": None}]
+    with pytest.raises(IndexError):
+        rows.remove_row(5)
+
+
+def test_reveal_errors_validates_pending_input(qtbot):
+    form = pf.PydanticForm(Required, debounce_ms=10_000, defer_errors=True)
+    qtbot.addWidget(form)
+    form.reveal_errors()  # never validated before
+    assert set(form.visible_errors()) == {"name", "tags"}
+    form.get_editor("name").set_value("a")  # validation pending
+    form.reveal_errors()
+    assert set(form.visible_errors()) == {"tags"}
+
+
+def test_retranslate_updates_error_texts(qtbot):
+    language = {"current": "en"}
+    german = {"Enter a value.": "Wert eingeben."}
+
+    def translate(text):
+        return german.get(text, text) if language["current"] == "de" else text
+
+    form = pf.PydanticForm(Required, debounce_ms=0, translate=translate)
+    qtbot.addWidget(form)
+    form.get_value()
+    assert form.get_errors()["name"] == "Enter a value."
+    language["current"] = "de"
+    form.retranslate()
+    assert form.get_errors()["name"] == "Wert eingeben."
