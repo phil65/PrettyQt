@@ -159,12 +159,17 @@ class ChatWidget(widgets.Widget):
             chip.setText(text if len(text) <= 60 else f"{text[:57]}…")  # noqa: PLR2004
             chip.setToolTip(text)
             chip.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
-            chip.clicked.connect(lambda _=False, t=text: self._on_suggestion(t))
+            chip.setProperty("chat_suggestion", text)
+            chip.clicked.connect(self._on_suggestion_clicked)
             layout.addWidget(chip)
         self.suggestions.setVisible(bool(texts))
 
     def get_suggestions(self) -> list[str]:
         return [b.toolTip() for b in self.suggestions.findChildren(QtWidgets.QToolButton)]
+
+    def _on_suggestion_clicked(self):
+        if (chip := self.sender()) is not None:
+            self._on_suggestion(str(chip.property("chat_suggestion")))
 
     def _on_suggestion(self, text: str):
         self.input.set_text(text)

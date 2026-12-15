@@ -510,6 +510,10 @@ class ChatMessageWidget(ChatEntry):
         self.updateGeometry()
         return label
 
+    def _on_chip(self):
+        if (chip := self.sender()) is not None:
+            self.browser.link_activated.emit(str(chip.property("chat_uri")))
+
     def add_resource_link(
         self, uri: str, name: str = "", *, description: str = "", icon: str | None = None
     ) -> QtWidgets.QToolButton:
@@ -527,7 +531,8 @@ class ChatMessageWidget(ChatEntry):
         )
         chip.setToolButtonStyle(QtCore.Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         chip.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
-        chip.clicked.connect(lambda: self.browser.link_activated.emit(uri))
+        chip.setProperty("chat_uri", uri)
+        chip.clicked.connect(self._on_chip)  # a bound method: no reference cycle
         area_layout = area.layout()
         assert area_layout is not None
         area_layout.addWidget(chip)

@@ -1,6 +1,8 @@
 """Tests for the chat widgets (`custom_widgets.chat`)."""
 
 import contextlib
+import gc
+import weakref
 
 import pytest
 
@@ -727,3 +729,33 @@ def test_thinking_text_not_clipped(qtbot):
     browser = block.browser
     assert browser.height() >= browser.heightForWidth(browser.width())
     assert browser.document().textWidth() == browser.viewport().width()
+
+
+def test_freed_by_reference_counting(qtbot):
+    """No reference cycles: a dropped view is freed at once, not by a GC run later."""
+
+    def full_view() -> ChatView:
+        view = ChatView()
+        view.add_message("user", "hi")
+        msg = view.add_message("assistant", "```py\nx = 1\n```")
+        view.add_resource_link(msg, "file:///tmp/x.txt")
+        view.add_tool_call("t", output="out")
+        view.add_thinking("hmm")
+        view.set_plan(["a"])
+        view.add_permission_request("p", [("a", "A", "allow_once")])
+        card = ChatCard("c")
+        card.add_action("x")
+        view.add_card(card)
+        return view
+
+    for factory in (full_view, ChatWidget, lambda: ChatDemo(stream=False)):
+        gc.disable()
+        try:
+            widget = factory()
+            widget.show()
+            QtWidgets.QApplication.processEvents()
+            ref = weakref.ref(widget)
+            del widget
+            assert ref() is None
+        finally:
+            gc.enable()

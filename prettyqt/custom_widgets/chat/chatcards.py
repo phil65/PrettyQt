@@ -650,10 +650,15 @@ class ChatCard(ChatEntry):
         button.setDefault(primary)
         if callback is not None:
             button.clicked.connect(lambda: callback())
-        button.clicked.connect(lambda: self.action_triggered.emit(text))
+        button.setProperty("chat_action", text)
+        button.clicked.connect(self._on_action)  # a bound method: no reference cycle
         self._button_row.addWidget(button)
         self.buttons.append(button)
         return button
+
+    def _on_action(self):
+        if (button := self.sender()) is not None:
+            self.action_triggered.emit(str(button.property("chat_action")))
 
     def set_resolved(self, note: str = ""):
         """Hide the action buttons and show note instead (e.g. "Applied")."""
@@ -718,6 +723,8 @@ class PermissionCard(ChatCard):
 
     option_selected = core.Signal(str)
     """(option id) the user chose an option."""
+    answered = core.Signal(str, str)
+    """(entry id, option id) the same, with the card's id."""
 
     def __init__(
         self,
@@ -742,7 +749,12 @@ class PermissionCard(ChatCard):
                 primary=option is first_allow,
             )
             button.setObjectName(f"chat_permission_{option.option_id}")
-            button.clicked.connect(lambda _=False, o=option: self.select(o.option_id))
+            button.setProperty("chat_option", option.option_id)
+            button.clicked.connect(self._on_option)
+
+    def _on_option(self):
+        if (button := self.sender()) is not None:
+            self.select(str(button.property("chat_option")))
 
     def select(self, option_id: str):
         """Choose an option (as if its button was clicked)."""
@@ -752,6 +764,7 @@ class PermissionCard(ChatCard):
         self._selected = option_id
         self.set_resolved(f"✓ {option.name}")
         self.option_selected.emit(option_id)
+        self.answered.emit(self.entry_id, option_id)
 
     def set_cancelled(self, note: str = "Cancelled"):
         """Resolve the request without a choice (e.g. the turn was cancelled)."""

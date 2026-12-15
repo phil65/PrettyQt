@@ -3,6 +3,7 @@
 import itertools
 import time
 from typing import TYPE_CHECKING, Any, Literal
+import weakref
 
 from prettyqt import core, iconprovider, widgets
 from prettyqt.custom_widgets.chat.chatcards import (
@@ -62,7 +63,7 @@ class _Column(QtWidgets.QWidget):
 
     def __init__(self, view: ChatView):
         super().__init__(view)
-        self._view = view
+        self._view_ref = weakref.ref(view)  # weak: no reference cycle with the view
         self.entries: list[QtWidgets.QWidget] = []
         self._heights: list[int] = []
         self._exact: list[bool] = []
@@ -78,6 +79,15 @@ class _Column(QtWidgets.QWidget):
         self._relayout_timer.timeout.connect(self.relayout)
         self.layout_count = 0
         """Number of layout passes (tests, profiling)."""
+
+    @property
+    def _view(self) -> ChatView:
+        view = self._view_ref()
+        assert view is not None
+        return view
+
+    def _alive(self) -> bool:
+        return self._view_ref() is not None
 
     # --- entries -----------------------------------------------------------------
 
@@ -157,7 +167,8 @@ class _Column(QtWidgets.QWidget):
 
     def relayout(self):
         """Measure what is needed, place the entries, keep the scroll position."""
-        self._relayout(self._view._scroll_anchor())
+        if self._alive():
+            self._relayout(self._view._scroll_anchor())
 
     def _relayout(self, anchor: tuple[int, int] | None):
         """Relayout, then restore anchor ((entry index, offset), None: the bottom)."""
@@ -224,6 +235,8 @@ class _Column(QtWidgets.QWidget):
                 self._view._adjusting = adjusting
 
     def _measure_idle(self):
+        if not self._alive():
+            return
         width = self.content_width()
         deadline = time.perf_counter() + IDLE_BUDGET
         anchor = self._view._scroll_anchor()
@@ -555,7 +568,7 @@ class ChatView(widgets.ScrollArea):
         entry_id = self._new_id("permission", id)
         card = PermissionCard(title, options, description=description)
         card.entry_id = entry_id
-        card.option_selected.connect(lambda o: self.permission_selected.emit(entry_id, o))
+        card.answered.connect(self.permission_selected)
         self._add(card)
         return entry_id
 
