@@ -1543,7 +1543,8 @@ and validates the input with the model. Install the <code>pydantic</code> extra
 combo box), <code>choices</code> (flat list or JSON-serializable <code>[[value, label], ...]</code> pairs),
 <code>editable</code>, <code>optional_checkbox</code> (<code>False</code> to omit the <code>OptionalEditor</code> check box),
 <code>none_text</code> (<code>specialValueText</code> for <code>int | None</code> spin boxes), <code>empty_as_none</code> (empty
-<code>list[str] | None</code> becomes <code>None</code>), <code>section</code> / <code>section_expanded</code> (collapsible group
+<code>list[str] | None</code> and cleared text of an editable combo box of an <code>X | None</code> field
+become <code>None</code>; an editable combo box whose choices include <code>None</code> does that anyway), <code>section</code> / <code>section_expanded</code> (collapsible group
 with a modified-count badge that auto-expands on non-default values or validation
 errors), <code>file_mode</code>, <code>mode</code>, <code>extensions</code>, <code>readonly</code>, <code>hidden</code>, <code>when</code> (see below),
 <code>placeholder_format</code> (row cells, see below). App-specific editors

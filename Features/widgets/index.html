@@ -1632,6 +1632,12 @@ widget (e.g. Apply / Discard) are native cards between the messages.</p>
   shown as given. <code>retranslate()</code> re-applies <code>translate</code> after a language change; a Qt
   <code>LanguageChange</code> event (a <code>QTranslator</code> installed) does it, too. A renderer's own
   <code>copy_text</code> wins over the translated "Copy".</li>
+<li>Placeholder: <code>ChatWidget.set_placeholder_text()</code> sets the input's placeholder, which
+  stays across <code>set_state()</code> (None: the default "Message…", which follows
+  <code>retranslate()</code>). While the state is "requires_action" the input says "Waiting for
+  your answer above…" (translated); a <code>set_placeholder_text()</code> call during that state
+  replaces this text until the next <code>set_state()</code> and keeps the base placeholder;
+  <code>base=True</code> (for a language switch) sets the base placeholder in every state.</li>
 </ul>
 <figure markdown>
   ![Image title](../../images/chatwidget_light.png)
