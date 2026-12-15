@@ -880,6 +880,10 @@ def test_placeholder_sticks_across_states(qtbot):
     assert widget.get_placeholder_text() == "Frag (de)"
     widget.set_state("requires_action")  # the override did not outlive its state
     assert widget.get_placeholder_text() == "Waiting for your answer above…"
+    widget.set_placeholder_text("Ask (fr)", base=True)  # language switch while waiting
+    assert widget.get_placeholder_text() == "Waiting for your answer above…"
+    widget.set_state("running")
+    assert widget.get_placeholder_text() == "Ask (fr)"
 
 
 def test_default_placeholder_follows_retranslate(qtbot):

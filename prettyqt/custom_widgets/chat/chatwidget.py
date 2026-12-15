@@ -57,9 +57,13 @@ class ChatWidget(widgets.Widget):
        shown until the next `set_state()` (it replaces the waiting text only);
     2. the waiting text of "requires_action" ("Waiting for your answer above…",
        translated);
-    3. the base placeholder: the last `set_placeholder_text()` made in another state,
-       else the constructor's `placeholder_text`. It stays across `set_state()`;
-       None is the input's default ("Message…"), which follows `retranslate()`.
+    3. the base placeholder: the last `set_placeholder_text()` made in another state
+       or with `base=True`, else the constructor's `placeholder_text`. It stays
+       across `set_state()`; None is the input's default ("Message…"), which
+       follows `retranslate()`.
+
+    A language switch passes `base=True`, so it does not hide the waiting text:
+    `chat.set_placeholder_text(_("Ask…"), base=True)`.
 
     <figure markdown>
       ![Image title](../../images/chatwidget_light.png)
@@ -246,14 +250,15 @@ class ChatWidget(widgets.Widget):
     def set_input_enabled(self, enabled: bool):
         self.input.setEnabled(enabled)
 
-    def set_placeholder_text(self, text: str | None):
+    def set_placeholder_text(self, text: str | None, *, base: bool = False):
         """Set the input's placeholder (None: the default "Message…", translated).
 
         It stays across `set_state()`. While the state is "requires_action" the text
         replaces the waiting text until the next `set_state()` instead (None: the
-        waiting text again), and the base placeholder is kept.
+        waiting text again), and the base placeholder is kept; `base=True` sets the
+        base placeholder in every state (the waiting text stays while it lasts).
         """
-        if self._state == "requires_action":
+        if self._state == "requires_action" and not base:
             self._state_placeholder = text
         else:
             self._placeholder = text

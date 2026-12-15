@@ -196,7 +196,8 @@ Demo: `python -m prettyqt.custom_widgets.chat`.
   stays across `set_state()` (None: the default "Message…", which follows
   `retranslate()`). While the state is "requires_action" the input says "Waiting for
   your answer above…" (translated); a `set_placeholder_text()` call during that state
-  replaces this text until the next `set_state()` and keeps the base placeholder.
+  replaces this text until the next `set_state()` and keeps the base placeholder;
+  `base=True` (for a language switch) sets the base placeholder in every state.
 
 <figure markdown>
   ![Image title](../../images/chatwidget_light.png)
