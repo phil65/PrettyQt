@@ -577,6 +577,7 @@ class ChatMessageWidget(ChatEntry):
     def retranslate(self):
         self.name_label.setText(self._name or self._tr(DEFAULT_ROLE_NAMES[self.role]))
         self.copy_button.setToolTip(self._tr(COPY_MESSAGE_TEXT))
+        self.browser.retranslate()
 
     def _attachment_area(self) -> QtWidgets.QWidget:
         if self._attachments is None:
@@ -817,6 +818,7 @@ class ThinkingBlock(ChatEntry):
             self.header.setText(self._tr(THINKING_TEXT))
         else:
             self._update_title()
+        self.browser.retranslate()
 
     def _update_colors(self):
         muted = blend(self._base(), self._text_color(), 0.6)

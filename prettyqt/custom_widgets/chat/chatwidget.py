@@ -234,7 +234,10 @@ class ChatWidget(widgets.Widget):
         self.input.setEnabled(enabled)
 
     def set_placeholder_text(self, text: str | None):
-        """Set the input's placeholder (None: the default, translated)."""
+        """Set the input's placeholder (None: the default, translated).
+
+        Until the next `set_state`: it shows the constructor's placeholder again.
+        """
         self._waiting_shown = False
         self.input.set_placeholder_text(text)
 

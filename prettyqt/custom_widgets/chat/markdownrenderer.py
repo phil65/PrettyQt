@@ -247,7 +247,7 @@ class ComrakRenderer:
             if is_diagram and (diagram := self._mermaid(code, index, theme)):
                 return diagram
             body = self._highlight(code, language, theme.code_style)
-            copy_text = self.copy_text or theme.copy_text
+            copy_text = theme.copy_text if self.copy_text is None else self.copy_text
             return (
                 '<table class="code" width="100%" cellspacing="0" cellpadding="0">'
                 f"<tr>{_code_header(language, index, copy_text)}</tr>"
@@ -266,7 +266,7 @@ class ComrakRenderer:
         """HTML of a rendered diagram; None while it renders (shown as code)."""
         cache = mermaid.get_cache()
         url = cache.request(code, theme.mermaid_theme)
-        copy_text = self.copy_text or theme.copy_text
+        copy_text = theme.copy_text if self.copy_text is None else self.copy_text
         header = (
             '<table class="code" width="100%" cellspacing="0" cellpadding="0">'
             f"<tr>{_code_header('mermaid', index, copy_text)}</tr></table>"
@@ -446,7 +446,8 @@ class QtMarkdownRenderer:
         link.setAnchor(True)
         link.setAnchorHref(f"{COPY_SCHEME}:{index}")
         link.setForeground(QtGui.QColor(theme.link))
-        cursor.insertText(self.copy_text or theme.copy_text, link)
+        copy_text = theme.copy_text if self.copy_text is None else self.copy_text
+        cursor.insertText(copy_text, link)
 
     @staticmethod
     def _highlight(

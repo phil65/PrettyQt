@@ -898,6 +898,7 @@ class PermissionCard(ChatCard):
         note: shown instead of the buttons (None: "Cancelled", translated).
         """
         self._cancelled = True
+        self._selected = None
         self.set_resolved(self._tr(CANCELLED_NOTE) if note is None else note)
         self._default_note = note is None
 
@@ -1034,6 +1035,7 @@ class PlanCard(ChatEntry):
         self.set_title(self._title)
         if not self._markdown_mode:
             self.set_items(self.items)
+        self.browser.retranslate()
 
     def set_items(self, items: Iterable[PlanItemSpec]):
         """Show items as a checklist (replaces the previous content)."""

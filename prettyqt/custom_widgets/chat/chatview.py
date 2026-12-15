@@ -366,7 +366,7 @@ class ChatView(widgets.ScrollArea):
 
     def _update_texts(self):
         self.jump_button.setText(self._tr(JUMP_TEXT))
-        if self.jump_button.isVisible():
+        if not self.jump_button.isHidden():
             self._place_jump_button()
 
     def get_translate(self) -> Translator | None:
@@ -381,8 +381,6 @@ class ChatView(widgets.ScrollArea):
                     retranslate()
             else:
                 entry.retranslate()
-            for browser in entry.findChildren(MessageBrowser):
-                browser.retranslate()
 
     def changeEvent(self, event: QtCore.QEvent):
         super().changeEvent(event)

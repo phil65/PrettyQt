@@ -837,6 +837,9 @@ def test_translate_and_retranslate(qtbot):
     tr.language = "fr"
     widget.retranslate()
     check("fr")
+    tr.language = "es"
+    view.get_widget(named).retranslate()  # an entry on its own: its "Copy" links, too
+    assert "[es] Copy" in view.get_widget(named).browser.toPlainText()
     tr.language = "it"
     QtWidgets.QApplication.sendEvent(
         widget, QtCore.QEvent(QtCore.QEvent.Type.LanguageChange)
@@ -860,6 +863,10 @@ def test_untranslated_defaults_and_own_copy_text(qtbot):
     assert view.get_widget(plan).get_title() == "Plan"
     view.set_plan(["a"], title="Steps")
     assert view.get_widget(plan).get_title() == "Steps"
+    renderer = QtMarkdownRenderer(copy_text="")
+    empty = view.add_message("assistant", "```py\nx = 1\n```")
+    view.get_widget(empty).browser.set_renderer(renderer)
+    assert "Copy" not in view.get_widget(empty).browser.toPlainText()
     widget = ChatInput(placeholder_text="")
     qtbot.addWidget(widget)
     assert widget.get_placeholder_text() == ""
@@ -918,3 +925,4 @@ def test_card_note_and_reopen(qtbot):
     assert permission.get_note() == "✓ Allow once"
     permission.set_cancelled("Turn ended")
     assert permission.get_note() == "Turn ended"
+    assert permission.get_selected() is None
