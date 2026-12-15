@@ -15,9 +15,7 @@ if TYPE_CHECKING:
     from cutepandas.utils.qttypes import IndexLike
 
 
-# prettyqt's `ModelMixin.flags` annotates `index` as QModelIndex only (Qt also
-# passes QPersistentModelIndex); the runtime behaviour is the same.
-class CategoryModel(  # ty: ignore[incompatible-method-override]
+class CategoryModel(
     TranslatableHeaderMixin,
     DataFrameHolderMixin,
     itemmodels.ModelMixin,

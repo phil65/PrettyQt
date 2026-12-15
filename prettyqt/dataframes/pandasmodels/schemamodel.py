@@ -16,9 +16,7 @@ if TYPE_CHECKING:
     from cutepandas.utils.qttypes import IndexLike
 
 
-# prettyqt's `ModelMixin.flags` annotates `index` as QModelIndex only (Qt also
-# passes QPersistentModelIndex); the runtime behaviour is the same.
-class SchemaModel(  # ty: ignore[incompatible-method-override]
+class SchemaModel(
     TranslatableHeaderMixin,
     DataFrameHolderMixin,
     itemmodels.ModelMixin,

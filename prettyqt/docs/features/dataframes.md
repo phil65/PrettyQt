@@ -177,6 +177,20 @@ Measured on 10M rows (one column sorted, descending): computing the order takes
 0.35 / 0.33 / 1.3 s for polars; the order takes 80 MB. A cold 60 x 3 viewport read
 through it: median 0.8-1.2 ms, max 3.3 ms on every backend.
 
+### Row marks
+
+`DataFrameModel.set_row_marks(marks)` (or `DataFrameHolder.set_row_marks`, shared by
+every model of the holder) highlights rows without touching the frame, e.g. the rows of
+a selection made in another widget. `marks` is a boolean mask by frame row position (one
+byte per row) or integer row positions; pandas / pyarrow / polars boolean arrays work too (nulls are not
+marked). None (or `clear_row_marks()`) clears them.
+Marked rows get `mark_color` (translucent amber by default) as background, over the
+`color_values` colours; the lookup is one array index per `data()` call, so the cost does
+not grow with the frame. The marks are frame positions, so they follow a display-only
+sort; `next_marked_row(after)` finds the next marked row in display order (e.g. to
+scroll to it). Replacing the frame clears them; compute large masks in a worker and set
+them on the GUI thread.
+
 ### Translations
 
 cutepandas ships English labels only. `SchemaModel`, `PandasColumnListModel`,

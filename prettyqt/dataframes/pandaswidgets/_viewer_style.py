@@ -192,10 +192,14 @@ class DataCellDelegate(_PaletteColorsMixin, widgets.StyledItemDelegate):
         state = option.state.value
         is_selected = state & _SELECTED
         has_focus = state & _HAS_FOCUS
-        # A plain DataFrameModel has no colour roles unless it colours values: skip
-        # those queries (each data() call is a round trip into Python).
+        # A plain DataFrameModel has no colour roles unless it colours values or marks
+        # rows: skip those queries (each data() call is a round trip into Python).
         model = index.model()
-        style_roles = not isinstance(model, DataFrameModel) or model.get_color_values()
+        style_roles = (
+            not isinstance(model, DataFrameModel)
+            or model.get_color_values()
+            or model.has_row_marks()
+        )
 
         painter.save()
         # Background
