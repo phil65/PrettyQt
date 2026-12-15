@@ -713,7 +713,8 @@ def test_browser_margins_in_height(qapp):
     plain = browser.heightForWidth(300)
     browser.setContentsMargins(18, 0, 0, 4)
     browser.render()
-    assert browser.heightForWidth(300) >= plain + 4
+    margins = browser.contentsMargins()  # some styles (macOS) override them
+    assert browser.heightForWidth(300) >= plain + margins.top() + margins.bottom()
 
 
 def test_thinking_text_not_clipped(qtbot):
