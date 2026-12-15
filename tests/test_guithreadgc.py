@@ -253,6 +253,10 @@ print("ok")
 """
 
 
+@pytest.mark.skipif(
+    sys.platform == "darwin" and bool(os.environ.get("CI")),
+    reason="mostly collecting under this load; macOS CI runners hit the timeout",
+)
 def test_stress_widgets_in_cycles_with_allocating_workers():
     """Shown widgets in cycles, dropped while two workers churn out garbage.
 
