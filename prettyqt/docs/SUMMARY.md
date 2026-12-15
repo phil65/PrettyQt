@@ -8,3 +8,4 @@
     * [Forms and code editor](features/forms.md)
     * [Layouts](features/layouts.md)
     * [Animating](features/animating.md)
+    * [Threads and garbage collection](features/threads.md)
