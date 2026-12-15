@@ -20,14 +20,18 @@ app = widgets.app()
 guithreadgc.enable()  # after the application exists, on its thread
 window = widgets.MainWindow()
 window.show()
-app.exec()  # aboutToQuit collects once more and restores automatic gc
+app.exec()  # aboutToQuit collects once more on the GUI thread
+stop_workers()
+guithreadgc.disable()  # optional: hands collection back to CPython
 ```
 
 - `enable(interval=100)` raises `RuntimeError` without a `QCoreApplication` or off its
   thread (no event loop would run the timer). Calling it again only changes the
   interval.
-- `disable()` collects once on the GUI thread and restores automatic collection (if it
-  was on before `enable()`). Quitting or destroying the application does the same.
+- `disable()` (GUI thread only) collects once and restores automatic collection (if it
+  was on before `enable()`); destroying the application restores it too. Quitting
+  (`aboutToQuit`) only collects: workers may still run while the app tears down, so
+  automatic collection stays off until `disable()`.
 - `is_enabled()` tells whether the helper is active.
 - Only cyclic garbage moves: objects freed by reference counting still die on the
   thread that drops the last reference, and an explicit `gc.collect()` still collects
@@ -37,6 +41,6 @@ app.exec()  # aboutToQuit collects once more and restores automatic gc
 - Full collections take at most about a tenth of the GUI thread's time; `gc.freeze()`
   works as before.
 - Free-threaded Python (3.14t, 3.15t): every collection is a full, stop-the-world one on
-  the calling thread. The helper triggers like CPython there (young count above the
-  threshold and above a quarter of the objects alive after the last collection), on the
-  GUI thread.
+  the calling thread, the GUI thread here. The helper triggers on the young count and
+  applies the time limit to every collection; if workers produce cyclic garbage faster
+  than that budget collects it, memory grows until they slow down.

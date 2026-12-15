@@ -71,6 +71,30 @@ def test_enable_off_the_gui_thread_raises(qapp):
     assert gc.isenabled()
 
 
+def test_invalid_interval_leaves_gc_alone(qapp):
+    for interval in (0, -1, 0.1, True):
+        with pytest.raises(ValueError, match="positive int"):
+            guithreadgc.enable(interval)  # ty: ignore[invalid-argument-type]
+    assert gc.isenabled()
+    assert not guithreadgc.is_enabled()
+
+
+def test_disable_off_the_gui_thread_raises(qtbot, gui_gc):
+    errors: list[BaseException] = []
+
+    def call():
+        try:
+            guithreadgc.disable()
+        except RuntimeError as e:
+            errors.append(e)
+
+    thread = threading.Thread(target=call)
+    thread.start()
+    thread.join()
+    assert len(errors) == 1
+    assert guithreadgc.is_enabled()
+
+
 def test_gc_enabled_again_by_other_code_is_switched_off(qtbot, gui_gc):
     gc.enable()
     qtbot.waitUntil(lambda: not gc.isenabled(), timeout=2000)
@@ -110,6 +134,7 @@ def test_cycle_with_qobject_is_collected_on_the_gui_thread(qtbot, gui_gc):
 
 def test_pick_generation(monkeypatch, gui_gc):
     counts = [0, 0, 0]
+    monkeypatch.setattr(guithreadgc, "_FREE_THREADED", False)
     monkeypatch.setattr(gc, "get_threshold", lambda: (2000, 10, 10))
     monkeypatch.setattr(gc, "get_count", lambda: tuple(counts))
     assert gui_gc.pick_generation() is None
@@ -138,14 +163,16 @@ def test_pick_generation_free_threaded(monkeypatch, gui_gc):
     monkeypatch.setattr(gc, "get_threshold", lambda: (2000, 10, 10))
     monkeypatch.setattr(gc, "get_count", lambda: tuple(counts))
     assert gui_gc.pick_generation() == 0
-    gui_gc.heap_size = 100_000  # trigger scales with the surviving objects
+    counts[0] = 100
     assert gui_gc.pick_generation() is None
-    counts[0] = 25_001
-    assert gui_gc.pick_generation() == 0
+    # every collection is a full one: all of them are rate-limited
+    counts[0] = 3000
+    monkeypatch.setattr(gui_gc, "next_full", float("inf"))
+    assert gui_gc.pick_generation() is None
 
 
 def test_app_lifecycle():
-    """Needs an application; quitting or destroying it restores automatic gc."""
+    """Needs an application; quitting collects, destroying it restores automatic gc."""
     result = run_script("""
 import gc
 from prettyqt import core, widgets
@@ -163,8 +190,11 @@ guithreadgc.enable()
 assert not gc.isenabled()
 core.Timer.singleShot(50, app.quit)
 app.exec()
-assert gc.isenabled(), "aboutToQuit did not restore gc"
-assert not guithreadgc.is_enabled()
+# workers may still run during teardown: automatic gc stays off
+assert not gc.isenabled()
+assert guithreadgc.is_enabled()
+guithreadgc.disable()
+assert gc.isenabled()
 guithreadgc.enable()
 del app
 if widgets.Application.instance() is None:  # PyQt6 deletes it, PySide6 keeps it
