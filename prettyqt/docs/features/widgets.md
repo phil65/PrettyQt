@@ -184,6 +184,14 @@ Demo: `python -m prettyqt.custom_widgets.chat`.
   `add_image` / `add_resource_link` (content blocks), `ChatWidget.set_state` (running /
   idle / requires_action), `set_commands` (slash commands), `set_suggestions`,
   `set_footer_text` (usage) and `set_title`.
+- Translation: `ChatWidget(translate=gettext)` (also `ChatView` / `ChatInput`) passes the
+  widgets' own texts through `translate`: role names, tool statuses and section
+  headings, "Thinking…", the plan's title, "Cancelled", "Jump to latest", the "Copy"
+  links, tooltips and placeholders. `chat.MESSAGES` lists these msgids for a message
+  catalog. Texts the application passes (messages, titles, card texts and notes) are
+  shown as given. `retranslate()` re-applies `translate` after a language change; a Qt
+  `LanguageChange` event (a `QTranslator` installed) does it, too. A renderer's own
+  `copy_text` wins over the translated "Copy".
 
 <figure markdown>
   ![Image title](../../images/chatwidget_light.png)

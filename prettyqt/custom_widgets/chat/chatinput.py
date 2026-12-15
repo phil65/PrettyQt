@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from prettyqt import core, iconprovider, widgets
+from prettyqt.custom_widgets.chat.chatentries import translated
 from prettyqt.custom_widgets.chat.markdownrenderer import blend
 from prettyqt.qt import QtCore, QtGui, QtWidgets
 
@@ -11,8 +12,17 @@ from prettyqt.qt import QtCore, QtGui, QtWidgets
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+    from prettyqt.custom_widgets.chat.chatentries import Translator
+
 CR = QtGui.QPalette.ColorRole
 COMMAND_ROLE = QtCore.Qt.ItemDataRole.UserRole + 1
+# Texts of the input (msgids, passed through `translate`).
+PLACEHOLDER_TEXT = "Message…"
+"""Default placeholder of the text field."""
+SEND_TOOLTIP = "Send (Enter); new line: Shift+Enter"
+STOP_TOOLTIP = "Stop"
+INPUT_MESSAGES: tuple[str, ...] = (PLACEHOLDER_TEXT, SEND_TOOLTIP, STOP_TOOLTIP)
+"""The texts of this module passed through `translate`."""
 
 
 Key = QtCore.Qt.Key
@@ -98,6 +108,9 @@ class ChatInput(widgets.Frame):
     chat_input.stop_requested.connect(cancel)
     chat_input.set_busy(True)
     ```
+
+    `translate` translates the input's own texts (default placeholder, tooltips);
+    `retranslate()` re-applies it.
     """
 
     submitted = core.Signal(str)
@@ -109,12 +122,15 @@ class ChatInput(widgets.Frame):
         self,
         parent: QtWidgets.QWidget | None = None,
         *,
-        placeholder_text: str = "Message…",
+        placeholder_text: str | None = None,
         max_lines: int = 8,
+        translate: Translator | None = None,
         **kwargs: Any,
     ):
         super().__init__(parent, **kwargs)
         self.setObjectName(self.objectName() or "chat_input")
+        self._translate = translate
+        self._placeholder = placeholder_text
         self.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
         self.setSizePolicy(
             QtWidgets.QSizePolicy.Policy.Preferred, QtWidgets.QSizePolicy.Policy.Fixed
@@ -125,7 +141,6 @@ class ChatInput(widgets.Frame):
         layout.setSpacing(4)
         self.edit = _InputEdit(self, max_lines=max_lines)
         self.edit.setObjectName("chat_input_edit")
-        self.edit.setPlaceholderText(placeholder_text)
         self.edit.send_requested.connect(self.submit)
         self.edit.textChanged.connect(self._update_button)
         self.button = QtWidgets.QToolButton(self)
@@ -147,8 +162,19 @@ class ChatInput(widgets.Frame):
         self.completer.setWidget(self.edit)
         self.completer.activated.connect(self._insert_command)
         self.edit.textChanged.connect(self._update_completion)
-        self._update_button()
+        self.retranslate()
         self._update_placeholder_color()
+
+    def _tr(self, text: str) -> str:
+        return translated(self._translate, text)
+
+    def get_translate(self) -> Translator | None:
+        return self._translate
+
+    def retranslate(self):
+        """Re-apply `translate` to the default placeholder and the tooltips."""
+        self.set_placeholder_text(self._placeholder)
+        self._update_button()
 
     def set_commands(self, commands: Mapping[str, str] | Iterable[str | tuple[str, str]]):
         """Set the slash commands completed after "/" (name -> description)."""
@@ -236,7 +262,11 @@ class ChatInput(widgets.Frame):
     def get_text(self) -> str:
         return self.edit.toPlainText()
 
-    def set_placeholder_text(self, text: str):
+    def set_placeholder_text(self, text: str | None):
+        """Set the placeholder (None: "Message…", translated)."""
+        self._placeholder = text
+        if text is None:
+            text = self._tr(PLACEHOLDER_TEXT)
         self.edit.setPlaceholderText(text)
 
     def get_placeholder_text(self) -> str:
@@ -259,9 +289,9 @@ class ChatInput(widgets.Frame):
 
     def _update_button(self):
         if self._busy:
-            icon, tip, enabled = "mdi.stop-circle-outline", "Stop", True
+            icon, tip, enabled = "mdi.stop-circle-outline", self._tr(STOP_TOOLTIP), True
         else:
-            icon, tip = "mdi.send", "Send (Enter); new line: Shift+Enter"
+            icon, tip = "mdi.send", self._tr(SEND_TOOLTIP)
             enabled = bool(self.get_text().strip())
         self.button.setIcon(iconprovider.get_icon(icon, as_qicon=True))
         self.button.setToolTip(tip)
@@ -280,3 +310,5 @@ class ChatInput(widgets.Frame):
             self._update_button()
         elif event.type() == QtCore.QEvent.Type.PaletteChange:
             self._update_placeholder_color()
+        elif event.type() == QtCore.QEvent.Type.LanguageChange:
+            self.retranslate()

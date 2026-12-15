@@ -761,6 +761,112 @@ def test_freed_by_reference_counting(qtbot):
             gc.enable()
 
 
+# --- translation ---------------------------------------------------------------------
+
+
+class FakeTranslator:
+    """Prefixes every text with the language; records the msgids it was given."""
+
+    def __init__(self, language: str = "de"):
+        self.language = language
+        self.calls: list[str] = []
+
+    def __call__(self, text: str) -> str:
+        self.calls.append(text)
+        return f"[{self.language}] {text}"
+
+
+def test_messages_list():
+    assert chat.MESSAGES
+    assert len(set(chat.MESSAGES)) == len(chat.MESSAGES)
+    assert all(isinstance(m, str) and m for m in chat.MESSAGES)
+    for text in ("Thinking…", "Jump to latest", "Copy", "Cancelled", "You", "Message…"):
+        assert text in chat.MESSAGES
+
+
+def test_translate_and_retranslate(qtbot):
+    tr = FakeTranslator()
+    widget = ChatWidget(translate=tr, renderer=QtMarkdownRenderer())
+    qtbot.addWidget(widget)
+    widget.resize(400, 300)
+    widget.show()
+    view = widget.view
+    user = view.add_message("user", "hi")
+    named = view.add_message("assistant", "```py\nx = 1\n```", name="Bot")
+    thinking = view.add_thinking("hmm")
+    tool = view.add_tool_call("Read a.csv", kind="read", input="{}", status="completed")
+    plan = view.set_plan([("Read", "in_progress", "high"), "Write"])
+    asked = view.add_permission_request("Run?", [("once", "Allow once", "allow_once")])
+    cancelled = view.add_permission_request("Delete?", [("y", "Yes", "allow_once")])
+    view.resolve_permission(asked, "once")
+    view.resolve_permission(cancelled)
+    card = ChatCard("Apply?")
+    view.add_card(card)
+    widget.set_state("requires_action")
+    view.flush()
+
+    def check(lang: str):
+        message = view.get_widget(user)
+        assert message.get_name() == f"[{lang}] You"
+        assert message.copy_button.toolTip() == f"[{lang}] Copy message"
+        assert view.get_widget(named).get_name() == "Bot"  # given names stay
+        assert f"[{lang}] Copy" in view.get_widget(named).browser.toPlainText()
+        assert view.get_widget(thinking).header.text() == f"[{lang}] Thinking…"
+        call = view.get_widget(tool)
+        assert call.status_label.text() == f"[{lang}] Done"
+        assert call.toggle.toolTip() == f"[{lang}] Show input and output"
+        assert call.input_label.text() == f"[{lang}] Input"
+        assert call.kind_icon.toolTip() == f"[{lang}] Read"
+        assert call.get_title() == "Read a.csv"
+        plan_card = view.get_widget(plan)
+        assert plan_card.get_title() == f"[{lang}] Plan"
+        assert plan_card.progress_label.text() == f"[{lang}] 0 / 2"
+        tooltip = plan_card.findChild(QtWidgets.QLabel, "chat_plan_item_0").toolTip()
+        assert tooltip == f"[{lang}] [{lang}] In progress, [{lang}] high priority"
+        assert view.get_widget(asked).get_note() == f"[{lang}] ✓ Allow once"
+        assert view.get_widget(cancelled).get_note() == f"[{lang}] Cancelled"
+        assert view.jump_button.text() == f"[{lang}] Jump to latest"
+        assert widget.input.get_placeholder_text() == (
+            f"[{lang}] Waiting for your answer above…"
+        )
+        assert widget.input.button.toolTip() == f"[{lang}] Stop"
+
+    check("de")
+    assert card.get_translate() is tr  # inherited from the view
+    assert set(tr.calls) <= set(chat.MESSAGES)
+    tr.language = "fr"
+    widget.retranslate()
+    check("fr")
+    tr.language = "it"
+    QtWidgets.QApplication.sendEvent(
+        widget, QtCore.QEvent(QtCore.QEvent.Type.LanguageChange)
+    )
+    check("it")
+    widget.set_state("idle")
+    assert widget.input.get_placeholder_text() == "[it] Message…"
+    assert widget.input.button.toolTip().startswith("[it] Send")
+    view.finish(thinking)
+    assert view.get_widget(thinking).header.text() == "[it] Thought"
+    assert "[it] Tool call: Read a.csv ([it] Done)" in view.to_markdown()
+    assert set(tr.calls) <= set(chat.MESSAGES)
+
+
+def test_untranslated_defaults_and_own_copy_text(qtbot):
+    view = make_view(qtbot, renderer=QtMarkdownRenderer(copy_text="Kopieren"))
+    msg = view.add_message("assistant", "```py\nx = 1\n```")
+    plan = view.set_plan(["a"])
+    assert view.get_widget(msg).get_name() == "Assistant"
+    assert "Kopieren" in view.get_widget(msg).browser.toPlainText()
+    assert view.get_widget(plan).get_title() == "Plan"
+    view.set_plan(["a"], title="Steps")
+    assert view.get_widget(plan).get_title() == "Steps"
+    widget = ChatInput(placeholder_text="")
+    qtbot.addWidget(widget)
+    assert widget.get_placeholder_text() == ""
+    widget.set_placeholder_text(None)
+    assert widget.get_placeholder_text() == "Message…"
+
+
 def test_card_note_and_reopen(qtbot):
     view = make_view(qtbot)
     card = ChatCard("Agent changed a step")
