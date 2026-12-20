@@ -68,15 +68,21 @@ addons = [
   "ipython",
   "lxml",
   "merman>=0.12.4",
-  "numpy",
+  "numpy>=2.5.5",
   "orjson",
+  "pandas>=3.1.1",
   "pillow",
+  "polars>=2.1.0",
+  "pyarrow>=26.0.1",
   "pydantic>=2.11",
   "qtconsole",
   "resvg-py",
 ]
+# dataframe models and widgets (prettyqt.dataframes); polars frames need `polars` as well
+dataframes = ["numpy>=2.5.5", "pandas>=3.1.1", "pyarrow>=26.0.1"]
 markdown = ["comrak>=0.0.16"]  # chat widgets: fast GFM rendering (else Qt's md4c)
 mermaid = ["comrak>=0.0.16", "merman>=0.12.4", "resvg-py"]  # chat: ```mermaid diagrams
+polars = ["polars>=2.1.0"]
 pydantic = ["pydantic>=2.11"]
 pyqt6 = ["PyQt6", "PyQt6-Charts", "PyQt6-Pdf", "PyQt6-WebEngine", "PyQt6-QScintilla"]
 pyside6 = ["pyside6", "PySide6-Addons"]
@@ -305,6 +311,7 @@ max-complexity = 15
 "__init__.py" = ["E402", "I001"]
 "scripts/*" = ["INP001"]
 "*tests/*" = ["D100"]
+"tests/dataframes/*" = ["PLR2004"]  # (ex cutepandas) asserts literal counts / sizes
 
 [tool.ruff.format]
 preview = true
@@ -327,7 +334,6 @@ allowed-unresolved-imports = [
   "comtypes.**",  # Windows taskbar integration
   "emoji",
   "opentelemetry.**",
-  "pandas",
   "qasync",
   "qtinter",
   "win32api",  # pywin32 (Windows only)

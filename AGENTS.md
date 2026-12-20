@@ -45,6 +45,32 @@ on `copier update` (flat layout, both Qt bindings in CI, ty overrides, gh-pages 
   `validators/`, `eventfilters/`, `animations/`, `iconprovider/` (qtawesome-style font icons,
   fonts in `iconprovider/fonts/`), `syntaxhighlighters/`, `debugging/`, `ipython/`, `custom_network/`,
   `utils/` (helpers, `datatypes.py` type conversions, `classhelpers.py`, `proxifier.py`).
+- `dataframes/` (ex cutepandas, merged 2026-12; `dataframes` extra: numpy, pandas,
+  pyarrow; `polars` extra): models, delegates and viewers for pandas / pyarrow / polars
+  frames. Not in `prettyqt.__all__` (optional deps), documented in
+  `docs/features/dataframes.md`. Layout:
+  - `frames/` (Qt-free): `FrameSource` protocol (`fetch` -> `ColumnChunk`, stats,
+    optional `SortableSource` / `PermutableSource` / `EditableSource`), adapters
+    `PandasSource` / `ArrowSource` / `PolarsSource` (`as_source` picks one; polars is
+    imported only in `polarssource.py`), `Kind` (dtype family), `formatters.py`,
+    `chunkcache.py` (thread-safe LRU with generations).
+  - `pandasmodels/`: `DataFrameModel` (windowed, any backend), header models,
+    `SchemaModel`, `CategoryModel`, the pandas editing models, `DataFrameHolder` and
+    the NumPy-mask filter proxies (`pandasindexfilterproxymodel.py`, pandas only).
+  - `pandaswidgets/`: `DataFrameViewer` / `GridDataFrameViewer` /
+    `SimpleDataFrameViewer` (shared `SortController`; `_viewer_style.py` paints through
+    palettes and delegates, no style sheets: QStyleSheetStyle slows painting),
+    `ColumnProfileWidget`, `DataFrameWidget` and friends. `delegates/`, `utils/`
+    (`icons.py`, `i18n.py` with `N_` / `TranslateMixin`, `qttypes.py`).
+  - A model **replaces** its frame (`self.df = ...`, built completely first): the
+    `DataFrameHolder` shared by several models notifies the others only on assignment.
+    Sorting: `sort_mode="copy"` replaces the frame, `"permutation"` keeps a row order
+    (`holder.row_order`, computed in a worker, stale results dropped). Row marks are
+    display-only (`holder.row_marks`). GUI thread for Qt methods, holder and widgets;
+    `prefetch`, `compute_sort_permutation`, `ChunkCache` and `FrameSource` reads on any
+    thread. New fixed English labels: `N_` and `self._tr(...)`.
+  - Tests: `tests/dataframes/` (skipped without pandas / pyarrow); `test_frames.py`
+    and `test_dataframemodel.py` run every test per backend (`BACKENDS`).
 - `prettyqt/__init__.py`: `import_all()` imports every subpackage in `__all__`, logging
   (not raising) when a binding lacks a module.
 - `prettyqtmarkdown/` + `prettyqt/docs/` (entry point: `prettyqt/docs/gen_pages.py`): mknodes-based docs
@@ -62,6 +88,7 @@ on `copier update` (flat layout, both Qt bindings in CI, ty overrides, gh-pages 
 | Argument type conversion | `prettyqt/utils/datatypes.py` |
 | Docs site structure | `prettyqt/docs/gen_pages.py`, `prettyqt/docs/build_root.py`, `prettyqt/docs/build_index.py`, `prettyqt/docs/SUMMARY.md` |
 | Hand-written guide pages | `prettyqt/docs/api_guidelines/`, `prettyqt/docs/features/` |
+| Dataframe models / viewers | `prettyqt/dataframes/` (`frames/` backends, `pandasmodels/`, `pandaswidgets/`) |
 | PyInstaller hook | `prettyqt/__pyinstaller/` |
 | Tests | `tests/test_<module>.py` (one file per package), fixtures in `tests/conftest.py` |
 
