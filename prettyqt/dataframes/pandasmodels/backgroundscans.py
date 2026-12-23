@@ -102,7 +102,7 @@ class BackgroundScans(core.Object):
         with self._lock:
             if self._worker is None and self._queue:
                 self._worker = threading.Thread(
-                    target=self._run, name="cutepandas-scan", daemon=True
+                    target=self._run, name="prettyqt-scan", daemon=True
                 )
                 self._worker.start()
 
