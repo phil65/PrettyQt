@@ -75,7 +75,11 @@ class BackgroundScans(core.Object):
         return self.PENDING
 
     def set(self, key: Hashable, value: Any):
-        """Store a value computed elsewhere (e.g. synchronously for a small frame)."""
+        """Store a value computed elsewhere (e.g. synchronously for a small frame).
+
+        A scan of the key still queued or running is dropped.
+        """
+        self._versions[key] = self._versions.get(key, 0) + 1
         self._values[key] = value
         self._pending.discard(key)
 
@@ -113,6 +117,8 @@ class BackgroundScans(core.Object):
                     self._worker = None
                     return
                 generation, key, version, fn = self._queue.popleft()
+            if version != self._versions.get(key, 0):  # discarded while queued
+                continue
             try:
                 value = fn()
             except Exception:

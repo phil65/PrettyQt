@@ -225,7 +225,9 @@ class ColumnProfileWidget(TranslateMixin, widgets.Widget):
         raise KeyError(msg)
 
     def set_stats(self, info: ColumnInfo, stats: ColumnStats):
-        """Show precomputed statistics (GUI thread)."""
+        """Show precomputed statistics (GUI thread); drops a pending `set_column()`."""
+        self._scans.reset()
+        self._pending_info = None
         self._show_title(info)
         share = f" ({stats.null_count / stats.count:.1%})" if stats.count else ""
         values = {

@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 
 from prettyqt import constants
-from prettyqt.dataframes import pandasmodels
+from prettyqt.dataframes import frames, pandasmodels
 from prettyqt.dataframes.pandasmodels.backgroundscans import BackgroundScans
 
 
@@ -70,6 +70,34 @@ def test_discard_drops_one_key(qtbot):
     with qtbot.waitSignal(scans.ready) as blocker:
         assert scans.get("a", lambda: "new") is PENDING
     assert blocker.args == ["a", "new"]
+
+
+def test_discarded_scans_in_the_queue_do_not_run(qtbot):
+    scans = BackgroundScans()
+    ran = []
+    for number in range(3):  # e.g. three edits of a column before the worker starts
+        scans.get("a", lambda number=number: ran.append(number) or number)
+        if number < 2:
+            scans.discard("a")
+    with qtbot.waitSignal(scans.ready) as blocker:
+        pass
+    assert blocker.args == ["a", 2]
+    assert ran == [2]
+
+
+def test_set_drops_a_running_scan(qtbot):
+    scans = BackgroundScans()
+    started, release = threading.Event(), threading.Event()
+    results = []
+    scans.ready.connect(lambda key, value: results.append((key, value)))
+    scans.get("a", lambda: started.set() or (release.wait(5) and "old"))
+    qtbot.waitUntil(started.is_set)
+    scans.set("a", "new")
+    scans.get("b", lambda: "b")
+    release.set()
+    qtbot.waitUntil(lambda: ("b", "b") in results)
+    assert results == [("b", "b")]
+    assert scans.get("a", lambda: "unused") == "new"
 
 
 def test_failed_scan_gives_none(qtbot):
@@ -161,3 +189,19 @@ def test_column_profile_computed_in_background(qtbot):
     assert widget.value_labels["Unique"].text() == "2"
     qtbot.wait(50)
     assert widget.value_labels["Unique"].text() == "2"  # no late result for "a"
+
+
+def test_set_stats_drops_the_pending_column(qtbot):
+    from prettyqt.dataframes import pandaswidgets
+
+    df = pd.DataFrame({"a": [1, 2, 3], "b": ["x", "y", "y"]})
+    source = frames.as_source(df)
+    widget = pandaswidgets.ColumnProfileWidget()
+    qtbot.addWidget(widget)
+    widget.sync_scan_rows = 0
+    widget.set_column(df, "a")
+    widget.set_stats(source.columns[1], source.describe(1))  # computed elsewhere
+    assert not widget.is_scanning()
+    qtbot.wait(150)
+    assert "<b>b</b>" in widget.title.text()
+    assert widget.value_labels["Unique"].text() == "2"
