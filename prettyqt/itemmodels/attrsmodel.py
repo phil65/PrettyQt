@@ -1,5 +1,6 @@
 from collections.abc import Sequence
 import logging
+from typing import Any, cast
 
 from attr import _make
 import attrs
@@ -28,7 +29,7 @@ class AttrsModel(itemmodels.BaseDataclassModel):
                 return False
 
     def get_fields(self):
-        fields = attrs.fields(self.Class)
+        fields = attrs.fields(cast("Any", self.Class))
         return {field.name: field for field in fields}
 
     def _is_frozen(self) -> bool:

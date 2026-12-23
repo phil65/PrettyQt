@@ -1,23 +1,88 @@
 name: Build
 
-on: [push, pull_request]
+# Pushes to branches run the core matrix; tags (releases), pull requests, the weekly run
+# and manual runs the full one (see the test job's exclude)
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "0 4 * * 1"  # Mondays: the full matrix on the default branch
+  workflow_dispatch:
+
+concurrency:  # A newer push to the same branch replaces the run in progress
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 env:
   FORCE_COLOR: 1
   RUFF_OUTPUT_FORMAT: github
 
 jobs:
+  lint:
+    # Once, not per test job: the results don't depend on the platform
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - uses: tlambert03/setup-qt-libs@v1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: pyproject.toml
+          python-version: "3.14"
+
+      # Project-specific (prettyqt): ty checks against the PySide6 stubs, the PyQt6-only
+      # modules (QScintilla) need PyQt6, and the docs helpers import the docs group:
+      # same environment as the pre-commit hook.
+      - name: Install dependencies (all extras and groups)
+        run: uv sync --all-extras
+
+      # ruff / ty come from the `lint` group (unpinned: the newest versions).
+      - name: Check for code issues (ruff check)
+        run: uv run --no-sync ruff check .
+
+      - name: Check code format (ruff format)
+        run: uv run --no-sync ruff format --check .
+
+      - name: Static type checking (ty)
+        run: uv run --no-sync ty check
+
   test:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     # The newest entry is a CPython pre-release: test it early, but don't let it block the build.
-    # When a new CPython ships: bump this version and the matrix range end (stable versions must pass).
-    continue-on-error: ${{ matrix.python_version == '3.16' }}
+    # When a new CPython ships: bump this version, the matrix range end and `linux_only`
+    # (stable versions must pass).
+    # A free-threaded build (`t` suffix, no GIL) is allowed to fail too: C extensions may lag.
+    continue-on-error: ${{ matrix.python_version == '3.16' || endsWith(matrix.python_version, 't') }}
     strategy:
       fail-fast: false
       matrix:
         python_version: ["3.14", "3.15", "3.16"]
         os: ["ubuntu-latest", "macos-latest", "windows-latest"]
+        exclude:
+          # The pre-release on Linux
+          # only: without wheels the other platforms compile for minutes, then fail anyway.
+          - os: macos-latest
+            python_version: "3.16"
+          - os: windows-latest
+            python_version: "3.16"
+          # Branch pushes: Linux on every stable version, Windows on the oldest; macOS, the
+          # other Windows versions and the pre-release in the full matrix.
+          # "none" matches nothing: the full matrix excludes nothing more.
+          - os: ${{ (startsWith(github.ref, 'refs/tags/') || github.event_name != 'push') && 'none' || 'macos-latest' }}
+          - os: ${{ (startsWith(github.ref, 'refs/tags/') || github.event_name != 'push') && 'none' || 'windows-latest' }}
+            python_version: "3.15"
+          - python_version: ${{ (startsWith(github.ref, 'refs/tags/') || github.event_name != 'push') && 'none' || '3.16' }}
+        include:
+          # Coverage in one job only: it slows the tests down
+          - python_version: "3.14"
+            os: ubuntu-latest
+            coverage: true
     env:
       # Project-specific (prettyqt): headless Qt.
       DISPLAY: ":99.0"
@@ -52,13 +117,6 @@ jobs:
       - name: Install dependencies (PyQt6)
         run: uv sync --extra pyqt6 --extra addons --no-group docs
 
-      # ruff comes from the pinned `lint` group, same version as pre-commit.
-      - name: Check for code issues (ruff check)
-        run: uv run --no-sync ruff check .
-
-      - name: Check code format (ruff format)
-        run: uv run --no-sync ruff format --check .
-
       - name: Run tests (PyQt6)
         uses: coactions/setup-xvfb@v1
         timeout-minutes: 10
@@ -74,16 +132,8 @@ jobs:
         with:
           run: uv run --no-sync pytest --doctest-modules --cov-report=xml --cov=prettyqt --cov-report=term-missing
 
-      # Project-specific (prettyqt): ty checks against the PySide6 stubs, the PyQt6-only
-      # modules (QScintilla) need PyQt6, and the docs helpers import the docs group:
-      # same environment as the pre-commit hook.
-      - name: Install dependencies (all extras and groups, for ty)
-        run: uv sync --all-extras
-
-      - name: Static type checking (ty)
-        run: uv run --no-sync ty check
-
       - name: Upload test results to Codecov
+        if: matrix.coverage
         # The upload sometimes hangs; never let it fail or block the build.
         timeout-minutes: 5
         continue-on-error: true
@@ -147,7 +197,7 @@ jobs:
   release:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    needs: test
+    needs: [lint, test]
     if: startsWith(github.ref, 'refs/tags/')
     permissions:
       # this permission is mandatory for trusted publishing
@@ -169,7 +219,7 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: pyproject.toml
-          cache-suffix: py${{ matrix.python_version }}
+          cache-suffix: py3.14
 
       - name: Build package
         run: uv build

@@ -24,7 +24,7 @@ body = """
 {{ self::commit_line(commit=commit) }}
 {%- endfor %}
 {% endif %}\
-{% for group, commits in commits | group_by(attribute="group") %}
+{% for group, commits in commits | filter(attribute="breaking", value=false) | group_by(attribute="group") %}
 ### {{ group | striptags | trim | upper_first }}
 {% for commit in commits %}
 {{ self::commit_line(commit=commit) }}

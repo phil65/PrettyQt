@@ -28,7 +28,7 @@ SCOPE: bidict[ScopeStr, core.QSettings.Scope] = bidict(
 )
 
 
-class Settings_(  # noqa: N801
+class Settings_(
     core.ObjectMixin, core.QSettings, MutableMapping, metaclass=datatypes.QABCMeta
 ):
     """Persistent platform-independent application settings."""

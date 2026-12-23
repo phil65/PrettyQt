@@ -1,9 +1,10 @@
 # Changes here will be overwritten by Copier
-_commit: v2.15.0
+_commit: v2.20.0
 _src_path: https://github.com/phil65/copier-phil65.git
 author_email: philipptemminghoff@gmail.com
 author_fullname: Philipp Temminghoff
 author_username: phil65
+ci_free_threading: false
 copyright_date: '2019'
 copyright_holder: Philipp Temminghoff
 copyright_holder_email: philipptemminghoff@gmail.com

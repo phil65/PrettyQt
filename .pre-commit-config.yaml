@@ -1,6 +1,8 @@
 default_language_version:
   python: python3.14
 default_stages: [pre-commit]
+# `prek install` sets up all three (the tests run on push, commit messages are checked).
+default_install_hook_types: [pre-commit, commit-msg, pre-push]
 # Hooks run with `uv run --no-sync`: they use the venv exactly as you synced it
 # (e.g. `uv sync --all-extras`). Plain `uv run` would re-sync without extras
 # and break tests that need them.
@@ -11,6 +13,12 @@ repos:
     rev: v6.0.0
     hooks:
       - id: check-added-large-files
+      # Codex reads 32 KiB of AGENTS.md in total and cuts off the rest without an error.
+      - id: check-added-large-files
+        alias: agents-md-size
+        name: AGENTS.md is at most 32 KiB
+        files: (^|/)AGENTS\.md$
+        args: [--maxkb=32, --enforce-all]
       - id: check-case-conflict
       - id: check-merge-conflict
       - id: check-toml
@@ -60,7 +68,8 @@ repos:
         pass_filenames: false
         require_serial: true
 
-  # Phase 4: Tests (most expensive, system command)
+  # Phase 4: Tests (most expensive, system command): on push, not on every commit. Commits
+  # stay fast (no long hook holding the index), and pushing several commits tests once.
   - repo: local
     hooks:
       - id: pytest-check
@@ -71,6 +80,7 @@ repos:
         pass_filenames: false
         always_run: true
         require_serial: true
+        stages: [pre-push]
 
   # Phase 5: Commit message validation (final)
   - repo: https://github.com/commitizen-tools/commitizen

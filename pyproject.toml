@@ -100,6 +100,7 @@ dev = [
   "pytest",
   "pytest-cov",
   "pytest-qt",
+  "pytest-xdist",  # CI runs the tests in parallel (-n auto)
   "pytest-xvfb;platform_system == 'Linux'",
 ]
 benchmark = ["pyinstrument"]
@@ -114,11 +115,9 @@ docs = [
   "pymdown-extensions",
 ]
 lint = [
+  "ruff",
+  "ty",
   # Only add below (Copier)
-  # Pinned on purpose: CI, pre-commit and editors all run exactly these versions.
-  # Bump them here (template) and roll out via `copier update`.
-  "ruff==0.17.6",
-  "ty==0.0.110",
   "types-Deprecated",
   "types-python-dateutil",
 ]
