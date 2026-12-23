@@ -356,19 +356,19 @@ class ModelWidget[ModelT: BaseModel](widgets.Widget):
         """Apply field constraints to editor widget if applicable."""
         # Handle minimum/maximum constraints for numeric fields
         if isinstance(editor, widgets.SpinBox | widgets.DoubleSpinBox):
-            if hasattr(field_info, "ge") and field_info.ge is not None:  # pyright: ignore
-                editor.set_minimum(field_info.ge)  # pyright: ignore
-            elif hasattr(field_info, "gt") and field_info.gt is not None:  # pyright: ignore
+            if hasattr(field_info, "ge") and field_info.ge is not None:
+                editor.set_minimum(field_info.ge)
+            elif hasattr(field_info, "gt") and field_info.gt is not None:
                 editor.set_minimum(
-                    field_info.gt  # pyright: ignore
+                    field_info.gt
                     + (1 if isinstance(editor, widgets.SpinBox) else 0.000001)
                 )
 
-            if hasattr(field_info, "le") and field_info.le is not None:  # pyright: ignore
-                editor.set_maximum(field_info.le)  # pyright: ignore
-            elif hasattr(field_info, "lt") and field_info.lt is not None:  # pyright: ignore
+            if hasattr(field_info, "le") and field_info.le is not None:
+                editor.set_maximum(field_info.le)
+            elif hasattr(field_info, "lt") and field_info.lt is not None:
                 editor.set_maximum(
-                    field_info.lt  # pyright: ignore
+                    field_info.lt
                     - (1 if isinstance(editor, widgets.SpinBox) else 0.000001)
                 )
 
@@ -376,9 +376,9 @@ class ModelWidget[ModelT: BaseModel](widgets.Widget):
         if (
             isinstance(editor, widgets.LineEdit)
             and hasattr(field_info, "pattern")
-            and field_info.pattern  # pyright: ignore
+            and field_info.pattern
         ):
-            editor.set_regex_validator(field_info.pattern)  # pyright: ignore
+            editor.set_regex_validator(field_info.pattern)
 
     def _update_editors_from_model(self) -> None:
         """Update editors with values from the current model."""
