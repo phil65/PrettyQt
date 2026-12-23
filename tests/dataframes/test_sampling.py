@@ -59,28 +59,33 @@ def test_describe_samples_near_unique_columns(small_sampling, backend):
         "pyarrow": pa.Table.from_pandas(df, preserve_index=False),
     }[backend]
     src = frames.as_source(frame)
-    stats = src.describe(0, top=5)
+    stats = src.describe(0, top=5, sample=True)
     assert stats.sample_size == 200
     assert stats.unique == rows - rows // 10  # all distinct: the estimate is exact
     assert stats.null_count == rows // 10
     assert len(stats.top) == 5
     assert all(count == 1 for _, count in stats.top)
     assert (stats.min, stats.max) == (1.0, float(rows - 1))  # still exact
-    exact = src.describe(1, top=3)
+    default = src.describe(0, top=5)  # exact unless asked for
+    assert default.sample_size is None
+    assert default.unique == rows - rows // 10
+    exact = src.describe(1, top=3, sample=True)
     assert exact.sample_size is None
     assert exact.unique == 7
-    assert sum(count for _, count in src.describe(1, top=7).top) == rows
+    assert sum(count for _, count in src.describe(1, top=7, sample=True).top) == rows
 
 
 def test_describe_small_column_is_exact():
-    stats = frames.as_source(pd.DataFrame({"a": np.arange(100.0)})).describe(0)
+    stats = frames.as_source(pd.DataFrame({"a": np.arange(100.0)})).describe(
+        0, sample=True
+    )
     assert stats.sample_size is None
     assert stats.unique == 100
 
 
 def test_profile_widget_marks_sampled_statistics(qtbot, small_sampling):
     df = pd.DataFrame({"id": np.arange(5000)})
-    widget = pandaswidgets.ColumnProfileWidget(df, "id")
+    widget = pandaswidgets.ColumnProfileWidget(df, "id", sample_top_values=True)
     qtbot.addWidget(widget)
     widget.show()
     assert widget.value_labels["Unique"].text() == "≈5000"
@@ -92,3 +97,14 @@ def test_profile_widget_marks_sampled_statistics(qtbot, small_sampling):
     widget.set_column(pd.DataFrame({"a": [1, 1, 2]}), "a")
     assert not widget.sample_note.isVisible()
     assert widget.value_labels["Unique"].text() == "2"
+
+
+def test_profile_widget_is_exact_by_default(qtbot, small_sampling):
+    df = pd.DataFrame({"id": np.arange(5000)})
+    widget = pandaswidgets.ColumnProfileWidget(df, "id")
+    qtbot.addWidget(widget)
+    assert widget.value_labels["Unique"].text() == "5000"
+    assert widget.sample_note.isHidden()
+    widget.sample_top_values = True
+    widget.set_column(df, "id")
+    assert widget.value_labels["Unique"].text() == "≈5000"

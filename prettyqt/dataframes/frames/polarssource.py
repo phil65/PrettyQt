@@ -136,7 +136,13 @@ class PolarsSource:
             return series.drop_nulls().unique(maintain_order=True).to_list()
         return None
 
-    def describe(self, column: int, top: int = 10) -> ColumnStats:
+    def describe(
+        self,
+        column: int,
+        top: int = 10,
+        *,
+        sample: bool = False,
+    ) -> ColumnStats:
         info = self.columns[column]
         series = self._column(column)
         lo = hi = mean = std = None

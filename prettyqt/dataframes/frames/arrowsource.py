@@ -185,7 +185,9 @@ class ArrowSource:
             return []
         return col.unify_dictionaries().chunk(0).dictionary.to_pylist()
 
-    def describe(self, column: int, top: int = 10) -> ColumnStats:
+    def describe(
+        self, column: int, top: int = 10, *, sample: bool = False
+    ) -> ColumnStats:
         info = self.columns[column]
         col = self._table.column(column)
         lo = hi = mean = std = None
@@ -201,7 +203,7 @@ class ArrowSource:
         top_values: list[tuple[Any, int]] = []
         sample_size = None
         try:
-            if len(col) >= sampling.SAMPLE_MIN_ROWS:
+            if sample and len(col) >= sampling.SAMPLE_MIN_ROWS:
                 positions = sampling.sample_positions(len(col))
                 sample_counts = value_counts(col.take(positions))
                 counts = sample_counts.field("counts").to_numpy(zero_copy_only=False)

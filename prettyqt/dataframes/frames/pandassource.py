@@ -274,7 +274,9 @@ class PandasSource:
             return _python(lo), _python(hi)
         return _python(series.min()), _python(series.max())
 
-    def describe(self, column: int, top: int = 10) -> ColumnStats:
+    def describe(
+        self, column: int, top: int = 10, *, sample: bool = False
+    ) -> ColumnStats:
         info = self.columns[column]
         series = self._column(column)
         lo = hi = mean = std = None
@@ -290,7 +292,7 @@ class PandasSource:
         unique: int | None = None
         top_values: list[tuple[Any, Any]] = []
         sample_size = None
-        if len(series) >= sampling.SAMPLE_MIN_ROWS:
+        if sample and len(series) >= sampling.SAMPLE_MIN_ROWS:
             positions = sampling.sample_positions(len(series))
             counted = _count_values(series.take(positions), top)
             if counted is not None and sampling.is_near_unique(counted[0]):

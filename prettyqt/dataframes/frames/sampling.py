@@ -3,9 +3,9 @@
 Counting the distinct and the most frequent values of a column takes a hash table
 over all its values. For a column whose values are nearly all distinct (ids,
 measurements, timestamps) that table is as large as the column (4 s and +1 GB at
-10M rows) and the "top values" it yields are mostly counts of 1. `describe` of a
-source therefore counts a random sample first: if most sampled values are distinct,
-the top values come from the sample and the distinct count is estimated
+10M rows) and the "top values" it yields are mostly counts of 1. With `sample=True`,
+`describe` of a source therefore counts a random sample first: if most sampled values
+are distinct, the top values come from the sample and the distinct count is estimated
 (`ColumnStats.sample_size` is set); otherwise the whole column is counted exactly.
 """
 

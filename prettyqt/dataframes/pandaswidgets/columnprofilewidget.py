@@ -90,9 +90,9 @@ class ColumnProfileWidget(TranslateMixin, widgets.Widget):
     """Basic statistics and the most frequent values of one column of any frame.
 
     Shows dtype, row / null / unique counts, min / max / mean / std and the top values
-    with a share bar. For a large column of mostly distinct values the unique count
-    is an estimate ("≈") and the top values come from a sample (`sample_note` says
-    so), see `ColumnStats.sample_size`.
+    with a share bar. All are exact by default. With `sample_top_values=True`, the unique
+    count of a large column of mostly distinct values is an estimate ("≈") and its top
+    values come from a sample (`sample_note` says so): much faster and with less memory.
 
     `set_column()` computes the statistics (`FrameSource.describe`, a full column
     scan): right away for frames up to `sync_scan_rows` rows, else in a worker thread
@@ -124,12 +124,15 @@ class ColumnProfileWidget(TranslateMixin, widgets.Widget):
         column: Any = None,
         *,
         top: int = 10,
+        sample_top_values: bool = False,
         translate: Translate | None = None,
         **kwargs,
     ):
         super().__init__(**kwargs)
         self._translate = translate
         self.top = top
+        self.sample_top_values = sample_top_values
+        """Allow sampled statistics (`describe(sample=True)`), from the next column on."""
         self.sync_scan_rows = SYNC_SCAN_ROWS
         """Frames with more rows are profiled in a worker thread."""
         self._scans = BackgroundScans(parent=self)
@@ -202,12 +205,15 @@ class ColumnProfileWidget(TranslateMixin, widgets.Widget):
         pos = self._position(source, column)
         info = source.columns[pos]
         self._scans.reset()  # drop the result for a previous column
+        describe = functools.partial(
+            source.describe, pos, top=self.top, sample=self.sample_top_values
+        )
         if source.row_count <= self.sync_scan_rows:
-            self.set_stats(info, source.describe(pos, top=self.top))
+            self.set_stats(info, describe())
             return
         self._show_pending(info)
         self._pending_info = info
-        self._scans.get(pos, functools.partial(source.describe, pos, top=self.top))
+        self._scans.get(pos, describe)
 
     def is_scanning(self) -> bool:
         """True while `set_column()` computes the statistics in a worker."""
