@@ -108,3 +108,12 @@ def test_profile_widget_is_exact_by_default(qtbot, small_sampling):
     widget.sample_top_values = True
     widget.set_column(df, "id")
     assert widget.value_labels["Unique"].text() == "≈5000"
+
+
+def test_mostly_null_column_is_counted_exactly(small_sampling):
+    column = np.full(5000, np.nan)
+    column[::100] = 1.0  # 50 times the same value, 2 or so of them in the sample
+    stats = frames.as_source(pd.DataFrame({"a": column})).describe(0, sample=True)
+    assert stats.sample_size is None
+    assert stats.unique == 1
+    assert stats.top == [(1.0, 50)]

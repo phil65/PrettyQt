@@ -205,9 +205,9 @@ class ColumnProfileWidget(TranslateMixin, widgets.Widget):
         pos = self._position(source, column)
         info = source.columns[pos]
         self._scans.reset()  # drop the result for a previous column
-        describe = functools.partial(
-            source.describe, pos, top=self.top, sample=self.sample_top_values
-        )
+        describe = functools.partial(source.describe, pos, top=self.top)
+        if self.sample_top_values:  # only then: other sources may not know `sample`
+            describe = functools.partial(describe, sample=True)
         if source.row_count <= self.sync_scan_rows:
             self.set_stats(info, describe())
             return

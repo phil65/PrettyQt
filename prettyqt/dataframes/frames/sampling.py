@@ -18,6 +18,8 @@ SAMPLE_ROWS = 100_000
 """Rows in the sample."""
 NEAR_UNIQUE = 0.5
 """Sampled if more than this share of the sampled non-null values is distinct."""
+MIN_SAMPLED_VALUES = 0.1
+"""Share of `SAMPLE_ROWS` that must be non-null for the sample to be used."""
 _HEAVY_COUNT = 10
 """A value seen this often in the sample is frequent ("heavy") in the column."""
 
@@ -30,9 +32,16 @@ def sample_positions(rows: int, size: int | None = None, seed: int = 0) -> np.nd
 
 
 def is_near_unique(sample_counts: np.ndarray) -> bool:
-    """True if most sampled non-null values are distinct (counts: one per value)."""
+    """True if most sampled non-null values are distinct (counts: one per value).
+
+    False if the sample has few non-null values (a mostly null column): they say little
+    about the column, and counting its few values exactly is cheap.
+    """
     sampled = int(sample_counts.sum())
-    return sampled > 0 and len(sample_counts) > NEAR_UNIQUE * sampled
+    return (
+        sampled >= MIN_SAMPLED_VALUES * SAMPLE_ROWS
+        and len(sample_counts) > NEAR_UNIQUE * sampled
+    )
 
 
 def estimate_distinct(sample_counts: np.ndarray, population: int) -> int:
