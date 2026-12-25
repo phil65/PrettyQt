@@ -205,9 +205,24 @@ class AbstractItemViewMixin(widgets.AbstractScrollAreaMixin, _AbstractItemViewBa
 
     def selectAll(self):
         """Override, we dont want to selectAll for too many items bc of performance."""
-        if self.model() is None:
+        model = self.model()
+        if model is None:
             return
-        if self.model().rowCount() * self.model().columnCount() > 1_000_000:  # noqa: PLR2004
+        root = self.rootIndex()
+        rows = model.rowCount(root)
+        if isinstance(self, widgets.QListView):
+            cols = 1
+        elif isinstance(self, widgets.QTreeView):
+            header = self.header()
+            cols = header.count() if header is not None else 1
+        elif isinstance(self, widgets.QTableView):
+            header = self.horizontalHeader()
+            cols = header.count() if header is not None else 1
+        elif isinstance(model, core.QAbstractListModel):
+            cols = 1
+        else:
+            cols = model.columnCount(root)
+        if rows * cols > 1_000_000:  # noqa: PLR2004
             logger.warning("Too many cells to select.")
             return
         super().selectAll()

@@ -27,15 +27,22 @@ class SlideAnimation(core.PropertyAnimation):
         self.set_end_value(end)
         self.setDuration(duration)
 
+    def _get_target_pos(self) -> core.QPoint:
+        target = self.targetObject()
+        if isinstance(target, QtWidgets.QWidget):
+            return target.geometry().topLeft()
+        parent = self.parent()
+        if isinstance(parent, QtWidgets.QWidget):
+            return parent.geometry().topLeft()
+        return core.QPoint(0, 0)
+
     def set_start_value(self, point: datatypes.PointType):
         offset = datatypes.to_point(point)
-        pos = cast("QtWidgets.QWidget", self.parent()).geometry().topLeft()
-        self.setStartValue(pos + offset)
+        self.setStartValue(self._get_target_pos() + offset)
 
     def set_end_value(self, point: datatypes.PointType):
         offset = datatypes.to_point(point)
-        pos = cast("QtWidgets.QWidget", self.parent()).geometry().topLeft()
-        self.setEndValue(pos + offset)
+        self.setEndValue(self._get_target_pos() + offset)
 
     def apply_to(self, obj: QtWidgets.QWidget | Callable):
         if isinstance(obj, QtWidgets.QWidget):
