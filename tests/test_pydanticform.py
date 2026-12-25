@@ -10,7 +10,7 @@ import pytest
 
 pydantic = pytest.importorskip("pydantic")
 
-from prettyqt import custom_widgets, widgets  # noqa: E402
+from prettyqt import constants, custom_widgets, widgets  # noqa: E402
 from prettyqt.custom_widgets import pydanticform as pf  # noqa: E402
 
 
@@ -1543,3 +1543,103 @@ def test_large_int_editor(qtbot):
     editor.clear()
     assert form.get_value() is None
     assert form.get_errors() == {"plain": pf.EMPTY_VALUE_MESSAGE}
+
+
+def test_result_is_not_shared(qtbot):
+    class Item(pydantic.BaseModel):
+        tags: dict[str, Any] = pydantic.Field({})
+
+    class Rows(pydantic.BaseModel):
+        model_config = pydantic.ConfigDict(extra="allow")
+        n: int = 1
+
+    class Model(pydantic.BaseModel):
+        items: list[Item] = pydantic.Field([Item(tags={"a": [1]})])
+        anything: Any = pydantic.Field({"k": [1]})
+        rows: list[Rows] = pydantic.Field([Rows(more=[1])])  # ty: ignore[unknown-argument]
+        hidden: Any = pydantic.Field({"k": [1]}, json_schema_extra={"hidden": True})
+
+    form = pf.PydanticForm(Model, debounce_ms=0)
+    qtbot.addWidget(form)
+    result = form.get_value()
+    result.items[0].tags["a"].append(2)
+    result.anything["k"].append(2)
+    result.rows[0].model_extra["more"].append(2)
+    result.hidden["k"].append(2)
+    assert form.get_value() == Model()
+
+
+def test_section_counts_values_written_differently_as_default(qtbot):
+    class Item(pydantic.BaseModel):
+        name: str = "n"
+        data: dict[str, int] = pydantic.Field({})
+
+    class Sub(pydantic.BaseModel):
+        a: int = 1
+
+    class Nested(pydantic.BaseModel):
+        sub: Sub = Sub()
+        items: list[Item] = pydantic.Field([Item()])
+
+    class Model(pydantic.BaseModel):
+        out: pathlib.Path = pydantic.Field(
+            pathlib.Path("a"), json_schema_extra={"section": "S"}
+        )
+        flag: bool = pydantic.Field(True, json_schema_extra={"section": "S"})
+        nested: Nested = pydantic.Field(Nested(), json_schema_extra={"section": "S"})
+
+    form = pf.PydanticForm(Model, debounce_ms=0)
+    qtbot.addWidget(form)
+    section = form.get_section("S")
+    for value in (Model(), {"out": "a", "flag": 1}, Model().model_dump(mode="json")):
+        form.set_value(value)
+        assert section.get_modified_count() == 0
+        assert not section.is_expanded()
+    form.set_value({"out": "b"})
+    assert section.get_modified_count() == 1
+    assert section.is_expanded()
+
+
+def test_condition_of_a_value_written_differently(qtbot):
+    class Model(pydantic.BaseModel):
+        on: bool = False
+        extra: int = pydantic.Field(3, json_schema_extra={"when": {"on": [True]}})
+
+    form = pf.PydanticForm(Model, debounce_ms=0)
+    qtbot.addWidget(form)
+    form.set_value({"on": 1})
+    assert form.is_field_shown("extra")
+    form.set_value({"on": 0})
+    assert not form.is_field_shown("extra")
+
+
+def test_undone_edit_gives_the_loaded_value_back(qtbot):
+    class Model(pydantic.BaseModel):
+        cols: tuple[str, ...] = ("a", "b")
+        path: pathlib.Path = pathlib.Path("a")
+
+    form = pf.PydanticForm(Model, debounce_ms=0)
+    qtbot.addWidget(form)
+    form.set_value({"path": "a"})
+    before = form.get_raw_value()
+    editor = form.get_editor("cols").editor
+    qtbot.keyClicks(editor, ", c")
+    form.get_editor("path").set_value(pathlib.Path("b"))
+    assert form.get_value() == Model(cols=("a", "b", "c"), path=pathlib.Path("b"))
+    for _ in range(3):
+        qtbot.keyClick(editor, constants.Key.Key_Backspace)
+    form.get_editor("path").set_value(pathlib.Path("a"))
+    assert form.get_raw_value() == before
+
+
+def test_float_editor_keeps_the_decimals_of_the_application(qtbot):
+    class Model(pydantic.BaseModel):
+        rate: float = 0.1
+
+    form = pf.PydanticForm(Model, debounce_ms=0)
+    qtbot.addWidget(form)
+    editor = form.get_editor("rate")
+    editor.setDecimals(2)
+    form.set_value(Model(rate=0.123))
+    assert editor.decimals() == 2  # noqa: PLR2004
+    assert form.get_value() == Model(rate=0.123)
