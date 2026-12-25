@@ -363,12 +363,43 @@ class QtMarkdownRenderer:
     def render(
         self, document: QtGui.QTextDocument, text: str, theme: RenderTheme
     ) -> list[str]:
-        document.setMarkdown(
-            text, QtGui.QTextDocument.MarkdownFeature.MarkdownDialectGitHub
+        # raw HTML is shown as text, never interpreted
+        features = (
+            QtGui.QTextDocument.MarkdownFeature.MarkdownDialectGitHub
+            | QtGui.QTextDocument.MarkdownFeature.MarkdownNoHTML
         )
+        document.setMarkdown(text, features)
+        self._replace_images(document, theme)
         self._style_inline_code(document, theme)
         self._style_tables(document, theme)
         return self._style_code_blocks(document, theme)
+
+    @staticmethod
+    def _replace_images(document: QtGui.QTextDocument, theme: RenderTheme):
+        """Show links instead of images the view does not provide itself."""
+        images: list[tuple[int, int, QtGui.QTextImageFormat]] = []
+        block = document.begin()
+        while block.isValid():
+            it = block.begin()
+            while not it.atEnd():
+                fragment = it.fragment()
+                char_format = fragment.charFormat()
+                if fragment.isValid() and char_format.isImageFormat():
+                    image = char_format.toImageFormat()
+                    if not image.name().startswith(LOCAL_IMAGE_SCHEMES):
+                        images.append((fragment.position(), fragment.length(), image))
+                it += 1
+            block = block.next()
+        cursor = QtGui.QTextCursor(document)
+        for position, length, image in reversed(images):
+            cursor.setPosition(position)
+            cursor.setPosition(position + length, QtGui.QTextCursor.MoveMode.KeepAnchor)
+            link = QtGui.QTextCharFormat()
+            link.setAnchor(True)
+            link.setAnchorHref(image.name())
+            link.setForeground(QtGui.QColor(theme.link))
+            alt = image.stringProperty(QtGui.QTextFormat.Property.ImageAltText)
+            cursor.insertText(alt or image.name(), link)
 
     @staticmethod
     def _is_code(block: QtGui.QTextBlock) -> bool:

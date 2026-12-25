@@ -269,7 +269,9 @@ class MessageBrowser(QtWidgets.QTextBrowser):
             return self._images[url]
         if url.startswith("mermaid:"):
             return mermaid.get_image(url)
-        return None  # never load anything else (remote or local files)
+        # Never load anything else (remote or local files). Not None: Qt would then open
+        # a file itself.
+        return QtGui.QImage()
 
     def get_code_blocks(self) -> list[str]:
         """The text of the code blocks of the rendered Markdown."""

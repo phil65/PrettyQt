@@ -364,13 +364,10 @@ def test_links_and_copy(qtbot):
     view.get_widget(msg).copy_button.click()
     assert copied[-1] == "[x](https://qt.io)\n\n```\ncode here\n```"
     assert links == ["https://qt.io"]  # copying never navigates
-    assert (
-        browser.loadResource(
-            QtGui.QTextDocument.ResourceType.ImageResource.value,
-            QtCore.QUrl("https://example.com/x.png"),
-        )
-        is None
-    )  # never loads remote resources
+    assert browser.loadResource(
+        QtGui.QTextDocument.ResourceType.ImageResource.value,
+        QtCore.QUrl("https://example.com/x.png"),
+    ).isNull()  # never loads remote resources
 
 
 def test_to_markdown(qtbot):
@@ -705,8 +702,8 @@ def test_no_local_files_loaded(qtbot, tmp_path):
     msg = view.add_message("assistant", f"![x]({path}) ![y](secret.png)")
     browser = view.get_widget(msg).browser
     kind = QtGui.QTextDocument.ResourceType.ImageResource.value
-    assert browser.loadResource(kind, QtCore.QUrl(str(path))) is None
-    assert browser.loadResource(kind, QtCore.QUrl("secret.png")) is None
+    assert browser.loadResource(kind, QtCore.QUrl(str(path))).isNull()
+    assert browser.loadResource(kind, QtCore.QUrl("secret.png")).isNull()
 
 
 def test_browser_margins_in_height(qapp):
@@ -997,3 +994,33 @@ def test_invalid_copy_link(qtbot, target):
     browser._on_anchor(QtCore.QUrl(f"chat-copy:{target}"))
     assert browser._code_block_at(QtCore.QPoint(10, 8)) in (None, 99)
     assert copied == links == []
+
+
+def test_qt_renderer_shows_html_as_text(qtbot):
+    view = make_view(qtbot, renderer=QtMarkdownRenderer())
+    msg = view.add_message("assistant", "Use List<T> for this.\n\n- item\n\nlast")
+    text = view.get_widget(msg).browser.toPlainText()
+    assert text == "Use List<T> for this.\nitem\nlast"
+
+
+@pytest.mark.parametrize("renderer", [ComrakRenderer, QtMarkdownRenderer])
+def test_local_images_are_links(qtbot, tmp_path, renderer):
+    image = QtGui.QImage(60, 60, QtGui.QImage.Format.Format_RGB32)
+    image.fill(QtGui.QColor("red"))
+    path = tmp_path / "local.png"
+    image.save(str(path))
+    url = QtCore.QUrl.fromLocalFile(str(path)).toString()
+    view = make_view(qtbot, renderer=renderer())
+    msg = view.add_message("assistant", f"a ![picture]({url}) b")
+    browser = view.get_widget(msg).browser
+    assert browser.toPlainText().strip() == "a picture b"
+    # also when the document gets an image in another way
+    browser.setHtml(f'<img src="{url}">')
+    view.flush()
+    shot = browser.grab().toImage()
+    colors = {
+        shot.pixelColor(x, y).name()
+        for x in range(0, shot.width(), 5)
+        for y in range(0, shot.height(), 5)
+    }
+    assert "#ff0000" not in colors
