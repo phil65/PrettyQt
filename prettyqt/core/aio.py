@@ -241,14 +241,22 @@ class AsyncBridge:
             def _on_done(done_task: asyncio.Task[T]) -> None:
                 if result_fut.done():
                     return
-                if done_task.cancelled():
-                    result_fut.cancel()
-                elif (exc := done_task.exception()) is not None:
-                    result_fut.set_exception(exc)
-                else:
-                    result_fut.set_result(done_task.result())
+                # InvalidStateError: cancelled by another thread just now
+                with contextlib.suppress(concurrent.futures.InvalidStateError):
+                    if done_task.cancelled():
+                        result_fut.cancel()
+                    elif (exc := done_task.exception()) is not None:
+                        result_fut.set_exception(exc)
+                    else:
+                        result_fut.set_result(done_task.result())
+
+            def _on_cancel(future: concurrent.futures.Future[T]) -> None:
+                if future.cancelled():
+                    with contextlib.suppress(RuntimeError):  # loop closed
+                        loop.call_soon_threadsafe(task.cancel)
 
             task.add_done_callback(_on_done)
+            result_fut.add_done_callback(_on_cancel)
 
         if on_error is not None:
             result_fut.add_done_callback(lambda f: _report_future_error(f, on_error))

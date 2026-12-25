@@ -300,3 +300,30 @@ def test_async_bridge_stop_reports_a_thread_which_still_runs(qapp, caplog):
     assert "still runs" in caplog.text
     release.set()
     thread.join()
+
+
+@pytest.mark.parametrize("shared", [False, True], ids=["submit", "schedule_coroutine"])
+def test_cancelling_the_future_cancels_the_coroutine(qapp, shared):
+    started, ended = threading.Event(), threading.Event()
+    log = []
+
+    async def job():
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            log.append("cancelled")
+            raise
+        finally:
+            ended.set()
+
+    bridge = core.aio.get_async_bridge() if shared else core.AsyncBridge().start()
+    try:
+        future = core.schedule_coroutine(job()) if shared else bridge.submit(job())
+        assert started.wait(10)
+        assert future.cancel()
+        assert ended.wait(10)
+        assert log == ["cancelled"]
+    finally:
+        core.aio.stop_async_bridge()
+        bridge.stop()
