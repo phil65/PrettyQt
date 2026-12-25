@@ -1,3 +1,4 @@
+import contextlib
 import logging
 from typing import TYPE_CHECKING, Any, cast
 import weakref
@@ -183,6 +184,9 @@ class Fx:
         # widget in a reference cycle (freed by a later GC run, not on `del`).
         self._widget_ref = weakref.ref(widget)
         self._wrapper = None
+        self._fade_timer: AnimationTimer | None = None
+        self._fade_target_opacity: float | None = None
+        self._owns_fade_effect: bool = False
 
     @property
     def _widget(self) -> widgets.QWidget:
@@ -235,6 +239,24 @@ class Fx:
         self._widget.setGraphicsEffect(effect)
         return effect
 
+    def _stop_running_fade(self) -> None:
+        if self._fade_timer is None:
+            return
+        with contextlib.suppress(RuntimeError):
+            self._fade_timer.stop()
+            self._fade_timer.animation.stop()
+        self._fade_timer = None
+
+    def _get_or_create_fade_effect(self) -> widgets.QGraphicsOpacityEffect:
+        effect = self._widget.graphicsEffect()
+        if isinstance(effect, widgets.QGraphicsOpacityEffect):
+            return effect
+        effect = widgets.GraphicsOpacityEffect(self._widget)
+        effect.setOpacity(1.0)
+        self._widget.setGraphicsEffect(effect)
+        self._owns_fade_effect = True
+        return effect
+
     def fade_in(
         self,
         duration: int = 1000,
@@ -242,12 +264,42 @@ class Fx:
         delay: int = 0,
     ) -> AnimationTimer:
         """Trigger a fade-in animation."""
-        return self["windowOpacity"].transition_from(
-            0.0,
-            easing=easing,
-            duration=duration,
-            delay=delay,
-        )
+        self._stop_running_fade()
+        target = self._fade_target_opacity or 1.0
+        self._fade_target_opacity = None
+        if self._widget.isWindow():
+            timer = self["windowOpacity"].animate(
+                0.0,
+                target,
+                easing=easing,
+                duration=duration,
+                delay=delay,
+            )
+            self._fade_timer = timer
+            return timer
+        effect = self._get_or_create_fade_effect()
+        if not delay:
+            effect.setOpacity(0.0)
+        anim = core.PropertyAnimation(parent=self._widget)
+        anim.apply_to(effect.opacity)
+        anim.set_start_value(0.0)
+        anim.set_end_value(target)
+        anim.set_easing(easing)
+        anim.set_duration(duration)
+        timer = self.run(anim, delay=delay)
+        self._fade_timer = timer
+
+        def _cleanup_effect() -> None:
+            if self._fade_timer is timer:
+                self._fade_timer = None
+                if self._owns_fade_effect and target == 1.0:
+                    self._owns_fade_effect = False
+                    if (w := self._widget_ref()) is not None:
+                        with contextlib.suppress(RuntimeError):
+                            w.setGraphicsEffect(None)  # ty: ignore[invalid-argument-type]
+
+        anim.finished.connect(_cleanup_effect)
+        return timer
 
     def fade_out(
         self,
@@ -256,12 +308,34 @@ class Fx:
         delay: int = 0,
     ) -> AnimationTimer:
         """Trigger a fade-out animation."""
-        return self["windowOpacity"].transition_to(
-            0.0,
-            easing=easing,
-            duration=duration,
-            delay=delay,
-        )
+        was_fading = self._fade_timer is not None
+        self._stop_running_fade()
+        if self._widget.isWindow():
+            current = self._widget.windowOpacity()
+            if not was_fading and current > 0.0:
+                self._fade_target_opacity = current
+            timer = self["windowOpacity"].animate(
+                current,
+                0.0,
+                easing=easing,
+                duration=duration,
+                delay=delay,
+            )
+            self._fade_timer = timer
+            return timer
+        effect = self._get_or_create_fade_effect()
+        current = effect.opacity()
+        if not was_fading and current > 0.0:
+            self._fade_target_opacity = current
+        anim = core.PropertyAnimation(parent=self._widget)
+        anim.apply_to(effect.opacity)
+        anim.set_start_value(current)
+        anim.set_end_value(0.0)
+        anim.set_easing(easing)
+        anim.set_duration(duration)
+        timer = self.run(anim, delay=delay)
+        self._fade_timer = timer
+        return timer
 
     def zoom(
         self,

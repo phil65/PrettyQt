@@ -5,14 +5,17 @@ class SequentialAnimationGroup(core.AnimationGroupMixin, core.QSequentialAnimati
     """Sequential group of animations."""
 
     def reverse(self):
-        """Reverse animation in-place by switching start and end values."""
-        for anim in reversed(list(self)):
-            if not isinstance(anim, core.QVariantAnimation):
-                continue
-            old_start = anim.startValue()
-            old_end = anim.endValue()
-            anim.setStartValue(old_end)
-            anim.setEndValue(old_start)
+        """Reverse animation in-place by reversing child order and each animation."""
+        anims = [self.takeAnimation(0) for _ in range(self.animationCount())]
+        for anim in reversed(anims):
+            if isinstance(anim, core.VariantAnimationMixin | SequentialAnimationGroup):
+                anim.reverse()
+            elif isinstance(anim, core.QVariantAnimation):
+                old_start = anim.startValue()
+                old_end = anim.endValue()
+                anim.setStartValue(old_end)
+                anim.setEndValue(old_start)
+            self.addAnimation(anim)
 
     def reversed(self) -> SequentialAnimationGroup:
         """Return a reversed copy of the animation."""

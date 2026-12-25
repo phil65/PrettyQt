@@ -146,7 +146,7 @@ class Notification(widgets.Widget):
         # Fade out animation
         self.fade_out_anim = core.PropertyAnimation()
         self.fade_out_anim.apply_to(self.opacity_effect.opacity)
-        self.fade_in_anim.set_range(1.0, 0.0)
+        self.fade_out_anim.set_range(1.0, 0.0)
 
     def display(self):
         """Display the notification."""

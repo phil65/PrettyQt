@@ -35,10 +35,10 @@ class ToolBarMixin(widgets.WidgetMixin, _ToolBarBase):
                 return self.widgetForAction(action)
             case slice():
                 actions = self.actions()
-                count = len(actions) if row.stop is None else row.stop
-                values = list(range(count)[row])
-                actions = [actions[i] for i in values]
-                ls = [self.widgetForAction(i) for i in actions]
+                ls = [
+                    self.widgetForAction(actions[i])
+                    for i in range(*row.indices(len(actions)))
+                ]
                 return listdelegators.ListDelegator(ls)
             case _:
                 raise TypeError(row)

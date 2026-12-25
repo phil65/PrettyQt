@@ -506,8 +506,7 @@ class AbstractItemModelMixin(core.ObjectMixin, _AbstractItemModelBase):
             case None:
                 colrange = range(self.columnCount(parent_index))
             case slice():
-                stop = x_range.stop or self.columnCount(parent_index)
-                colrange = range(x_range.start or 0, stop, x_range.step or 1)
+                colrange = range(*x_range.indices(self.columnCount(parent_index)))
             case int():
                 colrange = range(x_range, x_range + 1)
             case _:
@@ -517,8 +516,7 @@ class AbstractItemModelMixin(core.ObjectMixin, _AbstractItemModelBase):
             case None:
                 rowrange = range(self.rowCount(parent_index))
             case slice():
-                stop = y_range.stop or self.rowCount(parent_index)
-                rowrange = range(y_range.start or 0, stop, y_range.step or 1)
+                rowrange = range(*y_range.indices(self.rowCount(parent_index)))
             case int():
                 rowrange = range(y_range, y_range + 1)
             case _:
