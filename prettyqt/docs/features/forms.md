@@ -43,6 +43,7 @@ Field types and their editors:
 | `str` | line edit (`multiline` hint: plain text edit) |
 | `int`, `float` | spin box; range from `ge` / `gt` / `le` / `lt`, step from `multiple_of` |
 | `bool` | check box |
+| `SecretStr`, `SecretBytes` | password line edit |
 | `Literal[...]`, `Enum` | combo box |
 | `list[str]` (also `int` / `float` items) | comma-separated line edit (`multiline`: one item per line) |
 | `list[Literal]`, `list[Enum]` | checkable list |
@@ -51,6 +52,9 @@ Field types and their editors:
 | `Optional[X]` | check box enabling the editor (`None` when unchecked) |
 | nested `BaseModel` | group box with a sub-form (checkable when optional) |
 | anything else | JSON line edit |
+
+Fields the user does not edit keep the value loaded with `set_value()`, also when the
+editor can't show it exactly (e.g. more decimals than the `decimals` hint).
 
 UI hints go into `json_schema_extra`: `widget`, `placeholder`, `multiline`, `step`,
 `decimals`, `prefix`, `suffix`, `mapping` (`{value: label}` or `[[value, label], ...]`

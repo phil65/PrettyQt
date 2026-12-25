@@ -10,7 +10,7 @@ import pytest
 
 pydantic = pytest.importorskip("pydantic")
 
-from prettyqt import custom_widgets, widgets  # noqa: E402
+from prettyqt import constants, custom_widgets, widgets  # noqa: E402
 from prettyqt.custom_widgets import pydanticform as pf  # noqa: E402
 
 
@@ -1330,3 +1330,316 @@ def test_retranslate_updates_error_texts(qtbot):
     language["current"] = "de"
     form.retranslate()
     assert form.get_errors()["name"] == "Wert eingeben."
+
+
+# --- values which are not edited stay as loaded ----------------------------------
+
+
+class Extra(pydantic.BaseModel):
+    model_config = pydantic.ConfigDict(extra="allow")
+    a: int = 1
+    rate: float = pydantic.Field(0.5, json_schema_extra={"decimals": 2})
+
+
+class Row(pydantic.BaseModel):
+    name: str = "x"
+    rate: float = pydantic.Field(0.5, json_schema_extra={"decimals": 2})
+    big: int = 0
+
+
+class Settings(pydantic.BaseModel):
+    title: str
+    learning_rate: float
+    rounded: float = pydantic.Field(json_schema_extra={"decimals": 2})
+    maybe: float | None = pydantic.Field(None, json_schema_extra={"decimals": 2})
+    authors: list[str]
+    ref: int | str
+    word: int | str | None
+    password: pydantic.SecretStr
+    token: pydantic.SecretBytes | None
+    extra: Extra
+    rows: list[Row]
+
+
+def make_settings() -> Settings:
+    return Settings(
+        title="old",
+        learning_rate=1e-05,
+        rounded=0.123456,
+        maybe=0.123456,
+        authors=["Smith, John", "", " x "],
+        ref="123",
+        word="null",
+        password=pydantic.SecretStr("hunter2"),
+        token=pydantic.SecretBytes(b"\xff\x00a"),
+        extra=Extra(a=1, rate=0.123456, b=2),  # ty: ignore[unknown-argument]
+        rows=[Row(rate=0.123456, big=2**40), Row(rate=1e-9)],
+    )
+
+
+def test_unedited_values_stay_as_loaded(qtbot):
+    old = make_settings()
+    form = pf.PydanticForm(Settings, debounce_ms=0)
+    qtbot.addWidget(form)
+    form.set_value(old)
+    assert form.get_value() == old
+    form.get_editor("title").set_value("new")
+    assert form.get_value() == old.model_copy(update={"title": "new"})
+
+
+def test_editing_a_part_keeps_the_rest(qtbot):
+    old = make_settings()
+    form = pf.PydanticForm(old, debounce_ms=0)
+    qtbot.addWidget(form)
+    form.get_editor("extra").form.get_editor("a").set_value(5)
+    rows = form.get_editor("rows")
+    rows.cell(0, "name").set_value("y")
+    rows.cell(1, "rate").set_value(0.25)
+    new = form.get_value()
+    assert new.extra == old.extra.model_copy(update={"a": 5})
+    assert new.rows == [Row(name="y", rate=0.123456, big=2**40), Row(rate=0.25)]
+    rows.remove_row(0)
+    assert form.get_value().rows == [Row(rate=0.25)]
+
+
+def test_edited_value_replaces_the_loaded_one(qtbot):
+    """Also when the editor then shows the same as before the edit."""
+    form = pf.PydanticForm(make_settings(), debounce_ms=0)
+    qtbot.addWidget(form)
+    editor = form.get_editor("rounded")
+    editor.set_value(0.5)
+    editor.set_value(0.12)
+    assert form.get_value().rounded == 0.12  # noqa: PLR2004
+
+
+def test_loaded_value_is_not_shared(qtbot):
+    old = make_settings()
+    form = pf.PydanticForm(old, debounce_ms=0)
+    qtbot.addWidget(form)
+    old.authors.append("later")
+    new = form.get_value()
+    assert new.authors == ["Smith, John", "", " x "]
+    new.authors.clear()
+    assert form.get_value().authors == ["Smith, John", "", " x "]
+
+
+def test_extra_values_of_a_replaced_model(qtbot):
+    form = pf.PydanticForm(Extra(a=1, b=2), debounce_ms=0)  # ty: ignore[unknown-argument]
+    qtbot.addWidget(form)
+    assert form.get_value().model_extra == {"b": 2}
+    form.set_value(Extra(a=3))
+    assert form.get_value().model_extra == {}
+
+
+def test_extra_values_of_rows(qtbot):
+    class Loose(pydantic.BaseModel):
+        model_config = pydantic.ConfigDict(extra="allow")
+        a: int = 1
+
+    rows = pf.ModelListEditor(Loose)
+    qtbot.addWidget(rows)
+    rows.set_value([Loose(a=1, b=2)])  # ty: ignore[unknown-argument]
+    assert rows.get_value() == [{"a": 1, "b": 2}]
+    rows = pf.ModelListEditor(Row)
+    qtbot.addWidget(rows)
+    rows.set_value([{"name": "x", "other": 1}])
+    assert "other" not in rows.get_value()[0]
+
+
+def test_invalid_loaded_value_gives_way_to_the_shown_one(qtbot):
+    class Model(pydantic.BaseModel):
+        low: int = pydantic.Field(0, gt=0)  # the default is out of bounds
+
+    form = pf.PydanticForm(Model, debounce_ms=0)
+    qtbot.addWidget(form)
+    assert form.get_value() is not None
+    assert form.get_value().low == 1
+
+
+def test_invalid_loaded_value_stays_if_the_shown_one_is_invalid(qtbot):
+    class Model(pydantic.BaseModel):
+        limit: float = 1.0
+        value: float = pydantic.Field(0.123456, json_schema_extra={"decimals": 2})
+
+        @pydantic.field_validator("value")
+        @classmethod
+        def check(cls, value: float, info: pydantic.ValidationInfo) -> float:
+            if value > info.data["limit"]:
+                msg = "too large"
+                raise ValueError(msg)
+            return value
+
+    form = pf.PydanticForm(Model, debounce_ms=0)
+    qtbot.addWidget(form)
+    form.get_editor("limit").set_value(0)
+    assert form.get_value() is None
+    form.get_editor("limit").set_value(1)
+    assert form.get_value().value == 0.123456  # noqa: PLR2004
+
+
+def test_secret_editor(qtbot):
+    form = pf.PydanticForm(make_settings(), debounce_ms=0)
+    qtbot.addWidget(form)
+    editor = form.get_editor("password")
+    assert editor.echoMode() == widgets.QLineEdit.EchoMode.Password
+    assert editor.text() == "hunter2"
+    qtbot.keyClicks(editor, "3")
+    assert form.get_value().password.get_secret_value() == "hunter23"
+    token = form.get_editor("token").editor
+    assert token.text() == ""  # no valid text
+    assert form.get_value().token.get_secret_value() == b"\xff\x00a"
+    token.insert("é")  # keyClicks() takes ASCII only
+    assert form.get_value().token.get_secret_value() == "é".encode()
+
+
+def test_union_text_like_json_stays_text(qtbot):
+    form = pf.PydanticForm(make_settings(), debounce_ms=0)
+    qtbot.addWidget(form)
+    editor = form.get_editor("ref").lineedit
+    assert editor.text() == '"123"'
+    editor.set_text('"1234"')
+    assert form.get_value().ref == "1234"
+    editor.set_text("1234")
+    assert form.get_value().ref == 1234  # noqa: PLR2004
+
+
+def test_float_editor_decimals_follow_the_value(qtbot):
+    class Model(pydantic.BaseModel):
+        rate: float = pydantic.Field(0.5, gt=0, lt=1)
+
+    form = pf.PydanticForm(Model, debounce_ms=0)
+    qtbot.addWidget(form)
+    editor = form.get_editor("rate")
+    assert editor.decimals() == pf.DEFAULT_DECIMALS
+    form.set_value(Model(rate=1.5e-07))
+    assert editor.value() == pytest.approx(1.5e-07, abs=0)
+    form.set_value(Model(rate=0.5))
+    assert editor.decimals() == pf.DEFAULT_DECIMALS
+
+
+def test_large_int_editor(qtbot):
+    class Event(pydantic.BaseModel):
+        timestamp_ms: int = 1_700_000_000_000
+        bounded: int = pydantic.Field(0, ge=-(2**40))
+        plain: int
+        maybe: int | None = None
+
+    form = pf.PydanticForm(Event, debounce_ms=0)
+    qtbot.addWidget(form)
+    assert isinstance(form.get_editor("timestamp_ms"), pf.LargeIntEditor)
+    assert isinstance(form.get_editor("bounded"), pf.LargeIntEditor)
+    assert isinstance(form.get_editor("plain"), widgets.SpinBox)
+    event = Event(plain=2**50, maybe=-(2**50))
+    form.set_value(event)
+    assert form.get_value() == event
+    edited = []
+    form.field_edited.connect(edited.append)
+    editor = form.get_editor("plain")
+    editor.selectAll()
+    qtbot.keyClicks(editor, "-12x")
+    form.get_editor("maybe").editor.set_value(2**45)
+    assert set(edited) == {"plain", "maybe"}
+    assert form.get_value() == Event(plain=-12, maybe=2**45)
+    editor.clear()
+    assert form.get_value() is None
+    assert form.get_errors() == {"plain": pf.EMPTY_VALUE_MESSAGE}
+
+
+def test_result_is_not_shared(qtbot):
+    class Item(pydantic.BaseModel):
+        tags: dict[str, Any] = pydantic.Field({})
+
+    class Rows(pydantic.BaseModel):
+        model_config = pydantic.ConfigDict(extra="allow")
+        n: int = 1
+
+    class Model(pydantic.BaseModel):
+        items: list[Item] = pydantic.Field([Item(tags={"a": [1]})])
+        anything: Any = pydantic.Field({"k": [1]})
+        rows: list[Rows] = pydantic.Field([Rows(more=[1])])  # ty: ignore[unknown-argument]
+        hidden: Any = pydantic.Field({"k": [1]}, json_schema_extra={"hidden": True})
+
+    form = pf.PydanticForm(Model, debounce_ms=0)
+    qtbot.addWidget(form)
+    result = form.get_value()
+    result.items[0].tags["a"].append(2)
+    result.anything["k"].append(2)
+    result.rows[0].model_extra["more"].append(2)
+    result.hidden["k"].append(2)
+    assert form.get_value() == Model()
+
+
+def test_section_counts_values_written_differently_as_default(qtbot):
+    class Item(pydantic.BaseModel):
+        name: str = "n"
+        data: dict[str, int] = pydantic.Field({})
+
+    class Sub(pydantic.BaseModel):
+        a: int = 1
+
+    class Nested(pydantic.BaseModel):
+        sub: Sub = Sub()
+        items: list[Item] = pydantic.Field([Item()])
+
+    class Model(pydantic.BaseModel):
+        out: pathlib.Path = pydantic.Field(
+            pathlib.Path("a"), json_schema_extra={"section": "S"}
+        )
+        flag: bool = pydantic.Field(True, json_schema_extra={"section": "S"})
+        nested: Nested = pydantic.Field(Nested(), json_schema_extra={"section": "S"})
+
+    form = pf.PydanticForm(Model, debounce_ms=0)
+    qtbot.addWidget(form)
+    section = form.get_section("S")
+    for value in (Model(), {"out": "a", "flag": 1}, Model().model_dump(mode="json")):
+        form.set_value(value)
+        assert section.get_modified_count() == 0
+        assert not section.is_expanded()
+    form.set_value({"out": "b"})
+    assert section.get_modified_count() == 1
+    assert section.is_expanded()
+
+
+def test_condition_of_a_value_written_differently(qtbot):
+    class Model(pydantic.BaseModel):
+        on: bool = False
+        extra: int = pydantic.Field(3, json_schema_extra={"when": {"on": [True]}})
+
+    form = pf.PydanticForm(Model, debounce_ms=0)
+    qtbot.addWidget(form)
+    form.set_value({"on": 1})
+    assert form.is_field_shown("extra")
+    form.set_value({"on": 0})
+    assert not form.is_field_shown("extra")
+
+
+def test_undone_edit_gives_the_loaded_value_back(qtbot):
+    class Model(pydantic.BaseModel):
+        cols: tuple[str, ...] = ("a", "b")
+        path: pathlib.Path = pathlib.Path("a")
+
+    form = pf.PydanticForm(Model, debounce_ms=0)
+    qtbot.addWidget(form)
+    form.set_value({"path": "a"})
+    before = form.get_raw_value()
+    editor = form.get_editor("cols").editor
+    qtbot.keyClicks(editor, ", c")
+    form.get_editor("path").set_value(pathlib.Path("b"))
+    assert form.get_value() == Model(cols=("a", "b", "c"), path=pathlib.Path("b"))
+    for _ in range(3):
+        qtbot.keyClick(editor, constants.Key.Key_Backspace)
+    form.get_editor("path").set_value(pathlib.Path("a"))
+    assert form.get_raw_value() == before
+
+
+def test_float_editor_keeps_the_decimals_of_the_application(qtbot):
+    class Model(pydantic.BaseModel):
+        rate: float = 0.1
+
+    form = pf.PydanticForm(Model, debounce_ms=0)
+    qtbot.addWidget(form)
+    editor = form.get_editor("rate")
+    editor.setDecimals(2)
+    form.set_value(Model(rate=0.123))
+    assert editor.decimals() == 2  # noqa: PLR2004
+    assert form.get_value() == Model(rate=0.123)

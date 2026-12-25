@@ -12,7 +12,7 @@ Widget selection and UI hints come from the field's `json_schema_extra`:
 - `placeholder`: placeholder text for text / list / json editors
 - `multiline`: multi-line editor for `str`, one item per line for `list[str]`
 - `step`: single step of spin boxes
-- `decimals`: decimals of float spin boxes (default 4)
+- `decimals`: decimals of float spin boxes (default 4, more if the loaded value has more)
 - `prefix` / `suffix`: prefix / suffix text of spin boxes (e.g. a unit)
 - `mapping`: `{value: label}` or `[[value, label], ...]`: combo box with these values
   and labels
@@ -63,12 +63,17 @@ editor ("Name: Enter a value."), show at the bottom of the form. With
 `reveal_errors()`); `get_errors()` always has all of them, `visible_errors()` the shown
 ones.
 
+Values the user does not edit stay as they were loaded, also when their editor can't
+show them exactly (rounded floats, list items with commas, ...).
+
 All widget code runs on the GUI thread; `value_changed` is emitted on the GUI thread.
 """
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
 import contextlib
+import copy
 import dataclasses
+import decimal
 import enum
 import functools
 import json
@@ -94,7 +99,7 @@ import pydantic
 from pydantic.fields import FieldInfo
 import pydantic_core
 
-from prettyqt import core, custom_widgets, widgets
+from prettyqt import core, custom_widgets, gui, widgets
 
 
 if TYPE_CHECKING:
@@ -247,8 +252,55 @@ def _value_equals(a: Any, b: Any) -> bool:
 def _is_default_value(current: Any, default: Any) -> bool:
     """Compare an editor's raw value against a field's default value."""
     if isinstance(default, pydantic.BaseModel) and isinstance(current, Mapping):
-        return default.model_dump() == dict(current)
+        return dict(current) in (default.model_dump(), dict(default))
     return _value_equals(current, default)
+
+
+def _is_unchanged(current: Any, shown: Any) -> bool:
+    """Whether an editor still returns what it returned right after loading."""
+    try:
+        return _value_equals(current, shown)
+    except TypeError, ValueError:  # e.g. arrays: no single truth value
+        return False
+
+
+def _snapshot(value: Any) -> Any:
+    """A copy of a loaded container: the form must not share it with the caller."""
+    if not (
+        isinstance(value, pydantic.BaseModel | list | tuple | dict | set)
+        or dataclasses.is_dataclass(value)
+    ):
+        return value
+    try:
+        return copy.deepcopy(value)
+    except Exception:  # noqa: BLE001
+        return value
+
+
+@functools.lru_cache(maxsize=1024)
+def _field_model(model: type[pydantic.BaseModel], name: str) -> type[pydantic.BaseModel]:
+    """A model with nothing but the field `name` of `model` (as `value`)."""
+    info = model.model_fields[name]
+    definition: Any = (info.annotation, copy.copy(info))
+    config = pydantic.ConfigDict(**model.model_config)
+    return pydantic.create_model("Field", __config__=config, value=definition)
+
+
+def _is_same_value(model: type[pydantic.BaseModel], name: str, a: Any, b: Any) -> bool:
+    """Whether two raw values of a field stand for the same (`"/a"` and `Path("/a")`)."""
+    if _is_unchanged(a, b):
+        return True
+    try:
+        field_model = _field_model(model, name)
+        a, b = (field_model.model_validate({"value": v}, by_name=True) for v in (a, b))
+    except Exception:  # noqa: BLE001  # invalid, or an error of the field's own validator
+        return False
+    return _is_unchanged(a, b)
+
+
+def _is_large_int(value: Any) -> bool:
+    """Whether an int does not fit into a `QSpinBox` (32 bit)."""
+    return isinstance(value, int) and abs(value) > widgets.spinbox.MAX_VAL
 
 
 def _unwrap_annotated(annotation: Any) -> tuple[Any, tuple[Any, ...]]:
@@ -622,6 +674,80 @@ class NullableSpinBox(widgets.AbstractSpinBoxMixin, widgets.QSpinBox):
         self.setValue(self.minimum() if value is None else value)
 
 
+class FloatSpinBox(widgets.DoubleSpinBox):
+    """Float spin box with as many decimals as the value set needs.
+
+    The number is fixed once the application calls `setDecimals()`.
+    """
+
+    def __init__(self, metadata: Sequence[Any] = ()):
+        super().__init__()
+        self._metadata = metadata
+        self._fit_decimals(DEFAULT_DECIMALS)
+        self._fixed_decimals = False
+
+    def setDecimals(self, decimals: int):
+        self._fixed_decimals = True
+        super().setDecimals(decimals)
+
+    def _fit_decimals(self, decimals: int):
+        super().setDecimals(decimals)
+        minimum, maximum, _ = _bounds(self._metadata, is_int=False, decimals=decimals)
+        self.set_range(minimum, maximum)
+
+    def set_value(self, value: float):
+        exponent = decimal.Decimal(repr(float(value))).as_tuple().exponent
+        if isinstance(exponent, int) and not self._fixed_decimals:  # int: not NaN / inf
+            self._fit_decimals(max(DEFAULT_DECIMALS, -exponent))
+        super().set_value(value)
+
+
+class LargeIntEditor(widgets.LineEdit):
+    """Line edit for integers beyond the 32 bit of a spin box; empty is None."""
+
+    value_changed = core.Signal(object)
+    handles_none = False
+
+    def __init__(self):
+        super().__init__()
+        pattern = core.QRegularExpression("-?[0-9]*")
+        self.setValidator(gui.QRegularExpressionValidator(pattern, self))
+
+    def get_value(self) -> int | None:
+        text = self.text()
+        return int(text) if text.strip("-") else None
+
+    def set_value(self, value: int | None):
+        self.setText("" if value is None else str(value))
+
+
+class SecretEditor(widgets.LineEdit):
+    """Password line edit for `SecretStr` / `SecretBytes`."""
+
+    value_changed = core.Signal(object)
+
+    def __init__(self, secret_type: type[pydantic.SecretStr | pydantic.SecretBytes]):
+        super().__init__()
+        self._secret_type = secret_type
+        self.setEchoMode(widgets.QLineEdit.EchoMode.Password)
+
+    def get_value(self) -> pydantic.SecretStr | pydantic.SecretBytes:
+        text = self.text()
+        if issubclass(self._secret_type, pydantic.SecretBytes):
+            return self._secret_type(text.encode())
+        return self._secret_type(text)
+
+    def set_value(self, value: Any):
+        if isinstance(value, pydantic.SecretStr | pydantic.SecretBytes):
+            value = value.get_secret_value()
+        if isinstance(value, bytes):
+            try:
+                value = value.decode()
+            except UnicodeDecodeError:  # no text: shown empty, input replaces it
+                value = ""
+        self.setText("" if value is None else str(value))
+
+
 class StringListEditor(widgets.Widget):
     """Editor for `list[str]`: comma-separated line edit, or one item per line."""
 
@@ -705,6 +831,9 @@ class JsonEditor(widgets.Widget):
 
     def set_value(self, value: Any):
         if isinstance(value, str):
+            with contextlib.suppress(ValueError):
+                json.loads(value)
+                value = json.dumps(value, ensure_ascii=False)  # "123" is no number
             self.lineedit.set_text(value)
         else:
             self.lineedit.set_text(json.dumps(pydantic_core.to_jsonable_python(value)))
@@ -725,6 +854,11 @@ class OptionalEditor(widgets.Widget):
         layout.addWidget(editor, 1)
         editor.setEnabled(False)
         self.checkbox.toggled.connect(self._on_toggled)
+        cast("_Editor", editor).value_changed.connect(self._on_inner_change)
+
+    def _set_editor(self, editor: widgets.QWidget):
+        """Use another inner editor (already in the layout)."""
+        self.editor = editor
         cast("_Editor", editor).value_changed.connect(self._on_inner_change)
 
     def _on_toggled(self, checked: bool):
@@ -813,6 +947,54 @@ class CollapsibleSection(widgets.Widget):
     def set_title(self, title: str):
         self._title = title
         self._refresh_button_text()
+
+
+class _LoadedValues:
+    """The values loaded into editors, for as long as the user does not edit them.
+
+    An editor can't show every value exactly: a value which was only shown must not
+    change.
+    """
+
+    def __init__(self, model: type[pydantic.BaseModel]):
+        self._model = model
+        self._values: dict[str, tuple[Any, Any]] = {}  # name: (loaded, shown)
+
+    def keep(self, name: str, value: Any, editor: widgets.QWidget):
+        """Keep the value just set in the editor (if it shows a value for a value)."""
+        shown = cast("_Editor", editor).get_value()
+        self._values.pop(name, None)
+        if (shown is None) == (value is None):
+            self._values[name] = (_snapshot(value), shown)
+
+    def on_edit(self, name: str):
+        """Forget the value of an edited field: its editor has the value now.
+
+        It only stays if the editor shows it exactly: undoing the edit gives it back.
+        """
+        entry = self._values.get(name)
+        if entry is not None and not _is_same_value(self._model, name, *entry):
+            del self._values[name]
+
+    def pop(self, name: str) -> tuple[Any, Any] | None:
+        """Forget the value of a field."""
+        return self._values.pop(name, None)
+
+    def restore(self, name: str, entry: tuple[Any, Any]):
+        self._values[name] = entry
+
+    def differs(self, name: str) -> bool:
+        """Whether the editor shows something else than the kept value."""
+        entry = self._values.get(name)
+        return entry is not None and not _is_unchanged(*entry)
+
+    def current(self, name: str, editor: widgets.QWidget) -> Any:
+        """A copy of the kept value of a field, else (edited) the one of its editor."""
+        value = cast("_Editor", editor).get_value()
+        entry = self._values.get(name)
+        if entry is not None and _is_unchanged(value, entry[1]):
+            return _snapshot(entry[0])
+        return value
 
 
 class ModelEditor(widgets.GroupBox):
@@ -929,6 +1111,8 @@ class ModelListEditor(widgets.Widget):
         self._translate = translate
         self._min_rows = min_rows
         self._rows: list[dict[str, widgets.QWidget]] = []
+        self._loaded: list[_LoadedValues] = []  # per row
+        self._extra: list[dict[str, Any]] = []  # per row: values without a cell
         self._fresh: list[bool] = []
         self._removers: list[widgets.ToolButton] = []
         self._loading = False
@@ -966,13 +1150,15 @@ class ModelListEditor(widgets.Widget):
     # --- value ------------------------------------------------------------
 
     def get_value(self) -> list[dict[str, Any]]:
-        return [self._row_value(row) for row in self._rows]
+        return [
+            {k: _snapshot(v) for k, v in extra.items()} | self._row_value(row, loaded)
+            for row, loaded, extra in zip(
+                self._rows, self._loaded, self._extra, strict=True
+            )
+        ]
 
     def set_value(self, value: Iterable[pydantic.BaseModel | Mapping[str, Any]] | None):
-        items = [
-            v.model_dump() if isinstance(v, pydantic.BaseModel) else dict(v)
-            for v in value or []
-        ]
+        items = [dict(v) for v in value or []]
         self._loading = True
         try:
             while self._rows:
@@ -1018,7 +1204,7 @@ class ModelListEditor(widgets.Widget):
     def _take_row(self, index: int):
         index = range(len(self._rows))[index]  # negative: from the end
         row = self._rows.pop(index)
-        del self._fresh[index]
+        del self._loaded[index], self._extra[index], self._fresh[index]
         remover = self._removers.pop(index)
         for widget in [*row.values(), remover]:
             self._grid.removeWidget(widget)
@@ -1037,21 +1223,27 @@ class ModelListEditor(widgets.Widget):
     ) -> dict[str, widgets.QWidget]:
         index = len(self._rows)
         row: dict[str, widgets.QWidget] = {}
+        loaded = _LoadedValues(self.model)
         loading, self._loading = self._loading, True
         try:
             for col, spec in enumerate(self.specs):
-                editor = self.create_cell(spec)
-                editor.setObjectName(f"{spec.name}-{index}")
                 default = (
                     None
                     if spec.info.is_required()
                     else spec.info.get_default(call_default_factory=True)
                 )
                 value = item.get(spec.name, default)
+                editor = self.create_cell(spec)
+                if isinstance(editor, widgets.SpinBox) and _is_large_int(value):
+                    editor.deleteLater()
+                    editor = LargeIntEditor()
+                editor.setObjectName(f"{spec.name}-{index}")
                 if value is not None or spec.optional:  # cells of `str | None` take None
                     cast("_Editor", editor).set_value(value)
+                    if spec.hints.get("widget") not in self._factories:
+                        loaded.keep(spec.name, value, editor)
                 cast("_Editor", editor).value_changed.connect(
-                    functools.partial(self._on_cell_changed, row)
+                    functools.partial(self._on_cell_changed, row, spec.name)
                 )
                 self._grid.addWidget(editor, index + 1, col)
                 row[spec.name] = editor
@@ -1063,6 +1255,11 @@ class ModelListEditor(widgets.Widget):
         finally:
             self._loading = loading
         self._rows.append(row)
+        self._loaded.append(loaded)
+        extra = self.model.model_config.get("extra") == "allow"
+        self._extra.append({
+            k: _snapshot(v) for k, v in item.items() if extra and k not in row
+        })
         self._fresh.append(fresh)
         self._removers.append(remover)
         self._apply_cell_texts(row)
@@ -1101,8 +1298,20 @@ class ModelListEditor(widgets.Widget):
             return PydanticForm._number_editor(spec, is_int=annotation is int)
         return TextCell(empty_as_none=spec.optional or spec.info.is_required())
 
-    def _row_value(self, row: Mapping[str, widgets.QWidget]) -> dict[str, Any]:
-        return {name: cast("_Editor", e).get_value() for name, e in row.items()}
+    @staticmethod
+    def _row_value(
+        row: Mapping[str, widgets.QWidget], loaded: _LoadedValues | None = None
+    ) -> dict[str, Any]:
+        if loaded is None:
+            return {name: cast("_Editor", e).get_value() for name, e in row.items()}
+        return {name: loaded.current(name, e) for name, e in row.items()}
+
+    def _loaded_at(self, loc: tuple[Any, ...]) -> tuple[_LoadedValues, str] | None:
+        """Where the loaded value of the cell `(row, field, ...)` is kept."""
+        match loc:
+            case (int(row), str(name), *_) if row < len(self._rows):
+                return self._loaded[row], name
+        return None
 
     def _update_placeholders(self, row: Mapping[str, widgets.QWidget]):
         values = self._row_value(row)
@@ -1117,11 +1326,13 @@ class ModelListEditor(widgets.Widget):
                     placeholder = str(fmt).format(**values)
             editor.setPlaceholderText(placeholder)
 
-    def _on_cell_changed(self, changed: dict[str, widgets.QWidget], *_):
+    def _on_cell_changed(self, changed: dict[str, widgets.QWidget], name: str, *_):
         if self._loading:
             return
         if changed in self._rows:
-            self._fresh[self._rows.index(changed)] = False
+            index = self._rows.index(changed)
+            self._loaded[index].on_edit(name)
+            self._fresh[index] = False
         for row in self._rows:
             self._update_placeholders(row)
         self.value_changed.emit(self.get_value())
@@ -1252,6 +1463,7 @@ class PydanticForm[M: pydantic.BaseModel](widgets.Widget):
         self._field_section: dict[str, str] = {}
         self._defaults: dict[str, Any] = {}
         self._kept_values: dict[str, Any] = {}
+        self._loaded = _LoadedValues(self._model_cls)
         self._errors: dict[str, str] = {}
         self._defer_errors = defer_errors
         self._revealed = False
@@ -1470,7 +1682,7 @@ class PydanticForm[M: pydantic.BaseModel](widgets.Widget):
                 empty_as_none=spec.optional and bool(hints.get("empty_as_none")),
             )
         match widget_name:
-            case "line_edit":
+            case "line_edit" if ann not in (pydantic.SecretStr, pydantic.SecretBytes):
                 return self._text_editor(spec, multiline=False)
             case "text_edit":
                 return self._text_editor(spec, multiline=True)
@@ -1482,7 +1694,7 @@ class PydanticForm[M: pydantic.BaseModel](widgets.Widget):
                 return self._string_list_editor(spec)
             case "check_box":
                 return widgets.CheckBox()
-            case "spin_box" | "combo_box" | None:
+            case "line_edit" | "spin_box" | "combo_box" | None:
                 pass
             case _:
                 logger.warning(
@@ -1492,6 +1704,10 @@ class PydanticForm[M: pydantic.BaseModel](widgets.Widget):
                 )
         if (choices := _choices_for(ann)) is not None:
             return ChoiceEditor(choices)
+        if isinstance(ann, type) and issubclass(
+            ann, pydantic.SecretStr | pydantic.SecretBytes
+        ):
+            return self._secret_editor(spec, ann)
         if ann is bool:
             return widgets.CheckBox()
         if ann is int or ann is float:
@@ -1542,10 +1758,24 @@ class PydanticForm[M: pydantic.BaseModel](widgets.Widget):
         return editor
 
     @staticmethod
+    def _secret_editor(
+        spec: FieldSpec, secret_type: type[pydantic.SecretStr | pydantic.SecretBytes]
+    ) -> SecretEditor:
+        editor = SecretEditor(secret_type)
+        editor.setPlaceholderText(spec.hints.get("placeholder", ""))
+        if (max_len := _max_length(spec.metadata)) is not None:
+            editor.setMaxLength(max_len)
+        return editor
+
+    @staticmethod
     def _number_editor(spec: FieldSpec, is_int: bool) -> widgets.QWidget:
         hints = spec.hints
         decimals = hints.get("decimals", DEFAULT_DECIMALS)
         minimum, maximum, multiple = _bounds(spec.metadata, is_int, decimals)
+        if is_int and any(
+            _is_large_int(int(v)) for v in (minimum, maximum) if v is not None
+        ):
+            return LargeIntEditor()
         if is_int:
             none_text = hints.get("none_text") if spec.optional else None
             if none_text is not None:
@@ -1561,10 +1791,12 @@ class PydanticForm[M: pydantic.BaseModel](widgets.Widget):
                     None if minimum is None else int(minimum),
                     None if maximum is None else int(maximum),
                 )
-        else:
+        elif "decimals" in hints:
             editor = widgets.DoubleSpinBox()
             editor.setDecimals(decimals)
             editor.set_range(minimum, maximum)
+        else:
+            editor = FloatSpinBox(spec.metadata)
         step = hints.get("step", multiple)
         if step is not None:
             editor.setSingleStep(step)
@@ -1594,14 +1826,21 @@ class PydanticForm[M: pydantic.BaseModel](widgets.Widget):
         self._defaults = dict(values)
         self._set_raw_value(values, auto_expand=False)
 
+    def _is_default(self, name: str, value: Any) -> bool:
+        """Whether the raw value of a field stands for its default."""
+        default = self._defaults[name]
+        return _is_default_value(value, default) or _is_same_value(
+            self._model_cls, name, value, default
+        )
+
     def _update_sections(self, *, auto_expand: bool = False):
         for section_name, field_names in self._section_fields.items():
             modified = 0
             for name in field_names:
                 if name not in self._defaults:
                     continue
-                current = cast("_Editor", self._editors[name]).get_value()
-                if not _is_default_value(current, self._defaults[name]):
+                current = self._loaded.current(name, self._editors[name])
+                if not self._is_default(name, current):
                     modified += 1
             section = self._sections[section_name]
             section.set_modified_count(modified)
@@ -1623,24 +1862,82 @@ class PydanticForm[M: pydantic.BaseModel](widgets.Widget):
         return self._sections[name]
 
     def get_raw_value(self) -> dict[str, Any]:
-        """Return the unvalidated editor values (plus hidden / kept values)."""
-        values = dict(self._kept_values)
+        """Return the unvalidated values: edited ones from the editors, else as loaded.
+
+        Hidden fields and extra values of the loaded model are included.
+        """
+        values = {name: _snapshot(value) for name, value in self._kept_values.items()}
         for name, editor in self._editors.items():
-            values[name] = cast("_Editor", editor).get_value()
+            values[name] = self._loaded.current(name, editor)
         return values
+
+    def _load_field(self, name: str, value: Any):
+        editor = self._editors[name]
+        inner = editor.editor if isinstance(editor, OptionalEditor) else editor
+        if _is_large_int(value) and isinstance(inner, widgets.QSpinBox):
+            inner = self._use_large_int_editor(name)
+            editor = self._editors[name]
+        cast("_Editor", editor).set_value(value)
+        # nested forms and rows keep the values of their own fields, an application's
+        # editor decides itself
+        if isinstance(inner, ModelEditor | ModelListEditor) or (
+            self._specs[name].hints.get("widget") in self._factories
+        ):
+            return
+        self._loaded.keep(name, value, editor)
+
+    def _use_large_int_editor(self, name: str) -> LargeIntEditor:
+        """Replace the spin box of an int field by an editor for larger values."""
+        outer = self._editors[name]
+        old = outer.editor if isinstance(outer, OptionalEditor) else outer
+        new = LargeIntEditor()
+        new.setEnabled(old.isEnabled())
+        if isinstance(parent := old.parentWidget(), widgets.QWidget) and (
+            layout := parent.layout()
+        ):
+            layout.replaceWidget(old, new)
+        if isinstance(outer, OptionalEditor):
+            outer._set_editor(new)
+        else:
+            new.handles_none = getattr(old, "handles_none", False)
+            new.setObjectName(name)
+            new.value_changed.connect(functools.partial(self._on_edit, name))
+            self._editors[name] = new
+            if (label := self._labels.get(name)) is not None:
+                label.setBuddy(new)
+        old.hide()
+        old.deleteLater()
+        self._apply_texts(self._specs[name])
+        return new
+
+    def _loaded_at(self, loc: tuple[Any, ...]) -> tuple[_LoadedValues, str] | None:
+        """Where the loaded value at the path of an error is kept (None: nowhere)."""
+        if not loc or (editor := self._editors.get(loc[0])) is None:
+            return None
+        match editor.editor if isinstance(editor, OptionalEditor) else editor:
+            case ModelEditor(form=form):
+                return form._loaded_at(loc[1:])
+            case ModelListEditor() as rows:
+                return rows._loaded_at(loc[1:])
+        return self._loaded, loc[0]
 
     def _set_raw_value(self, value: M | Mapping[str, Any], *, auto_expand: bool):
         if isinstance(value, pydantic.BaseModel):
             data = {name: getattr(value, name) for name in type(value).model_fields}
+            data |= value.model_extra or {}
+            fields = self._model_cls.model_fields
+            self._kept_values = {
+                k: v for k, v in self._kept_values.items() if k in fields
+            }
         else:
             data = dict(value)
         self._loading = True
         try:
             for name, val in data.items():
-                if (editor := self._editors.get(name)) is None:
-                    self._kept_values[name] = val
+                if name in self._editors:
+                    self._load_field(name, val)
                 else:
-                    cast("_Editor", editor).set_value(val)
+                    self._kept_values[name] = _snapshot(val)
         finally:
             self._loading = False
         self._update_sections(auto_expand=auto_expand)
@@ -1675,6 +1972,7 @@ class PydanticForm[M: pydantic.BaseModel](widgets.Widget):
     def _on_edit(self, name: str, *_):
         if self._loading:
             return
+        self._loaded.on_edit(name)
         self._touched.add(name)  # its error shows from the next validation on
         if name in self._controls:  # before validating: hidden invalid fields reset
             self._apply_conditions(reset=True)
@@ -1699,9 +1997,37 @@ class PydanticForm[M: pydantic.BaseModel](widgets.Widget):
             self.value_changed.emit(instance)
         return instance
 
+    def _to_model(self) -> M:
+        """Validate the values (raises `ValidationError`).
+
+        A loaded value which is invalid gives way to the one its editor shows, if that
+        one is valid (e.g. a default out of its own bounds).
+        """
+        try:
+            return self._model_cls.model_validate(self.get_raw_value(), by_name=True)
+        except pydantic.ValidationError as e:
+            places = [self._loaded_at(err["loc"]) for err in e.errors()]
+            removed = [
+                (*place, entry)
+                for place in places
+                if place is not None
+                and place[0].differs(place[1])
+                and (entry := place[0].pop(place[1])) is not None
+            ]
+            if not removed:
+                raise
+        try:
+            return self._model_cls.model_validate(self.get_raw_value(), by_name=True)
+        except pydantic.ValidationError as e:
+            failing = [self._loaded_at(err["loc"]) for err in e.errors()]
+        for loaded, name, entry in removed:
+            if (loaded, name) in failing:
+                loaded.restore(name, entry)
+        return self._model_cls.model_validate(self.get_raw_value(), by_name=True)
+
     def _validate(self) -> M | None:
         try:
-            instance = self._model_cls.model_validate(self.get_raw_value(), by_name=True)
+            instance = self._to_model()
         except pydantic.ValidationError as e:
             self._set_errors(e.errors(include_url=False))
             return None
@@ -2011,10 +2337,14 @@ class PydanticForm[M: pydantic.BaseModel](widgets.Widget):
         """
         if not self._conditions:
             return
-        raw = self.get_raw_value()
+        # what the editors show: a loaded value can be written differently (1 for True)
+        raw = {
+            name: cast("_Editor", self._editors[name]).get_value()
+            for name in self._controls
+        }
         hidden_now: list[str] = []
         for name, when in self._conditions.items():
-            shown = all(self._matches(raw.get(f), values) for f, values in when.items())
+            shown = all(self._matches(raw[f], values) for f, values in when.items())
             if self._shown.get(name, False) and not shown:
                 hidden_now.append(name)
             self._shown[name] = shown
@@ -2035,15 +2365,14 @@ class PydanticForm[M: pydantic.BaseModel](widgets.Widget):
                 continue
             self._loading = True
             try:
-                default = info.get_default(call_default_factory=True)
-                cast("_Editor", self._editors[name]).set_value(default)
+                self._load_field(name, info.get_default(call_default_factory=True))
             finally:
                 self._loading = False
 
     def _invalid_fields(self) -> set[str]:
         """Names of the fields whose current value has an error (nothing shown)."""
         try:
-            self._model_cls.model_validate(self.get_raw_value(), by_name=True)
+            self._to_model()
         except pydantic.ValidationError as e:
             return {str(err["loc"][0]) for err in e.errors() if err["loc"]}
         return set()
