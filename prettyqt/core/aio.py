@@ -122,6 +122,7 @@ class AsyncBridge:
         self._started = threading.Event()
         self._lock = threading.Lock()
         self._stops_at_quit = False  # the shared bridge only
+        self._stopped_by: threading.Thread | None = None  # while stop() runs
 
     @property
     def is_running(self) -> bool:
@@ -152,20 +153,31 @@ class AsyncBridge:
         return self
 
     def stop(self, timeout: float = 5.0) -> None:
-        """Cancel pending tasks and stop the background event loop thread."""
+        """Cancel pending tasks and stop the background event loop thread.
+
+        Does nothing if a task calls it for its cleanup while `stop()` waits for it.
+        """
+        current = threading.current_thread()
         with self._lock:
             loop = self._loop
             thread = self._thread
             if loop is None:
                 return
-            if loop.is_running():
-                loop.call_soon_threadsafe(self._cancel_all_and_stop, loop)
-        if thread is not None and thread is not threading.current_thread():
-            self._join(thread, timeout)
-        with self._lock:
-            self._loop = None
-            self._thread = None
-            self._dispatcher = None
+            if self._stopped_by is None:
+                self._stopped_by = current
+                if loop.is_running():
+                    loop.call_soon_threadsafe(self._cancel_all_and_stop, loop)
+            elif current in (self._stopped_by, thread):
+                return
+        try:
+            if thread is not None and thread is not current:
+                self._join(thread, timeout)
+        finally:
+            with self._lock:
+                self._loop = None
+                self._thread = None
+                self._dispatcher = None
+                self._stopped_by = None
 
     def _join(self, thread: threading.Thread, timeout: float) -> None:
         """Wait for the loop thread, serve its calls into the GUI thread meanwhile.

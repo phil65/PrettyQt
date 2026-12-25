@@ -3,6 +3,7 @@
 import pathlib
 import pickle
 import tempfile
+import threading
 
 import pytest
 
@@ -807,6 +808,59 @@ def test_threadpool_counts_failed_and_repeated_jobs(qtbot):
         qtbot.waitUntil(lambda i=i: len(counts) >= 2 * i, timeout=5000)
     assert counts == [1, 0, 1, 0]
     assert busy == [True, False, True, False]
+
+
+def _start_blocked(pool: core.ThreadPool) -> threading.Event:
+    """Fill the only thread of the pool, so that later jobs stay in the queue."""
+    pool.setMaxThreadCount(1)
+    release = threading.Event()
+    pool.start_worker(release.wait, (5,))
+    return release
+
+
+def test_threadpool_removed_jobs(qtbot):
+    """Jobs which are taken out of the queue don't count any more."""
+    pool = core.ThreadPool()
+    busy, counts, ran = [], [], []
+    pool.busy_state_changed.connect(busy.append)
+    pool.job_num_updated.connect(counts.append)
+    release = _start_blocked(pool)
+    workers = [core.threadpool.Worker(ran.append, i) for i in range(4)]
+    for worker in workers:
+        pool.start_worker(worker)
+    assert pool.tryTake(workers[1])
+    assert not pool.tryTake(workers[1])
+    assert counts == [1, 2, 3, 4, 5, 4]
+    pool.clear()
+    assert counts[-1] == 1
+    assert busy == [True]
+    release.set()
+    qtbot.waitUntil(lambda: counts[-1] == 0, timeout=5000)
+    assert busy == [True, False]
+    assert not ran
+
+
+def test_threadpool_worker_with_own_run(qtbot):
+    """The end of a worker counts once, whatever it reports itself."""
+
+    class Silent(core.threadpool.Worker):
+        def run(self):
+            pass
+
+    class Twice(core.threadpool.Worker):
+        def run(self):
+            self.signals.finished.emit()
+            self.signals.finished.emit()
+
+    pool = core.ThreadPool()
+    counts = []
+    pool.job_num_updated.connect(counts.append)
+    release = _start_blocked(pool)
+    for klass in (Silent, Twice, Silent):
+        pool.start_worker(klass(lambda: None))
+    release.set()
+    qtbot.waitUntil(lambda: len(counts) >= 8, timeout=5000)  # noqa: PLR2004
+    assert counts == [1, 2, 3, 4, 3, 2, 1, 0]
 
 
 def test_timeline():

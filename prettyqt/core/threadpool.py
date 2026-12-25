@@ -65,6 +65,26 @@ class Worker(core.Runnable):
             self.signals.error.emit(e)
 
 
+class _JobSignals(core.Object):
+    ended = core.Signal(object)
+
+
+class _Job(core.Runnable):
+    """One start of a worker: reports its end, whatever the worker itself reports."""
+
+    def __init__(self, worker: Worker, signals: _JobSignals):
+        super().__init__()
+        self.setAutoDelete(False)  # the pool keeps it until its end is reported
+        self.worker = worker
+        self.signals = signals
+
+    def run(self):
+        try:
+            self.worker.run()
+        finally:
+            self.signals.ended.emit(self)
+
+
 def run_async(
     result_fn: Callable | None = None,
     finished_fn: Callable | None = None,
@@ -121,9 +141,10 @@ class ThreadPool(core.ObjectMixin, core.QThreadPool):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self._active_workers: set[Worker] = set()
+        self._jobs: dict[_Job, None] = {}  # started, end not reported yet
+        self._job_signals = _JobSignals()
+        self._job_signals.ended.connect(self._on_job_ended)
         self._known_workers: weakref.WeakSet[Worker] = weakref.WeakSet()
-        self._job_count = 0  # started, end not reported yet
 
     def start_worker(
         self,
@@ -145,18 +166,8 @@ class ThreadPool(core.ObjectMixin, core.QThreadPool):
         else:
             runnable = fn_or_worker
         runnable.setAutoDelete(False)
-        self._active_workers.add(runnable)
-
-        def _release_worker(*_args):
-            self._active_workers.discard(runnable)
-
-        _release_worker._prettyqt_skip_trace = True  # ty: ignore[missing-attribute]
         if runnable not in self._known_workers:  # else connected by an earlier start
             self._known_workers.add(runnable)
-            runnable.signals.finished.connect(_release_worker)
-            runnable.signals.error.connect(_release_worker)
-            runnable.signals.finished.connect(self._on_job_ended)
-            runnable.signals.error.connect(self._on_job_ended)
             runnable.signals.error.connect(self._on_exception)
         if result_fn:
             runnable.signals.result.connect(result_fn)
@@ -166,18 +177,35 @@ class ThreadPool(core.ObjectMixin, core.QThreadPool):
             runnable.signals.progress.connect(progress_fn)
         if error_fn:
             runnable.signals.error.connect(error_fn)
-        self._job_count += 1
-        if self._job_count == 1:
+        job = _Job(runnable, self._job_signals)
+        self._jobs[job] = None
+        if len(self._jobs) == 1:
             self.busy_state_changed.emit(True)
-        self.job_num_updated.emit(self._job_count)
-        super().start(runnable, priority)
+        self.job_num_updated.emit(len(self._jobs))
+        super().start(job, priority)
 
-    def _on_job_ended(self):
+    def clear(self):
+        """Remove the jobs which did not start yet."""
+        # the next ones to run last, they may start meanwhile
+        for job in reversed(list(self._jobs)):
+            if super().tryTake(job):
+                self._on_job_ended(job)
+        super().clear()
+
+    def tryTake(self, runnable: core.QRunnable) -> bool:
+        """Remove a worker which did not start yet, return whether it was removed."""
+        for job in list(self._jobs):
+            if job.worker is runnable and super().tryTake(job):
+                self._on_job_ended(job)
+                return True
+        return super().tryTake(runnable)
+
+    def _on_job_ended(self, job: _Job):
         # not activeThreadCount(): the job may or may not have left the pool by now
-        self._job_count -= 1
-        if self._job_count == 0:
+        del self._jobs[job]
+        if not self._jobs:
             self.busy_state_changed.emit(False)
-        self.job_num_updated.emit(self._job_count)
+        self.job_num_updated.emit(len(self._jobs))
 
     _on_job_ended._prettyqt_skip_trace = True  # ty: ignore[missing-attribute]
 

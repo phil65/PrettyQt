@@ -288,6 +288,34 @@ def test_async_bridge_stop_serves_the_cleanup_of_tasks(qapp):
     assert cleaned_up == [1]
 
 
+def test_async_bridge_stop_during_stop(qapp):
+    """The cleanup of a task calls stop() while it already waits for the task."""
+    bridge = core.AsyncBridge().start()
+    started = threading.Event()
+    cleaned_up = []
+
+    async def cleanup():
+        try:
+            started.set()
+            await asyncio.Event().wait()
+        finally:
+            await core.run_in_gui_thread(bridge.stop)
+            bridge.stop()
+            await core.run_in_gui_thread(cleaned_up.append, 1)
+
+    future = bridge.submit(cleanup())
+    assert started.wait(timeout=5)
+    thread = bridge._thread
+    bridge.stop(timeout=60)
+    assert not thread.is_alive()
+    assert future.cancelled()
+    assert cleaned_up == [1]
+    assert not bridge.is_running
+    assert bridge.start().is_running
+    bridge.stop()
+    assert not bridge.is_running
+
+
 def test_async_bridge_stop_reports_a_thread_which_still_runs(qapp, caplog):
     started, release = threading.Event(), threading.Event()
 
