@@ -1,5 +1,6 @@
 from abc import ABCMeta
 import datetime as dt
+import decimal
 import enum
 import os
 import pathlib
@@ -319,6 +320,31 @@ def get_editor_for_value_list(ls: Sequence, parent=None):
     return container
 
 
+def _get_float_spinbox(val: float, parent=None) -> widgets.DoubleSpinBox:
+    """Return a spin box which can show the value exactly."""
+    from prettyqt import widgets
+
+    editor = widgets.DoubleSpinBox(minimum=-float("inf"), parent=parent)
+    exponent = decimal.Decimal(repr(float(val))).as_tuple().exponent
+    if isinstance(exponent, int):  # not NaN / infinity
+        editor.setDecimals(max(editor.decimals(), -exponent))
+    return editor
+
+
+def _get_list_editor(val: Sequence, parent=None) -> widgets.LineEdit | None:
+    """Return an editor for a sequence of numbers or strings, if it can show it."""
+    from prettyqt import custom_widgets
+
+    types = {type(item) for item in val}
+    if types == {int}:
+        return custom_widgets.ListInput(parent=parent, typ=int)
+    if types and types <= {int, float}:
+        return custom_widgets.ListInput(parent=parent, typ=float)
+    if types == {str} and not any("," in item for item in val):  # the separator
+        return custom_widgets.StringListEdit(parent=parent)
+    return None
+
+
 def get_editor_for_value(val, parent=None):  # noqa: PLR0911
     """Returns an editor for given value.
 
@@ -331,6 +357,7 @@ def get_editor_for_value(val, parent=None):  # noqa: PLR0911
         parent: parent widget for editor
     """
     from prettyqt import core, custom_widgets, gui, widgets
+    from prettyqt.custom_widgets.editors import lineedits
 
     match val:
         case bool():
@@ -343,16 +370,16 @@ def get_editor_for_value(val, parent=None):  # noqa: PLR0911
             widget = custom_widgets.EnumComboBox(parent=parent)
             widget._set_enum_class(type(val))
             return widget
+        case int() if abs(val) > widgets.spinbox.MAX_VAL:
+            return lineedits.LargeIntLineEdit(parent=parent)
         case int():
-            return widgets.SpinBox(parent=parent)
+            return widgets.SpinBox(minimum=-widgets.spinbox.MAX_VAL, parent=parent)
         case float():
-            return widgets.DoubleSpinBox(parent=parent)
-        case (int(), *_):
-            return custom_widgets.ListInput(parent=parent, typ=int)
-        case (float(), *_):
-            return custom_widgets.ListInput(parent=parent, typ=float)
-        case (str(), *_):
-            return custom_widgets.StringListEdit(parent=parent)
+            return _get_float_spinbox(val, parent)
+        case range():  # also a sequence
+            return custom_widgets.RangeEdit(parent=parent)
+        case (int() | float() | str(), *_):
+            return _get_list_editor(val, parent)
         case pathlib.Path():
             return custom_widgets.FileChooserButton(parent=parent)
         case str():
@@ -397,8 +424,6 @@ def get_editor_for_value(val, parent=None):  # noqa: PLR0911
             return custom_widgets.LocaleEdit(parent=parent)
         case slice():
             return custom_widgets.SliceEdit(parent=parent)
-        case range():
-            return custom_widgets.RangeEdit(parent=parent)
         # case QtCore.QRectF():  # todo
         #     return custom_widgets.RectEdit(parent=parent)
     try:
@@ -408,9 +433,11 @@ def get_editor_for_value(val, parent=None):  # noqa: PLR0911
     else:
         match val:
             case np.floating():
-                return custom_widgets.FloatLineEdit(parent=parent)
+                editor = custom_widgets.FloatLineEdit(parent=parent)
+                editor.set_validator("double")  # no minimum
+                return editor
             case np.integer():
-                return custom_widgets.IntLineEdit(parent=parent)
+                return lineedits.LargeIntLineEdit(parent=parent)
             case np.str_():
                 return widgets.LineEdit(parent=parent)
             case np.datetime64():

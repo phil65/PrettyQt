@@ -10,8 +10,8 @@ class PointEdit(widgets.Widget):
     def __init__(self, *args, object_name: str = "point_edit", **kwargs):
         super().__init__(*args, object_name=object_name, **kwargs)
         self.set_margin(0)
-        self.spinbox_x = widgets.SpinBox(maximum=999999)
-        self.spinbox_y = widgets.SpinBox(maximum=999999)
+        self.spinbox_x = widgets.SpinBox(minimum=-999999, maximum=999999)
+        self.spinbox_y = widgets.SpinBox(minimum=-999999, maximum=999999)
         layout = self.set_layout("horizontal", margin=0)
         layout.add(widgets.Label("x", alignment="center_right"))
         layout.add(self.spinbox_x)

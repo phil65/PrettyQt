@@ -16,7 +16,10 @@ class IntLineEdit(widgets.LineEdit):
 
     def get_value(self) -> int:
         val = super().get_value()
-        return int(val) if val and val.isnumeric() else 0
+        try:
+            return int(val)
+        except ValueError:
+            return 0
 
     def set_value(self, value: int | str):
         super().set_value(str(value))
@@ -27,6 +30,16 @@ class IntLineEdit(widgets.LineEdit):
         set_value,
         doc="Current Value as integer",
     )
+
+
+class LargeIntLineEdit(IntLineEdit):
+    """IntLineEdit for integers of any size, also negative ones."""
+
+    value_changed = core.Signal(object)  # Signal(int) has 32 bit
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.set_validator(core.QRegularExpression("-?[0-9]+"))
 
 
 class FloatLineEdit(widgets.LineEdit):

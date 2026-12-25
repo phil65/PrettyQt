@@ -804,7 +804,9 @@ def test_sliceedit(qtbot):
     with qtbot.wait_signal(edit.value_changed):
         edit.checkbox_step.setChecked(False)
     assert edit.get_value() == slice(None, 10, None)
-    assert edit.spinbox_step.minimum() >= 1
+    edit.checkbox_step.setChecked(True)
+    edit.spinbox_step.set_value(0)  # no valid step
+    assert edit.get_value() == slice(None, 10, None)
 
 
 def test_enumflagwidget_clears_bits(qtbot):

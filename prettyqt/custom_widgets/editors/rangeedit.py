@@ -7,9 +7,9 @@ class RangeEdit(widgets.Widget):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.set_margin(0)
-        self.spinbox_start = widgets.SpinBox(maximum=999999)
-        self.spinbox_stop = widgets.SpinBox(maximum=999999)
-        self.spinbox_step = widgets.SpinBox(minimum=1, maximum=999999)
+        self.spinbox_start = widgets.SpinBox(minimum=-999999, maximum=999999)
+        self.spinbox_stop = widgets.SpinBox(minimum=-999999, maximum=999999)
+        self.spinbox_step = widgets.SpinBox(minimum=-999999, maximum=999999, value=1)
         layout = self.set_layout("horizontal", margin=0)
         layout.add(widgets.Label("Start", alignment="center_right"))
         layout.add(self.spinbox_start)
@@ -30,7 +30,7 @@ class RangeEdit(widgets.Widget):
         return range(
             self.spinbox_start.value(),
             self.spinbox_stop.value(),
-            self.spinbox_step.value(),
+            self.spinbox_step.value() or 1,  # 0 is no valid step
         )
 
     def set_value(self, value: range | tuple[int, int, int]):

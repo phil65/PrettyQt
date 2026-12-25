@@ -12,9 +12,15 @@ class SliceEdit(widgets.Widget):
         self.checkbox_start = widgets.CheckBox()
         self.checkbox_stop = widgets.CheckBox()
         self.checkbox_step = widgets.CheckBox()
-        self.spinbox_start = widgets.SpinBox(maximum=999999, enabled=False)
-        self.spinbox_stop = widgets.SpinBox(maximum=999999, enabled=False)
-        self.spinbox_step = widgets.SpinBox(minimum=1, maximum=999999, enabled=False)
+        self.spinbox_start = widgets.SpinBox(
+            minimum=-999999, maximum=999999, enabled=False
+        )
+        self.spinbox_stop = widgets.SpinBox(
+            minimum=-999999, maximum=999999, enabled=False
+        )
+        self.spinbox_step = widgets.SpinBox(
+            minimum=-999999, maximum=999999, value=1, enabled=False
+        )
         layout = self.set_layout("horizontal", margin=0)
         layout.add(widgets.Label("Start", alignment="center_right"))
         layout.add(self.checkbox_start)

@@ -4,7 +4,10 @@ import inspect
 import pathlib
 import pickle
 
-from prettyqt import validators
+import pytest
+
+from prettyqt import custom_widgets, validators, widgets
+from prettyqt.qt import QtCore, QtTest
 
 
 clsmembers = inspect.getmembers(validators, inspect.isclass)
@@ -142,6 +145,45 @@ def test_integervalidator():
     state, _, pos = val.validate("-", 1)
     assert state == val.State.Intermediate
     assert pos == 1
+
+
+def _typed(validator, keys: str) -> str:
+    """The text of a line edit after typing the keys."""
+    editor = widgets.LineEdit()
+    editor.setValidator(validator)
+    QtTest.QTest.keyClicks(editor, keys)
+    return editor.text()
+
+
+def test_validators_allow_typing_a_valid_text(qapp):
+    assert _typed(validators.IntegerValidator(bottom=10), "42") == "42"
+    assert _typed(validators.IntegerValidator(top=-10), "-42") == "-42"
+    assert _typed(validators.IntegerValidator(bottom=10, top=99), "123") == "12"
+    assert _typed(validators.ScientificIntegerValidator(), "-5") == "-5"
+    assert _typed(validators.ScientificIntegerValidator(), "+5e3") == "+5e3"
+    assert _typed(validators.NotZeroValidator(), "0.5") == "0.5"
+    assert _typed(validators.BlacklistValidator(["a"]), "ab") == "ab"
+    assert _typed(validators.AlphaNumericValidator(), "_a") == "_a"
+
+
+@pytest.mark.parametrize(
+    "validator", [validators.NotEmptyValidator, validators.AlphaNumericValidator]
+)
+def test_validators_allow_deleting_the_last_character(qapp, validator):
+    editor = widgets.LineEdit("a")
+    editor.setValidator(validator())
+    QtTest.QTest.keyClick(editor, QtCore.Qt.Key.Key_Backspace)
+    assert editor.text() == ""
+    assert not editor.hasAcceptableInput()
+
+
+@pytest.mark.parametrize(
+    ("text", "value"), [("1234 ", 1234), ("+5", 5), ("1_000", 1000), ("", 0), ("²", 0)]
+)
+def test_intlineedit_value_of_an_accepted_text(qapp, text, value):
+    editor = custom_widgets.IntLineEdit()
+    editor.setText(text)
+    assert editor.get_value() == value
 
 
 def test_scientificfloatvalidator():

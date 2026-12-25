@@ -48,7 +48,7 @@ class ScientificIntegerValidator(BaseScientificValidator):
     group_map: ClassVar = {"match": 0, "mantissa": 1, "exponent": 2, "si": 3}
 
     def validate(self, string, position):
-        if not string.strip() or string.strip() in list("YZEPTGMk"):
+        if not string.strip() or string.strip() in list("+-YZEPTGMk"):
             return self.State.Intermediate, string, position
 
         if not (group_dict := self.get_group_dict(string)):
