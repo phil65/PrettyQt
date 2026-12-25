@@ -194,6 +194,87 @@ def _signal_key(signal_instance: Any, info: SignalInfo) -> tuple[int, str]:
     return (hash(signal_instance), info.signature)
 
 
+_UNPARENTED_RELAYS: weakref.WeakKeyDictionary[QtCore.QObject, set[_SlotRelay]] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+class _SlotRelay(QtCore.QObject):
+    """QObject receiver proxy preserving thread affinity and C++ lifetime."""
+
+    def __init__(
+        self,
+        callback: Callable[..., Any],
+        parent: QtCore.QObject | None = None,
+        owner_ref: weakref.ref[QtCore.QObject] | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._callback = callback
+        self._alive = True
+        self._owner_ref = owner_ref
+
+    @QtCore.Slot()
+    def invoke_0(self) -> Any:
+        if not self._alive:
+            return None
+        return self._callback()
+
+    def invoke(self, *args: Any) -> Any:
+        if not self._alive:
+            return None
+        return self._callback(*args)
+
+    def _on_receiver_destroyed(self, *_args: Any) -> None:
+        self._detach()
+
+    def _detach(self) -> None:
+        if not self._alive:
+            return
+        self._alive = False
+        if self._owner_ref is not None:
+            owner = self._owner_ref()
+            if owner is not None and (relays := _UNPARENTED_RELAYS.get(owner)):
+                relays.discard(self)
+            self._owner_ref = None
+        with contextlib.suppress(RuntimeError):
+            self.deleteLater()
+
+
+def _detach_if_relay(slot: Any) -> None:
+    target_self = getattr(slot, "__self__", None)
+    if isinstance(target_self, _SlotRelay):
+        target_self._detach()
+
+
+def _wrap_for_qobject_receiver(
+    slot: Any,
+    wrapped: Callable[..., Any],
+    orig_connect: Any,
+    signal_info: SignalInfo,
+) -> Callable[..., Any]:
+    """Attach a QObject relay so Qt preserves thread affinity and C++ lifetime."""
+    if not (
+        isinstance(slot, types.MethodType) and isinstance(slot.__self__, QtCore.QObject)
+    ):
+        return wrapped
+    if inspect.iscoroutinefunction(wrapped):
+        return wrapped
+    receiver = slot.__self__
+    try:
+        receiver_thread = receiver.thread()
+    except RuntimeError:
+        return wrapped
+    if receiver_thread == QtCore.QThread.currentThread():
+        relay = _SlotRelay(wrapped, parent=receiver)
+    else:
+        relay = _SlotRelay(wrapped, owner_ref=weakref.ref(receiver))
+        if receiver_thread is not None:
+            relay.moveToThread(receiver_thread)
+        _UNPARENTED_RELAYS.setdefault(receiver, set()).add(relay)
+        orig_connect(receiver.destroyed, relay._on_receiver_destroyed)
+    return relay.invoke_0 if signal_info.signature.endswith("()") else relay.invoke
+
+
 @dataclasses.dataclass(frozen=True, slots=True)
 class _WrappedSlot:
     """A wrapped slot, as long as its connection exists.
@@ -284,7 +365,13 @@ class SignalHookManager:
                 wrapped = hook.wrap_slot(info, current)
                 if wrapped is not None:
                     current = wrapped
-            conn = orig_connect(sig_self, current, *args, **kwargs)
+            if current is not slot:
+                current = _wrap_for_qobject_receiver(slot, current, orig_connect, info)
+            try:
+                conn = orig_connect(sig_self, current, *args, **kwargs)
+            except Exception:
+                _detach_if_relay(current)
+                raise
             if current is not slot:
                 manager._record_wrapped(sig_self, info, slot, current, conn)
             return conn
@@ -293,7 +380,11 @@ class SignalHookManager:
             info = get_signal_info(sig_self)
             s_key = _signal_key(sig_self, info)
             if not args and not kwargs:
-                manager._wrapped.pop(s_key, None)
+                removed = manager._wrapped.pop(s_key, None)
+                if removed:
+                    for entries in removed.values():
+                        for entry in entries:
+                            _detach_if_relay(entry.get())
                 manager._restore_disconnect()
                 return orig_disconnect(sig_self)
             target = args[0] if args else None
@@ -303,8 +394,10 @@ class SignalHookManager:
                 while (wrapped := manager._pop_wrapped(s_key, target)) is not None:
                     try:
                         result = orig_disconnect(sig_self, wrapped, *args[1:], **kwargs)
-                    except TypeError:  # PyQt6: not connected, see _WrappedSlot
+                    except TypeError, RuntimeError:  # not connected / already deleted
+                        _detach_if_relay(wrapped)
                         continue
+                    _detach_if_relay(wrapped)
                     manager._restore_disconnect()
                     return result
                 manager._restore_disconnect()
@@ -381,7 +474,12 @@ class SignalHookManager:
         entries = per_sig.setdefault(slot_k, [])
         # Prune dead entries opportunistically.
         entries[:] = [entry for entry in entries if entry.get() is not None]
-        entries.append(_WrappedSlot(weakref.ref(wrapped_slot), connection))
+        ref: weakref.ref[Any] = (
+            weakref.WeakMethod(wrapped_slot)
+            if isinstance(wrapped_slot, types.MethodType)
+            else weakref.ref(wrapped_slot)
+        )
+        entries.append(_WrappedSlot(ref, connection))
 
     def _pop_wrapped(self, s_key: tuple[int, str], original_slot: Any) -> Any | None:
         per_sig = self._wrapped.get(s_key)
