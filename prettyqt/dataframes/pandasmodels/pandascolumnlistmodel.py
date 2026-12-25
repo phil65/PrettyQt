@@ -21,6 +21,9 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+COLUMNS_MIME_TYPE = "mime_columns"
+INDEXES_MIME_TYPE = "mime_indexes"
+
 
 class PandasColumnListModel(SchemaModel):
     """`SchemaModel` for pandas frames that also edits them.
@@ -30,7 +33,7 @@ class PandasColumnListModel(SchemaModel):
     the columns (drop from `PandasIndexListModel`).
     """
 
-    MIME_TYPE = "mime_columns"
+    MIME_TYPE = COLUMNS_MIME_TYPE
     content_type = "features"
 
     def mimeData(self, indexes):
@@ -40,8 +43,14 @@ class PandasColumnListModel(SchemaModel):
     def _dropped_columns(self, mime_data) -> list[int]:
         return self._rows_from_mime(mime_data, self.MIME_TYPE, self.rowCount())
 
+    def _dropped_levels(self, mime_data) -> list[int]:
+        count = self.df.index.nlevels
+        return self._rows_from_mime(mime_data, INDEXES_MIME_TYPE, count)
+
     def canDropMimeData(self, mime_data, action, row, column, parent_index) -> bool:
-        if self.df is None or not self._dropped_columns(mime_data):
+        if self.df is None or not (
+            self._dropped_columns(mime_data) or self._dropped_levels(mime_data)
+        ):
             return False  # rows of another frame
         return super().canDropMimeData(mime_data, action, row, column, parent_index)
 
@@ -57,14 +66,19 @@ class PandasColumnListModel(SchemaModel):
             self.update_all()
             return False
 
-        if data := self._rows_from_mime(mime_data, "mime_indexes", df.index.nlevels):
+        if data := self._dropped_levels(mime_data):
+            try:
+                new = df.reset_index(level=data)
+            except ValueError, TypeError:  # e.g. there is a column of that name
+                logger.exception("Could not move index levels %r to the columns", data)
+                return False
             with self.reset_model():
-                self.df = df.reset_index(level=data)
+                self.df = new
             self.update_all()
         return False
 
     def mimeTypes(self):
-        return [self.MIME_TYPE]
+        return [self.MIME_TYPE, INDEXES_MIME_TYPE]
 
     def setData(
         self,
@@ -208,7 +222,7 @@ class PandasIndexListModel(
     """
 
     HEADER: ClassVar[list[str]] = [N_("Name"), N_("Index type"), N_("Monotonic")]
-    MIME_TYPE = "mime_indexes"
+    MIME_TYPE = INDEXES_MIME_TYPE
 
     def __init__(
         self,
@@ -347,8 +361,14 @@ class PandasIndexListModel(
     def _dropped_levels(self, mime_data) -> list[int]:
         return self._rows_from_mime(mime_data, self.MIME_TYPE, self.rowCount())
 
+    def _dropped_columns(self, mime_data) -> list[int]:
+        count = len(self.df.columns)
+        return self._rows_from_mime(mime_data, COLUMNS_MIME_TYPE, count)
+
     def canDropMimeData(self, mime_data, action, row, column, parent_index) -> bool:
-        if self.df is None or not self._dropped_levels(mime_data):
+        if self.df is None or not (
+            self._dropped_levels(mime_data) or self._dropped_columns(mime_data)
+        ):
             return False  # rows of another frame
         return super().canDropMimeData(mime_data, action, row, column, parent_index)
 
@@ -361,18 +381,21 @@ class PandasIndexListModel(
             names = helpers.move_in_list(names, data, row)
             with self.change_layout():
                 self.df = self.df.reorder_levels(order=names)
-        elif data := self._rows_from_mime(
-            mime_data, "mime_columns", len(self.df.columns)
-        ):
+        elif data := self._dropped_columns(mime_data):
             cols = self.df.columns.tolist()
             to_append = [cols[i] for i in data]
             # TODO: make sure drop offset is taken into account
+            try:
+                new = self.df.set_index(keys=to_append, append=True)
+            except ValueError, TypeError:  # e.g. duplicate labels, lists as values
+                logger.exception("Could not move columns %r to the index", to_append)
+                return False
             with self.reset_model():
-                self.df = self.df.set_index(keys=to_append, append=True)
+                self.df = new
         return False
 
     def mimeTypes(self):
-        return [self.MIME_TYPE]
+        return [self.MIME_TYPE, COLUMNS_MIME_TYPE]
 
     def get_index(self, row: int = 0):
         assert self.df is not None

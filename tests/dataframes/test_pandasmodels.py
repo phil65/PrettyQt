@@ -149,6 +149,34 @@ def test_drop_from_a_model_of_another_frame(multi_df, cat_df):
     assert model.series.cat.categories.tolist() == ["b", "c", "a"]
 
 
+def test_drop_between_columns_and_index(multi_df):
+    holder = pandasmodels.DataFrameHolder(multi_df)
+    columns = pandasmodels.PandasColumnListModel(holder)
+    levels = pandasmodels.PandasIndexListModel(holder)
+    assert _drop(levels, 0, columns)
+    assert list(holder.df.columns) == ["l0", "x", "y"]
+    assert list(holder.df.index.names) == ["l1"]
+    assert _drop(columns, 0, levels)
+    assert list(holder.df.columns) == ["x", "y"]
+    assert list(holder.df.index.names) == ["l1", "l0"]
+    assert (columns.rowCount(), levels.rowCount()) == (2, 2)
+    other = pandasmodels.PandasIndexListModel(multi_df)
+    assert not _drop(other, 0, columns)
+
+
+def test_drop_between_columns_and_index_which_fails(multi_df, caplog):
+    """An exception in dropMimeData() would end the application with PyQt6."""
+    df = multi_df.assign(l0=1, z=[[1], [2], [3]])
+    holder = pandasmodels.DataFrameHolder(df)
+    columns = pandasmodels.PandasColumnListModel(holder)
+    levels = pandasmodels.PandasIndexListModel(holder)
+    _drop(levels, 0, columns)  # there is a column "l0"
+    assert "Could not move index levels" in caplog.text
+    _drop(columns, 3, levels)  # lists can't be index values
+    assert "Could not move columns" in caplog.text
+    assert holder.df is df
+
+
 # --- PandasIndexListModel ---
 
 
