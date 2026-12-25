@@ -187,12 +187,32 @@ def _source_cell(index: IndexLike) -> tuple[Any, IndexLike]:
 
 
 class _CellTextEdit(widgets.QLineEdit):
-    """Editor for the exact text of a cell value."""
+    """Editor for the exact text of a cell value.
+
+    Grows with its text up to the edge of the table, like Qt's own cell editor.
+    """
 
     def __init__(self, parent: widgets.QWidget | None = None):
         super().__init__(parent)
         self.setFrame(False)
         self.setMaxLength(2**31 - 1)  # the default cuts long texts
+        self._cell_width: int | None = None
+        self.textChanged.connect(self._fit_width)
+
+    def _fit_width(self):
+        if (parent := self.parentWidget()) is None:
+            return
+        width = self.width()
+        if self._cell_width is None:  # the view sets the geometry before the text
+            self._cell_width = width
+        rtl = self.isRightToLeft()
+        available = self.x() + width if rtl else parent.width() - self.x()
+        # the margins of the text and room for the cursor
+        needed = self.fontMetrics().horizontalAdvance(self.displayText()) + 2 * CELL_HPAD
+        new = max(self._cell_width, min(needed, available))
+        if rtl:
+            self.move(self.x() + width - new, self.y())
+        self.resize(new, self.height())
 
 
 class DataCellDelegate(_PaletteColorsMixin, widgets.StyledItemDelegate):

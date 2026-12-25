@@ -877,3 +877,22 @@ def test_parse_edit_text_invalid():
         celltext.parse_edit_text("maybe", None, Kind.BOOLEAN)
     with pytest.raises(ArithmeticError):
         celltext.parse_edit_text("x", decimal.Decimal(1), Kind.DECIMAL)
+
+
+@pytest.mark.parametrize("direction", ["LeftToRight", "RightToLeft"])
+def test_text_editor_grows_with_its_text(make_edit_table, qtbot, direction):
+    table = make_edit_table(pd.DataFrame({"a": ["ab"], "b": [""]}))
+    table.setLayoutDirection(getattr(constants.LayoutDirection, direction))
+    table.resize(500, 300)
+    editor = open_editor(table, 0, 0)
+    cell = editor.geometry()
+    qtbot.keyClicks(editor, "x" * 30)
+    # the text is shown completely, from the edge of the cell on
+    text_width = editor.fontMetrics().horizontalAdvance(editor.text())
+    assert text_width < editor.width() < table.viewport().width()
+    assert cell.width() < editor.width()
+    assert editor.geometry().contains(cell)
+    qtbot.keyClicks(editor, "x" * 100)
+    assert table.viewport().rect().contains(editor.geometry())
+    editor.setText("ab")
+    assert editor.geometry() == cell
