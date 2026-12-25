@@ -302,3 +302,20 @@ def test_dataframewidget_other_backend(qtbot, frame):
     widget.column_table.setCurrentIndex(columns.index(3, 0))
     assert widget.category_table.model().rowCount() == 2
     assert widget.profile.value_labels["Rows"].text() == "4"
+
+
+def test_prefetch_while_the_frame_changes(monkeypatch):
+    """Blocks which a worker builds during the change must not stay in the cache."""
+    from prettyqt.dataframes.pandasmodels import dataframemodel
+
+    model = pandasmodels.DataFrameModel(pd.DataFrame({"a": [1, 2], "b": [3, 4]}))
+    make_state = dataframemodel._make_state
+
+    def make_state_with_prefetch(*args):
+        model.prefetch(0, 1)  # as if the worker ran right now
+        return make_state(*args)
+
+    monkeypatch.setattr(dataframemodel, "_make_state", make_state_with_prefetch)
+    model.df = pd.DataFrame({"a": [5, 6], "b": [7, 8]})
+    texts = [[model.index(i, j).data() for j in range(2)] for i in range(2)]
+    assert texts == [["5", "7"], ["6", "8"]]

@@ -250,10 +250,12 @@ class DataFrameModel(DataFrameHolderMixin, core.AbstractTableModel):
     # --- frame state ---
 
     def _refresh_state(self):
-        self._cache.clear()
         self._scans.reset()  # ranges of the old frame / order: drop, don't emit
         self._state = _make_state(self.source, self._options, self.holder.row_order)
         self._row_marks = self.holder.row_marks
+        # Last: a block which a prefetch worker builds from the old state meanwhile then
+        # belongs to an old generation of the cache, which drops it.
+        self._cache.clear()
 
     def _on_holder_about_to_change(self, origin: Any):
         self._replacing = True
