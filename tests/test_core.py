@@ -1374,9 +1374,9 @@ def test_to_local_url_preserves_schemes(tmp_path):
     assert datatypes.to_local_url("qrc:/a.mp3").toString() == "qrc:/a.mp3"
     local = tmp_path / "m.qml"
     local.write_text("import QtQuick\nItem {}\n")
-    assert datatypes.to_local_url(local.as_uri()).toLocalFile() == str(local)
-    assert datatypes.to_local_url(str(local)).toLocalFile() == str(local)
-    assert datatypes.to_local_url(local).toLocalFile() == str(local)
+    assert datatypes.to_local_url(local.as_uri()).toLocalFile() == local.as_posix()
+    assert datatypes.to_local_url(str(local)).toLocalFile() == local.as_posix()
+    assert datatypes.to_local_url(local).toLocalFile() == local.as_posix()
     win_url = datatypes.to_local_url(r"C:\Users\demo\file.qml")
     assert win_url.isLocalFile()
     assert win_url.scheme() == "file"
