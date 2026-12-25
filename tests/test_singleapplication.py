@@ -43,3 +43,23 @@ def test_socket_file_of_a_crashed_instance(qtbot, name):
     assert not first.is_running()
     assert first._server.isListening()
     assert Instance(name).is_running()
+
+
+def test_messages_of_several_instances(qtbot, name):
+    """None is lost if others connect before the first one is served."""
+    first = Instance(name)
+    messages = []
+    first.message_received.connect(messages.append)
+    others = [Instance(name) for _ in range(3)]
+    for i, other in enumerate(others):
+        assert other._send_message(f"file {i}")
+    others[0]._out_socket.disconnectFromServer()
+    qtbot.waitUntil(lambda: len(messages) >= 3, timeout=5000)  # noqa: PLR2004
+    assert sorted(messages) == ["file 0", "file 1", "file 2"]
+    assert others[1]._send_message("later")
+    qtbot.waitUntil(lambda: messages[3:] == ["later"], timeout=5000)
+    # closed connections are dropped with the next one
+    others += [Instance(name)]
+    assert others[-1]._send_message("last")
+    qtbot.waitUntil(lambda: messages[4:] == ["last"], timeout=5000)
+    assert len(first._in_streams) == 3  # noqa: PLR2004
