@@ -232,6 +232,24 @@ def test_fsspec_rename_top_level_item_keeps_absolute_path(mem_model, monkeypatch
 # drag and drop
 
 
+def test_fsspec_drop_from_another_filesystem(mem_model, local_model):
+    """Its paths mean other files here: an equal path must not be moved or copied."""
+    fs = mem_model.fs
+    source = local_model.index(f"{local_model.rootPath()}/z.txt")
+    path = source.data(local_model.Roles.FilePathRole)
+    fs.pipe(path, b"memory")
+    mime = local_model.mimeData([source])
+    for action in (MOVE, COPY):
+        parent = mem_model.index("/d")
+        assert not mem_model.canDropMimeData(mime, action, -1, 0, parent)
+        assert not mem_model.dropMimeData(mime, action, -1, 0, parent)
+    assert not fs.exists("/d/z.txt")
+    fs.rm(path)  # the memory filesystem is shared by all tests
+    # another model of the same filesystem
+    other = fsspecmodel.FSSpecTreeModel("file")
+    assert other.canDropMimeData(mime, COPY, -1, 0, core.ModelIndex())
+
+
 def test_fsspec_drop_does_not_overwrite(mem_model):
     model = mem_model
     fs = model.fs
