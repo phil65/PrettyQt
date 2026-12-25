@@ -299,6 +299,16 @@ def test_sort_none_last_and_mixed_types(qapp):
     assert [item.pos for item in model.items][-2:] == [0, 3]  # stable
 
 
+def test_sort_nan_last(qapp):
+    nan = float("nan")
+    values = [3.0, nan, 1.0, None, 2.0, nan, 0.5]
+    model = itemmodels.DataClassModel([DcItem(f=value) for value in values])
+    model.sort(FIELDS.index("f"))
+    assert [item.f for item in model.items][:4] == [0.5, 1.0, 2.0, 3.0]
+    model.sort(FIELDS.index("f"), constants.DESCENDING)
+    assert [item.f for item in model.items][:4] == [3.0, 2.0, 1.0, 0.5]
+
+
 def test_sort_is_stable(qapp):
     model, _items = make_rows("dataclass", [1, 0, 1, 0, 1])
     model.sort(0)

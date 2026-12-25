@@ -234,6 +234,19 @@ def test_listmixin_list_interface_and_sort(qapp):
     assert [i["a"] for i in model.items] == [10, 11, 1, 4]
 
 
+def test_listmixin_sort_nan_last(qapp):
+    class Column(itemmodels.ColumnItem):
+        name = "value"
+
+        def get_data(self, item, role=constants.DISPLAY_ROLE):
+            return item if role == constants.SORT_ROLE else None
+
+    values = [3.0, float("nan"), 1.0, None, 2.0, float("nan"), 0.5]
+    model = itemmodels.ColumnTableModel(values, columns=[Column])
+    model.sort(0, constants.ASCENDING)
+    assert model.items[:4] == [0.5, 1.0, 2.0, 3.0]
+
+
 def test_auto_model_positional_items(qapp):
     """AbstractItemView.set_model_for constructs models with data as first argument."""
     view = widgets.TableView()

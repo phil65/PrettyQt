@@ -1,5 +1,6 @@
 import enum
 import logging
+import math
 from typing import TYPE_CHECKING, Any
 
 from prettyqt import constants, core
@@ -86,11 +87,13 @@ def sorted_rows(values: Sequence[Any], *, descending: bool = False) -> list[int]
     """Return the row numbers of `values` in sorted order.
 
     The sort is stable and never raises: values which can't be compared with each
-    other (mixed types) fall back to `_fallback_sort_key`. None values always go last,
-    also in descending order.
+    other (mixed types) fall back to `_fallback_sort_key`. None and NaN values always
+    go last, also in descending order.
     """
-    present = [row for row, value in enumerate(values) if value is not None]
-    missing = [row for row, value in enumerate(values) if value is None]
+    present, missing = [], []
+    for row, value in enumerate(values):
+        is_missing = value is None or (isinstance(value, float) and math.isnan(value))
+        (missing if is_missing else present).append(row)
     try:
         present = sorted(present, key=lambda row: values[row], reverse=descending)
     except TypeError:
