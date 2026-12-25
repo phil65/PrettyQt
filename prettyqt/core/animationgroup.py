@@ -32,16 +32,14 @@ class AnimationGroupMixin(core.AbstractAnimationMixin, _AnimationGroupBase):
             case int():
                 if index < 0:
                     index = count + index
-                if index >= count:
+                if not (0 <= index < count):
                     raise IndexError(index)
                 anim = self.animationAt(index)
                 if anim is None:
                     raise KeyError(index)
                 return anim
             case slice():
-                stop = index.stop or count
-                rng = range(index.start or 0, stop, index.step or 1)
-                anims = [self.animationAt(i) for i in rng]
+                anims = [self.animationAt(i) for i in range(*index.indices(count))]
                 return listdelegators.ListDelegator(anims)
             case _:
                 raise TypeError(index)

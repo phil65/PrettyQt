@@ -60,7 +60,7 @@ class VariantAnimationMixin(core.AbstractAnimationMixin, _VariantAnimationBase):
 
     def reverse(self):
         """True reverse instead of just setting direction."""
-        self.setKeyValues(list(reversed(self.keyValues())))
+        self.setKeyValues([(1.0 - k, v) for k, v in reversed(self.keyValues())])
 
     def reversed(self) -> Self:
         """Return a reversed copy of the animation."""

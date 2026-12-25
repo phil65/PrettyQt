@@ -91,3 +91,111 @@ def test_flasheffect_can_flash_again(qtbot):
         assert animation.state() == core.QAbstractAnimation.State.Running
         qtbot.waitSignal(animation.finished, timeout=2000).wait()
         qtbot.waitUntil(lambda: not effect.isEnabled())  # widget looks normal again
+
+
+def test_notification_fade_in_and_fade_out_ranges(qtbot):
+    """Notification fade_in must go 0->1 and fade_out must go 1->0."""
+    from prettyqt.custom_widgets.notification import NotificationArea
+
+    window = widgets.Widget()
+    qtbot.addWidget(window)
+    window.resize(400, 300)
+    window.show()
+    area = NotificationArea(window)
+    area.set_entry_effect("fade_in", 50)
+    area._cursor_in_area = lambda: False  # ty: ignore[invalid-assignment]
+    area.display("hello", "info")
+    notif = area.box.itemAt(0).widget()
+    assert notif.fade_in_anim.startValue() == 0.0
+    assert notif.fade_in_anim.endValue() == 1.0
+    assert notif.fade_out_anim.startValue() == 1.0
+    assert notif.fade_out_anim.endValue() == 0.0
+    qtbot.waitUntil(lambda: notif.opacity_effect.opacity() == 1.0, timeout=2000)
+
+
+def test_fx_fade_in_after_fade_out_double_call_and_child(qtbot):
+    """fx.fade_in() must recover from fade_out(), repeated calls, and work on children."""
+    win = widgets.Widget()
+    qtbot.addWidget(win)
+    win.resize(60, 60)
+    win.show()
+
+    win.fx.fade_out(40)
+    qtbot.waitUntil(lambda: win.windowOpacity() == 0.0, timeout=2000)
+    win.fx.fade_in(40)
+    qtbot.waitUntil(lambda: win.windowOpacity() == 1.0, timeout=2000)
+
+    # Second fade_in during a running fade_in must still reach 1.0
+    win2 = widgets.Widget()
+    qtbot.addWidget(win2)
+    win2.resize(60, 60)
+    win2.show()
+    win2.fx.fade_in(150)
+    qtbot.wait(40)
+    win2.fx.fade_in(60)
+    qtbot.waitUntil(lambda: win2.windowOpacity() == 1.0, timeout=2000)
+
+    # Child widget fade_out / fade_in must animate a GraphicsOpacityEffect
+    parent = widgets.Widget()
+    qtbot.addWidget(parent)
+    layout = parent.set_layout("vertical")
+    btn = widgets.PushButton("button")
+    layout.add(btn)
+    parent.show()
+
+    btn.fx.fade_out(40)
+    qtbot.waitUntil(
+        lambda: (
+            isinstance(btn.graphicsEffect(), widgets.QGraphicsOpacityEffect)
+            and btn.graphicsEffect().opacity() == 0.0
+        ),
+        timeout=2000,
+    )
+    btn.fx.fade_in(40)
+    qtbot.waitUntil(lambda: btn.graphicsEffect() is None, timeout=2000)
+
+
+def test_sequential_animation_group_reverse_and_container_slicing(qtbot):
+    """SequentialAnimationGroup.reverse() and negative container slices must work."""
+    from prettyqt import core
+
+    def make_group():
+        grp = core.SequentialAnimationGroup()
+        for start, end in ((0, 1), (1, 2), (2, 3)):
+            anim = core.VariantAnimation()
+            anim.set_range(start, end)
+            grp.addAnimation(anim)
+        return grp
+
+    def ranges(anims):
+        return [(a.startValue(), a.endValue()) for a in anims]
+
+    g = make_group()
+    g.reverse()
+    assert ranges(g) == [(3, 2), (2, 1), (1, 0)]
+    assert ranges(make_group().reversed()) == [(3, 2), (2, 1), (1, 0)]
+
+    g = make_group()
+    as_list = list(g)
+    assert ranges(g[-2:]) == ranges(as_list[-2:])
+    assert ranges(g[:-1]) == ranges(as_list[:-1])
+    assert ranges(g[:0]) == ranges(as_list[:0])
+    assert ranges(g[:5]) == ranges(as_list[:5])
+    assert ranges(g[::-1]) == ranges(as_list[::-1])
+
+    bar = widgets.ToolBar()
+    qtbot.addWidget(bar)
+    for text in "abc":
+        bar.addAction(text)
+    assert len(bar[:-1]) == 2  # noqa: PLR2004
+    assert len(bar[-2:]) == 2  # noqa: PLR2004
+    assert len(bar[:0]) == 0
+
+    model = core.StringListModel(["a", "b", "c"])
+    assert [idx.data() for idx in model[:-1, 0]] == ["a", "b"]
+    assert [idx.data() for idx in model[-2:, 0]] == ["b", "c"]
+    assert model[:0, 0] == []
+    data, _, _ = model.get_table_data(y_range=slice(None, -1))
+    assert data == [["a"], ["b"]]
+    data_empty, _, _ = model.get_table_data(y_range=slice(None, 0))
+    assert data_empty == []

@@ -65,20 +65,25 @@ def iter_positions(
     """
     match (rows, columns):
         case slice() as rowslice, slice() as colslice:
-            rowcount = num_rows if rowslice.stop is None else rowslice.stop
-            colcount = num_columns if colslice.stop is None else colslice.stop
             yield from itertools.product(
-                range(rowcount)[rowslice], range(colcount)[colslice]
+                range(*rowslice.indices(num_rows)),
+                range(*colslice.indices(num_columns)),
             )
         case slice() as rowslice, int() as col:
-            count = num_rows if rowslice.stop is None else rowslice.stop
-            for i in range(count)[rowslice]:
+            if col < 0:
+                col += num_columns
+            for i in range(*rowslice.indices(num_rows)):
                 yield (i, col)
         case int() as row, slice() as colslice:
-            count = num_columns if colslice.stop is None else colslice.stop
-            for i in range(count)[colslice]:
+            if row < 0:
+                row += num_rows
+            for i in range(*colslice.indices(num_columns)):
                 yield (row, i)
         case int() as row, int() as col:
+            if row < 0:
+                row += num_rows
+            if col < 0:
+                col += num_columns
             yield (row, col)
         case _:
             raise TypeError((rows, columns))
