@@ -3,12 +3,15 @@
 import asyncio
 import contextvars
 import gc
+import os
+import subprocess
+import sys
 import threading
 import weakref
 
 import pytest
 
-from prettyqt import core, widgets
+from prettyqt import core, qt, widgets
 from prettyqt.utils import signalhooks
 
 
@@ -327,3 +330,31 @@ def test_cancelling_the_future_cancels_the_coroutine(qapp, shared):
     finally:
         core.aio.stop_async_bridge()
         bridge.stop()
+
+
+def test_async_bridge_started_before_the_application():
+    """It reaches the GUI thread as soon as there is one, and stops at exit."""
+    code = """
+from prettyqt import core
+from prettyqt.core import aio
+
+bridge = aio.get_async_bridge()  # e.g. at import time
+app = core.CoreApplication([])
+
+
+async def job():
+    await core.run_in_gui_thread(print, "called")
+    await core.run_in_gui_thread(app.quit)
+
+
+core.schedule_coroutine(job())
+core.QTimer.singleShot(10_000, app.quit)  # if job() fails
+app.exec()
+print("running:", bridge.is_running)
+"""
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_API=qt.API)
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, env=env, timeout=120
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert result.stdout.split() == ["called", "running:", "False"]

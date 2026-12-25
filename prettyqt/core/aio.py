@@ -121,6 +121,7 @@ class AsyncBridge:
         self._dispatcher: _GuiDispatcher | None = None
         self._started = threading.Event()
         self._lock = threading.Lock()
+        self._stops_at_quit = False  # the shared bridge only
 
     @property
     def is_running(self) -> bool:
@@ -276,11 +277,12 @@ class AsyncBridge:
             except BaseException as exc:  # noqa: BLE001
                 fut.set_exception(exc)
             return fut
-        if self._dispatcher is None:
-            msg = "No QCoreApplication available for GUI thread dispatch."
-            raise RuntimeError(msg)
+        with self._lock:
+            if self._dispatcher is None:  # started before the application
+                self._dispatcher = _GuiDispatcher()
+            dispatcher = self._dispatcher
         ctx = contextvars.copy_context()
-        self._dispatcher._invoke.emit((ctx, fn, args, kwargs, running_loop, fut))
+        dispatcher._invoke.emit((ctx, fn, args, kwargs, running_loop, fut))
         return fut
 
 
@@ -297,9 +299,11 @@ def get_async_bridge(*, auto_start: bool = True) -> AsyncBridge:
         bridge = _default_bridge
     if auto_start and not bridge.is_running:
         bridge.start()
-        app = QtCore.QCoreApplication.instance()
-        if app is not None:
-            app.aboutToQuit.connect(stop_async_bridge)
+    # also if the bridge was started before the application
+    app = QtCore.QCoreApplication.instance()
+    if app is not None and bridge.is_running and not bridge._stops_at_quit:
+        bridge._stops_at_quit = True
+        app.aboutToQuit.connect(stop_async_bridge)
     return bridge
 
 
