@@ -6,6 +6,7 @@ import logging
 from typing import Any, TypeVar, cast
 
 from prettyqt import constants, core, eventfilters, gui
+from prettyqt.qt import API
 
 
 logger = logging.getLogger(__name__)
@@ -30,7 +31,25 @@ class EventSignaller(core.Object):
         return False
 
 
+def _is_deleted(obj: core.QObject) -> bool:
+    """Whether the Qt object of a wrapper is gone."""
+    if API == "pyqt6":
+        from PyQt6 import sip
+
+        return sip.isdeleted(cast("sip.simplewrapper", obj))
+    import shiboken6
+
+    return not shiboken6.isValid(obj)
+
+
 class Stalker(core.Object):
+    """Reports events and signals of an object, between `hook()` and `unhook()`.
+
+    `signal_connected` and `signal_disconnected` need PySide6: PyQt6 looks up the
+    methods Qt calls for a new connection only once per object, usually before
+    `hook()` replaces them.
+    """
+
     # @core.Enum
     # class LogLevel(enum.IntEnum):
     #     """Log level."""
@@ -115,6 +134,10 @@ class Stalker(core.Object):
             logger.warning("unhook() called before hook()")
             return
         """Clean up our mess."""
+        eventcatcher, self.eventcatcher = self.eventcatcher, None
+        if _is_deleted(self._obj):  # took its connections and event filter along
+            self._handles = []
+            return
         self._obj.connectNotify = self.old_connectNotify  # ty: ignore[invalid-assignment]
         self._obj.disconnectNotify = self.old_disconnectNotify  # ty: ignore[invalid-assignment]
         self.old_connectNotify = None
@@ -123,7 +146,7 @@ class Stalker(core.Object):
             self._obj.disconnect(handle)  # ty: ignore[invalid-argument-type]  # a Connection
         self._handles = []
         with contextlib.suppress(RuntimeError):
-            self._obj.removeEventFilter(self.eventcatcher)
+            self._obj.removeEventFilter(eventcatcher)
 
     def log(self, message: str):
         if self.log_level:

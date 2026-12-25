@@ -290,6 +290,29 @@ def test_stalker_unhook_and_count_children(qtbot):
     assert counts[widgets.PushButton] == 1
 
 
+def test_stalker_unhook_twice(qtbot):
+    edit = widgets.LineEdit()
+    qtbot.addWidget(edit)
+    received = []
+    with debugging.Stalker(edit) as stalker:
+        stalker.unhook()
+        stalker.unhook()
+    assert edit.connectNotify is not None
+    assert edit.disconnectNotify is not None
+    edit.textChanged.connect(received.append)
+    edit.setText("a")
+    assert received == ["a"]
+    assert not stalker.signal_counter
+
+
+def test_stalker_unhook_after_the_object_was_deleted(qtbot):
+    edit = widgets.LineEdit()
+    with debugging.Stalker(edit) as stalker:
+        edit.deleteLater()
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+    assert stalker.eventcatcher is None
+
+
 def test_errormessagebox_traceback_text(qtbot):
     box = debugging.ErrorMessageBox("Error", "Something failed")
     qtbot.addWidget(box)
