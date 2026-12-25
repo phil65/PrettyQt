@@ -114,6 +114,69 @@ def test_columnlistmodel_remove_rows_below_a_valid_parent_is_refused():
     assert list(model.df.columns) == ["a", "b"]
 
 
+# --- drag and drop between the list models ---
+
+
+def _drop(source, row, target):
+    """Drop a row of `source` at the end of `target` as a view does; return accepted."""
+    mime = source.mimeData([source.index(row, 0)])
+    args = (mime, constants.DropAction.CopyAction, -1, 0, core.ModelIndex())
+    accepted = target.canDropMimeData(*args)
+    if not accepted:  # must not do anything if it is called nevertheless
+        frame = target.df
+        assert not target.dropMimeData(*args)
+        assert target.df is frame
+    else:
+        target.dropMimeData(*args)
+    return accepted
+
+
+def test_drop_from_a_model_of_another_frame(multi_df, cat_df):
+    wide = multi_df.assign(a=1, b=2, c=3)
+    for cls in (pandasmodels.PandasColumnListModel, pandasmodels.PandasIndexListModel):
+        model, other = cls(multi_df), cls(wide)
+        for row in range(other.rowCount()):  # some don't exist in `model`
+            assert not _drop(other, row, model)
+        assert _drop(model, 0, model)
+    assert list(model.df.index.names) == ["l1", "l0"]
+    holder = pandasmodels.DataFrameHolder(cat_df.assign(d=cat_df["c"]))
+    model, other, same = (
+        pandasmodels.PandasCategoryListModel(holder, column) for column in ("c", "d", "c")
+    )
+    assert not _drop(other, 0, model)
+    assert not _drop(pandasmodels.PandasCategoryListModel(cat_df, "c"), 0, model)
+    assert _drop(same, 0, model)
+    assert model.series.cat.categories.tolist() == ["b", "c", "a"]
+
+
+def test_drop_between_columns_and_index(multi_df):
+    holder = pandasmodels.DataFrameHolder(multi_df)
+    columns = pandasmodels.PandasColumnListModel(holder)
+    levels = pandasmodels.PandasIndexListModel(holder)
+    assert _drop(levels, 0, columns)
+    assert list(holder.df.columns) == ["l0", "x", "y"]
+    assert list(holder.df.index.names) == ["l1"]
+    assert _drop(columns, 0, levels)
+    assert list(holder.df.columns) == ["x", "y"]
+    assert list(holder.df.index.names) == ["l1", "l0"]
+    assert (columns.rowCount(), levels.rowCount()) == (2, 2)
+    other = pandasmodels.PandasIndexListModel(multi_df)
+    assert not _drop(other, 0, columns)
+
+
+def test_drop_between_columns_and_index_which_fails(multi_df, caplog):
+    """An exception in dropMimeData() would end the application with PyQt6."""
+    df = multi_df.assign(l0=1, z=[[1], [2], [3]])
+    holder = pandasmodels.DataFrameHolder(df)
+    columns = pandasmodels.PandasColumnListModel(holder)
+    levels = pandasmodels.PandasIndexListModel(holder)
+    _drop(levels, 0, columns)  # there is a column "l0"
+    assert "Could not move index levels" in caplog.text
+    _drop(columns, 3, levels)  # lists can't be index values
+    assert "Could not move columns" in caplog.text
+    assert holder.df is df
+
+
 # --- PandasIndexListModel ---
 
 
@@ -144,6 +207,19 @@ def test_indexlistmodel_remove_rows(multi_df):
     assert model.removeRows(0, 1, core.ModelIndex())
     assert list(model.df.index.names) == ["l1"]
     assert list(model.df.columns) == ["x", "y"]
+
+
+@pytest.mark.parametrize("levels", [1, 2])
+def test_indexlistmodel_remove_all_rows(multi_df, levels):
+    """The new default index is a row as well, proxies must show it."""
+    df = multi_df if levels == 2 else multi_df.droplevel(1)
+    model = pandasmodels.PandasIndexListModel(df)
+    proxy = core.QSortFilterProxyModel()
+    proxy.setSourceModel(model)
+    assert proxy.rowCount() == levels
+    assert model.removeRows(0, levels)
+    assert model.rowCount() == proxy.rowCount() == 1
+    assert isinstance(model.df.index, pd.RangeIndex)
 
 
 # --- PandasCategoryListModel ---

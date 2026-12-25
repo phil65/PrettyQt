@@ -1039,7 +1039,9 @@ class FSSpecTreeModel(
             dict.fromkeys(i.data(self.Roles.FilePathRole) for i in indexes if i.isValid())
         )
         mime_data = core.MimeData()
-        mime_data.setData(PATHS_MIME_TYPE, json.dumps(paths).encode())
+        # names the filesystem: the paths mean other files on any other one
+        data = {"filesystem": self._get_filesystem_id(), "paths": paths}
+        mime_data.setData(PATHS_MIME_TYPE, json.dumps(data).encode())
         urls = [core.QUrl(self.get_protocol_path(p)) for p in paths]
         mime_data.setUrls(urls)
         return mime_data
@@ -1050,9 +1052,15 @@ class FSSpecTreeModel(
     def supportedDropActions(self) -> constants.DropAction:
         return constants.DropAction.MoveAction | constants.DropAction.CopyAction
 
+    def _get_filesystem_id(self) -> str:
+        """An id of the filesystem (a hash, without any storage options)."""
+        return self.fs._fs_token
+
     def _get_dropped_paths(self, mime_data: core.QMimeData) -> list[str]:
         if mime_data.hasFormat(PATHS_MIME_TYPE):
-            return json.loads(bytes(mime_data.data(PATHS_MIME_TYPE).data()).decode())
+            data = json.loads(bytes(mime_data.data(PATHS_MIME_TYPE).data()).decode())
+            if data["filesystem"] == self._get_filesystem_id():
+                return data["paths"]
         if self.is_local and mime_data.hasUrls():
             return [u.toLocalFile() for u in mime_data.urls() if u.isLocalFile()]
         return []
