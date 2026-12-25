@@ -6,6 +6,7 @@ import pytest
 
 from prettyqt import constants, gui
 from prettyqt.dataframes.pandaswidgets import DataFrameViewer, GridDataFrameViewer
+from prettyqt.dataframes.pandaswidgets.dataframeviewer import HeaderView
 
 
 LEFT = constants.MouseButton.LeftButton
@@ -87,3 +88,45 @@ def test_multiindex_selection_is_synced(qtbot, make_viewer):
     click(qtbot, viewer.table_index, 0, 1)
     click(qtbot, viewer.table_index, 3, 1, CTRL)
     assert rows(viewer.table_data) == [0, 3]
+
+
+def selected(view) -> set[tuple[int, int]]:
+    return {(i.row(), i.column()) for i in view.selectionModel().selectedIndexes()}
+
+
+@pytest.mark.parametrize("transpose", [False, True], ids=["index", "columns"])
+@pytest.mark.parametrize("make_viewer", [DataFrameViewer], indirect=True)
+def test_higher_levels_of_a_selection(qtbot, make_viewer, transpose):
+    """The merged cells above a selected label are selected, too."""
+    index = pd.MultiIndex.from_tuples([
+        ("a", "x", 1),
+        ("a", "x", 2),
+        ("a", "y", 3),
+        ("b", "y", 4),
+        ("b", "y", 5),
+    ])
+    df = pd.DataFrame({"v": range(5)}, index=index)
+    viewer = make_viewer(df.T if transpose else df)
+    view = viewer.table_columns if transpose else viewer.table_index
+
+    def cells(view) -> set[tuple[int, int]]:  # as (label, level)
+        return {(b, a) if transpose else (a, b) for a, b in selected(view)}
+
+    click(qtbot, view, *((2, 1) if transpose else (1, 2)))
+    assert cells(view) == {(1, 2), (0, 1), (1, 1), (0, 0), (1, 0), (2, 0)}
+    assert {label for label, _ in cells(viewer.table_data)} == {1}
+    click(qtbot, viewer.table_data, *((0, 3) if transpose else (3, 0)))
+    assert cells(view) == {(3, 2), (3, 1), (4, 1), (3, 0), (4, 0)}
+
+
+def test_selecting_many_rows_of_a_multiindex(qtbot, monkeypatch):
+    """The header must not extend its selection cell by cell (took minutes)."""
+    count = 500
+    index = pd.MultiIndex.from_product([range(count // 10), range(10)])
+    viewer = DataFrameViewer(pd.DataFrame({"a": range(count)}, index=index))
+    qtbot.addWidget(viewer)
+    calls = []
+    monkeypatch.setattr(HeaderView, "setSelection", lambda *args: calls.append(args))
+    viewer.table_data.selectAll()
+    assert selected(viewer.table_index) == {(r, c) for r in range(count) for c in (0, 1)}
+    assert calls == []

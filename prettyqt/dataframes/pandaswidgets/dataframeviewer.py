@@ -1,3 +1,4 @@
+import bisect
 import logging
 from typing import TYPE_CHECKING, Any, cast
 import weakref
@@ -636,6 +637,9 @@ class HeaderView(custom_widgets.OrientedTableView):
         self._header_is_resizing: int | None = None
         self.resize_start_pos = 0
         self.initial_header_size = 0
+        # level: first and last sections of the merged cells, in order
+        self._level_spans: dict[int, tuple[list[int], list[int]]] = {}
+        self._selecting_levels = False
 
         # Handled by self.eventFilter()
         self.setMouseTracking(True)
@@ -701,6 +705,7 @@ class HeaderView(custom_widgets.OrientedTableView):
     def refresh(self, set_spans: bool = True):
         """Rebuild spans and sizes after the frame changed."""
         self.clearSpans()  # spans of a previous frame
+        self._level_spans = {}
         if set_spans and self.header_model().df is not None:
             self.set_spans()
         self.init_size()
@@ -730,22 +735,41 @@ class HeaderView(custom_widgets.OrientedTableView):
     def selectionChanged(self, selected, deselected):
         super().selectionChanged(selected, deselected)  # repaints the selection
         df = self.header_model().df
-        if df is None:
+        if df is None or self._selecting_levels:
             return
-        if self.is_horizontal():
-            if _nlevels(df, horizontal=True) == 1:
-                return
-            for ix in self.selectedIndexes():
-                for row in range(ix.row()):
-                    ix2 = self.model().index(row, ix.column())
-                    self.setSelection(self.visualRect(ix2), SelectionFlag.Select)
-        else:
-            if _nlevels(df, horizontal=False) == 1:
-                return
-            for ix in self.selectedIndexes():
-                for col in range(ix.column()):
-                    ix2 = self.model().index(ix.row(), col)
-                    self.setSelection(self.visualRect(ix2), SelectionFlag.Select)
+        horizontal = self.is_horizontal()
+        levels = _nlevels(df, horizontal)
+        if levels == 1:
+            return
+        above: list[list[tuple[int, int]]] = [[] for _ in range(levels - 1)]
+        for r in selected_ranges(self):
+            lowest = r.bottom() if horizontal else r.right()
+            first, last = (r.left(), r.right()) if horizontal else (r.top(), r.bottom())
+            for level in range(min(lowest, levels - 1)):
+                above[level].append(self._widen_to_spans(level, first, last))
+        model = self.model()
+        selection = core.ItemSelection()
+        for level, sections in enumerate(above):
+            for section in merge_spans(sections):
+                start, end = (
+                    model.index(level, i) if horizontal else model.index(i, level)
+                    for i in section
+                )
+                selection.select(start, end)
+        self._selecting_levels = True
+        try:
+            self.selectionModel().select(selection, SelectionFlag.Select)
+        finally:
+            self._selecting_levels = False
+
+    def _widen_to_spans(self, level: int, first: int, last: int) -> tuple[int, int]:
+        """Include the merged cells at both ends: Qt paints one as its first section."""
+        starts, ends = self._level_spans.get(level, ([], []))
+        if (i := bisect.bisect_right(starts, first) - 1) >= 0 and ends[i] >= first:
+            first = starts[i]
+        if (i := bisect.bisect_right(starts, last) - 1) >= 0:
+            last = max(last, ends[i])
+        return first, last
 
     def init_size(self):
         """Fit the index level columns (bounded row sample: O(1) in the length).
@@ -768,6 +792,9 @@ class HeaderView(custom_widgets.OrientedTableView):
         df = self.header_model().df
         for level, start, length in axis_spans(df, self.is_horizontal()):
             self.set_section_span(level, start, length)
+            starts, ends = self._level_spans.setdefault(level, ([], []))
+            starts.append(start)
+            ends.append(start + length - 1)
 
     def eventFilter(self, source: core.QObject, event: core.QEvent):
         if not isinstance(event, gui.QMouseEvent):
