@@ -984,3 +984,16 @@ def test_card_note_and_reopen(qtbot):
     permission.set_cancelled("Turn ended")
     assert permission.get_note() == "Turn ended"
     assert permission.get_selected() is None
+
+
+@pytest.mark.parametrize("target", ["abc", "", "-1", "99", "1" * 5000, "²"])
+def test_invalid_copy_link(qtbot, target):
+    view = make_view(qtbot)
+    copied, links = [], []
+    view.copied.connect(copied.append)
+    view.link_activated.connect(links.append)
+    msg = view.add_message("assistant", f"[docs](chat-copy:{target})\n\n```\nx\n```")
+    browser = view.get_widget(msg).browser
+    browser._on_anchor(QtCore.QUrl(f"chat-copy:{target}"))
+    assert browser._code_block_at(QtCore.QPoint(10, 8)) in (None, 99)
+    assert copied == links == []

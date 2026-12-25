@@ -12,6 +12,7 @@ catalog. Texts the application passes (messages, titles, notes) are shown as giv
 """
 
 import math
+import re
 import time
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -68,6 +69,16 @@ type Translator = Callable[[str], str]
 CR = QtGui.QPalette.ColorRole
 TIF = QtCore.Qt.TextInteractionFlag
 SP = QtWidgets.QSizePolicy.Policy
+_COPY_URL_RE = re.compile(rf"{COPY_SCHEME}:([0-9]{{1,9}})")
+
+
+def _copy_index(url: str) -> int | None:
+    """The code block a "Copy" link stands for (None: another link).
+
+    The text of a message can contain any link, also an invalid one with this scheme.
+    """
+    match = _COPY_URL_RE.fullmatch(url)
+    return int(match.group(1)) if match else None
 
 
 def translated(translate: Translator | None, text: str, **kwargs: Any) -> str:
@@ -397,8 +408,7 @@ class MessageBrowser(QtWidgets.QTextBrowser):
             while not it.atEnd():
                 fragment = it.fragment()
                 href = fragment.charFormat().anchorHref() if fragment.isValid() else ""
-                if href.startswith(f"{COPY_SCHEME}:"):
-                    index = int(href.split(":", 1)[1])
+                if (index := _copy_index(href)) is not None:
                     return self._index_if_inside(index, cursor.block(), block)
                 it += 1
             if not self._looks_like_code(block):
@@ -434,7 +444,8 @@ class MessageBrowser(QtWidgets.QTextBrowser):
 
     def _on_anchor(self, url: QtCore.QUrl):
         if url.scheme() == COPY_SCHEME:
-            self.copy_code_block(int(url.path() or 0))
+            if (index := _copy_index(url.toString())) is not None:
+                self.copy_code_block(index)
         else:
             self.link_activated.emit(url.toString())
 
