@@ -334,3 +334,85 @@ def test_tracing_stalker_and_app_trace_mode(qapp):
         for m in sm.metrics
     }
     assert "qt.signal.emitted" in metric_names
+
+
+@pytest.mark.parametrize("move_before_connect", [True, False])
+def test_trace_mode_preserves_qobject_thread_affinity(
+    qapp, qtbot, move_before_connect: bool
+):
+    """trace_mode() must preserve receiver thread affinity in both directions."""
+    import threading
+
+    provider, _exporter = _make_provider()
+    gui_thread = threading.get_ident()
+
+    class Job(core.QObject):
+        done = core.Signal(str)
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.work_thread: int | None = None
+
+        @core.Slot()
+        def work(self) -> None:
+            self.work_thread = threading.get_ident()
+            self.done.emit("finished")
+
+    class Win(widgets.QLabel):
+        def __init__(self) -> None:
+            super().__init__()
+            self.result_thread: int | None = None
+
+        def show_result(self, text: str) -> None:
+            self.result_thread = threading.get_ident()
+            self.setText(text)
+
+    win = Win()
+    job = Job()
+    thread = core.QThread()
+
+    with qapp.trace_mode(tracer_provider=provider):
+        if move_before_connect:
+            job.moveToThread(thread)
+        thread.started.connect(job.work)
+        job.done.connect(win.show_result)
+        if not move_before_connect:
+            job.moveToThread(thread)
+        thread.start()
+        qtbot.waitUntil(lambda: win.result_thread is not None, timeout=3000)
+        thread.quit()
+        thread.wait(3000)
+
+    assert job.work_thread is not None
+    assert job.work_thread != gui_thread
+    assert win.result_thread == gui_thread
+    assert win.text() == "finished"
+
+
+def test_trace_mode_drops_connection_when_receiver_cpp_deleted(qapp):
+    """Deleting a QObject receiver on the C++ side must disconnect traced slots."""
+    provider, _exporter = _make_provider()
+    sender = core.Object()
+    parent_w = widgets.Widget()
+    received: list[str] = []
+
+    class Child(widgets.Widget):
+        def on_name(self, name: str) -> None:
+            # Touching C++ state raises RuntimeError if called after deletion.
+            received.append(f"{self.objectName()}:{name}")
+
+    child = Child(parent_w)
+    child.setObjectName("c")
+
+    with qapp.trace_mode(tracer_provider=provider):
+        sender.objectNameChanged.connect(child.on_name)
+        sender.setObjectName("before")
+        assert received == ["c:before"]
+
+        parent_w.deleteLater()
+        qapp.sendPostedEvents(None, core.QEvent.Type.DeferredDelete.value)
+        qapp.processEvents()
+
+        # Python still holds `child`, but its C++ QObject is gone: must not call slot.
+        sender.setObjectName("after")
+        assert received == ["c:before"]
