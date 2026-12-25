@@ -19,6 +19,16 @@ class Instance(SingleApplicationMixin, core.Object):
         return self._name
 
 
+def _send(instance: Instance, message: str):
+    if sys.platform == "win32":
+        # A pipe is only written once the other end reads it, here in the same thread:
+        # waiting for it in `_send_message` would fail.
+        instance._out_stream << message << "\n"
+        instance._out_stream.flush()
+    else:
+        assert instance._send_message(message)
+
+
 @pytest.fixture
 def name(qapp):
     return uuid.uuid4().hex
@@ -30,7 +40,7 @@ def test_second_instance_sends_a_message(qtbot, name):
     second = Instance(name)
     assert second.is_running()
     with qtbot.waitSignal(first.message_received, timeout=5000) as blocker:
-        assert second._send_message("öpen file.txt")
+        _send(second, "öpen file.txt")
     assert blocker.args == ["öpen file.txt"]
 
 
@@ -52,14 +62,14 @@ def test_messages_of_several_instances(qtbot, name):
     first.message_received.connect(messages.append)
     others = [Instance(name) for _ in range(3)]
     for i, other in enumerate(others):
-        assert other._send_message(f"file {i}")
+        _send(other, f"file {i}")
     others[0]._out_socket.disconnectFromServer()
     qtbot.waitUntil(lambda: len(messages) >= 3, timeout=5000)  # noqa: PLR2004
     assert sorted(messages) == ["file 0", "file 1", "file 2"]
-    assert others[1]._send_message("later")
+    _send(others[1], "later")
     qtbot.waitUntil(lambda: messages[3:] == ["later"], timeout=5000)
     # closed connections are dropped with the next one
     others += [Instance(name)]
-    assert others[-1]._send_message("last")
+    _send(others[-1], "last")
     qtbot.waitUntil(lambda: messages[4:] == ["last"], timeout=5000)
     assert len(first._in_streams) == 3  # noqa: PLR2004
