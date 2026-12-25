@@ -100,8 +100,9 @@ class ApplicationMixin(gui.GuiApplicationMixin, _ApplicationBase):
 
     def restore_widget_states(self, settings: Mapping | None = None, key: str = "states"):
         settings = core.Settings() if settings is None else settings
+        states = settings.get(key) or {}  # nothing stored on the first run
         for category, v in SAVE_STATES.items():
-            items = settings[key].get(category)
+            items = states.get(category)
             if items is None:
                 continue
             for name, state in items.items():

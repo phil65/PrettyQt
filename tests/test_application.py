@@ -39,6 +39,17 @@ def test_application(qapp):
         pass
 
 
+def test_restore_widget_states_without_stored_states(qapp, qtbot):
+    """The first run of an application."""
+    qapp.restore_widget_states({})
+    splitter = widgets.Splitter("horizontal", object_name="states_splitter")
+    qtbot.addWidget(splitter)
+    settings = {}
+    qapp.store_widget_states(settings)
+    qapp.restore_widget_states(settings)
+    qapp.restore_widget_states(settings, key="other")
+
+
 def test_guiapplication(qapp):
     qapp.set_layout_direction("right_to_left")
     with pytest.raises(InvalidParamError):
