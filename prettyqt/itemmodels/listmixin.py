@@ -1,4 +1,5 @@
 import json
+import math
 from typing import TYPE_CHECKING, Any, ClassVar
 import uuid
 
@@ -12,10 +13,12 @@ if TYPE_CHECKING:
 def _sort_key(value: Any) -> tuple:
     """Sort key which never raises for mixed / missing values.
 
-    None values go last, numbers before everything else.
+    None and NaN values go last, numbers before everything else.
     """
     match value:
         case None:
+            return (2, 0, "")
+        case float() if math.isnan(value):  # not comparable
             return (2, 0, "")
         case bool() | int() | float():
             return (0, value, "")

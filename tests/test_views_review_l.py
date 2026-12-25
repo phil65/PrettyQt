@@ -5,9 +5,11 @@ QObjectHierarchyTreeView, QObjectPropertiesTableView, ScrollAreaTocWidget and th
 table of the CommandPalette.
 """
 
+import gc
 import pathlib
 import sys
 from typing import Any
+import weakref
 
 import pytest
 
@@ -665,6 +667,59 @@ def test_fuzzy_proxy_keeps_the_source_order_without_a_search_term(qapp):
 
 
 @skip_palette_on_macos
+@pytest.mark.parametrize("button", ["RightButton", "MiddleButton"])
+def test_commandpalette_only_a_left_click_runs_the_action(qtbot, button):
+    ran: list[str] = []
+    actions = [gui.Action(text=text) for text in "ab"]
+    actions[0].triggered.connect(lambda: ran.append("a"))
+    actions[1].triggered.connect(lambda: ran.append("b"))
+    palette = custom_widgets.CommandPalette()
+    qtbot.addWidget(palette)
+    palette.add_actions(actions)
+    palette.show()
+    table = palette._table
+    viewport = table.viewport()
+    first, second = (table.visualRect(table.model().index(i, 0)).center() for i in (0, 1))
+    qtbot.mouseClick(viewport, constants.MouseButton[button], pos=first)
+    # moving away before releasing cancels the click
+    qtbot.mousePress(viewport, constants.MouseButton.LeftButton, pos=second)
+    qtbot.mouseRelease(viewport, constants.MouseButton.LeftButton, pos=first)
+    assert ran == []
+    assert palette.isVisible()
+    qtbot.mouseClick(viewport, constants.MouseButton.LeftButton, pos=first)
+    assert ran == ["a"]
+    assert palette.isHidden()
+
+
+def test_commandpalette_drops_deleted_actions(qtbot):
+    palette = custom_widgets.CommandPalette()
+    qtbot.addWidget(palette)
+    document = widgets.Widget()
+    kept = gui.Action(text="Quit")
+    owned = [gui.Action(text=t, parent=document) for t in ("Close", "Save")]
+    palette.set_actions([owned[0], kept, owned[1]])
+    palette.set_actions(palette.get_actions())  # as applications refresh the texts
+    palette.show()
+    delete_now(document)
+    assert palette.get_actions() == [kept]
+    assert palette._table.model().rowCount() == 1
+    palette.grab()
+    palette._line.setText("quit")
+    assert palette._table.model().index(0, 0).data() is not None
+
+
+def test_commandpalette_is_not_kept_alive_by_its_actions(qtbot):
+    action = gui.Action(text="Quit")
+    palette = custom_widgets.CommandPalette()
+    palette.add_actions([action])
+    ref = weakref.ref(palette._table)
+    delete_now(palette)
+    del palette
+    gc.collect()
+    assert ref() is None
+    delete_now(action)
+
+
 def test_commandpalette_lists_actions_in_source_order(qtbot):
     _host, palette = make_palette_with(qtbot, ["alphabet", "xbeta", "beta"])
     palette.show()
@@ -685,7 +740,7 @@ def test_commandpalette_action_clicked_emits_the_source_row(qtbot):
     assert palette_rows(palette) == ["gamma"]
     rect = table.visualRect(table.model().index(0, 0))
     with qtbot.waitSignal(table.action_clicked, timeout=1000) as blocker:
-        qtbot.mousePress(
+        qtbot.mouseClick(
             table.viewport(), constants.MouseButton.LeftButton, pos=rect.center()
         )
     assert blocker.args == [2]

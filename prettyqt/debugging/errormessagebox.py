@@ -31,6 +31,8 @@ class ErrorMessageBox(widgets.MessageBox):
             buttons=["ok", "help", "close"],
             parent=parent,
         )
+        # tags in a message (HTML / XML / template errors) are part of the text
+        self.set_text_format("plain")
 
         self._exc = exc
 

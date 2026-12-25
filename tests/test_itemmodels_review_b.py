@@ -1,6 +1,7 @@
 """Model/view contract checks for the dataclass / attrs / pydantic table models."""
 
 import dataclasses
+import decimal
 import enum
 import logging
 from typing import Any
@@ -297,6 +298,18 @@ def test_sort_none_last_and_mixed_types(qapp):
     model.sort(0, constants.DESCENDING)
     assert [item.v for item in model.items][-2:] == [None, None]
     assert [item.pos for item in model.items][-2:] == [0, 3]  # stable
+
+
+@pytest.mark.parametrize("nan", [float("nan"), decimal.Decimal("nan"), "float32"])
+def test_sort_nan_last(qapp, nan):
+    if nan == "float32":
+        nan = pytest.importorskip("numpy").float32("nan")
+    values = [3.0, nan, 1.0, None, 2.0, nan, 0.5]
+    model = itemmodels.DataClassModel([DcItem(f=value) for value in values])
+    model.sort(FIELDS.index("f"))
+    assert [item.f for item in model.items][:4] == [0.5, 1.0, 2.0, 3.0]
+    model.sort(FIELDS.index("f"), constants.DESCENDING)
+    assert [item.f for item in model.items][:4] == [3.0, 2.0, 1.0, 0.5]
 
 
 def test_sort_is_stable(qapp):

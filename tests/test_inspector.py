@@ -296,6 +296,19 @@ def test_errormessagebox_traceback_text(qtbot):
     assert box.get_button("help").text() == "Show traceback"
 
 
+def test_errormessagebox_shows_tags_as_text(qtbot):
+    """All of the message is shown: the box must look different without its tail."""
+
+    def label_width(message: str) -> int:
+        box = debugging.ErrorMessageBox.from_exc(ValueError(message))
+        qtbot.addWidget(box)
+        label = box.findChild(widgets.QLabel, "qt_msgbox_label")
+        assert label.text() == message
+        return label.sizeHint().width()
+
+    assert label_width("unexpected <title> in line 12") > label_width("unexpected ")
+
+
 def test_context_timer_logs_on_exception(caplog):
     import logging
 
