@@ -1,3 +1,4 @@
+import logging
 from typing import TYPE_CHECKING
 
 from prettyqt import core, network
@@ -9,6 +10,9 @@ if TYPE_CHECKING:
     _SingleApplicationBase = QtCore.QCoreApplication
 else:
     _SingleApplicationBase = object
+
+
+logger = logging.getLogger(__name__)
 
 
 class SingleApplicationMixin(_SingleApplicationBase):
@@ -30,12 +34,23 @@ class SingleApplicationMixin(_SingleApplicationBase):
             self._out_socket = None
             self._out_stream = None
             self._server = network.LocalServer()
-            self._server.listen(self.app_id)
+            self._listen()
             self._server.newConnection.connect(self._on_new_connection)
         else:
             self._out_socket = out_socket
             self._out_stream = core.TextStream(self._out_socket)
             # self._out_stream.set_codec("UTF-8")
+
+    def _listen(self):
+        if self._server.listen(self.app_id):
+            return
+        in_use = network.QAbstractSocket.SocketError.AddressInUseError
+        if self._server.serverError() == in_use:
+            # Nobody answered on this name: the socket file of a crashed instance.
+            self._server.removeServer(self.app_id)
+            if self._server.listen(self.app_id):
+                return
+        logger.error("Could not listen for instances: %s", self._server.errorString())
 
     def is_running(self) -> bool:
         return self._is_running
