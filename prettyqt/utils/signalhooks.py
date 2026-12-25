@@ -8,7 +8,8 @@ without clobbering each other or breaking Qt semantics:
 - Preserves Qt's automatic argument-count trimming (e.g. `clicked(bool)` -> `fn()`).
 - Uses weak references for `QObject` bound methods so connections never leak QObjects.
 - Keeps a weak registry of wrapped slots so `signal.disconnect(original_slot)` works.
-- Restores the original `SignalInstance` methods completely when no hooks are active.
+- Restores the original `SignalInstance` methods when no hooks are active; `disconnect`
+  only once no wrapped connection is left, so slots connected before can be disconnected.
 """
 
 import annotationlib
@@ -254,7 +255,8 @@ class SignalHookManager:
     def _install(self) -> None:
         sig_cls = QtCore.SignalInstance
         orig_connect = sig_cls.connect
-        orig_disconnect = sig_cls.disconnect
+        # still patched if there are connections of an earlier hook
+        orig_disconnect = self._orig_disconnect or sig_cls.disconnect
         orig_emit = sig_cls.emit
         manager = self
 
@@ -277,12 +279,14 @@ class SignalHookManager:
             s_key = _signal_key(sig_self, info)
             if not args and not kwargs:
                 manager._wrapped.pop(s_key, None)
+                manager._restore_disconnect()
                 return orig_disconnect(sig_self)
             target = args[0] if args else None
             if target is not None and not isinstance(
                 target, QtCore.QMetaObject.Connection
             ):
                 wrapped = manager._pop_wrapped(s_key, target)
+                manager._restore_disconnect()
                 if wrapped is not None:
                     return orig_disconnect(sig_self, wrapped, *args[1:], **kwargs)
             return orig_disconnect(sig_self, *args, **kwargs)
@@ -325,13 +329,22 @@ class SignalHookManager:
             return
         sig_cls = QtCore.SignalInstance
         sig_cls.connect = self._orig_connect
-        sig_cls.disconnect = self._orig_disconnect
         sig_cls.emit = self._orig_emit
         self._orig_connect = None
-        self._orig_disconnect = None
         self._orig_emit = None
         self._installed = False
-        self._wrapped.clear()
+        self._restore_disconnect()
+
+    def _restore_disconnect(self) -> None:
+        """Restore `disconnect` if no hook and no wrapped connection needs it."""
+        if self._installed or self._orig_disconnect is None:
+            return
+        for s_key, per_sig in list(self._wrapped.items()):
+            if not any(ref() is not None for refs in per_sig.values() for ref in refs):
+                del self._wrapped[s_key]
+        if not self._wrapped:
+            QtCore.SignalInstance.disconnect = self._orig_disconnect
+            self._orig_disconnect = None
 
     def _record_wrapped(
         self,

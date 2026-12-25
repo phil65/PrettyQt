@@ -78,6 +78,38 @@ def test_signal_hook_arg_trimming_and_disconnect(qapp):
     assert not manager.active
 
 
+def test_signal_hook_disconnect_after_unregister(qapp):
+    """Slots connected while a hook was active can be disconnected later."""
+    manager = signalhooks.get_hook_manager()
+    manager._wrapped.clear()  # connections of other tests
+    manager._restore_disconnect()
+    original = core.SignalInstance.disconnect
+    received = []
+
+    def slot(value):
+        received.append(value)
+
+    def other_slot(value):
+        received.append(-value)
+
+    emitter = _Emitter()
+    for connected in (slot, other_slot):
+        hook = _CountingHook()
+        manager.register(hook)
+        emitter.value_changed.connect(connected)
+        manager.unregister(hook)
+    emitter.value_changed.emit(1)
+    assert sorted(received) == [-1, 1]
+    emitter.value_changed.disconnect(slot)
+    emitter.value_changed.emit(2)
+    assert sorted(received) == [-2, -1, 1]
+    emitter.value_changed.disconnect(other_slot)
+    emitter.value_changed.emit(3)
+    assert sorted(received) == [-2, -1, 1]
+    # nothing left to disconnect: not patched any more
+    assert core.SignalInstance.disconnect is original
+
+
 def test_signal_hook_slot_with_type_checking_annotation(qapp):
     """Connecting must not evaluate the annotations of the slot."""
 
