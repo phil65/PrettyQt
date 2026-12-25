@@ -1,14 +1,9 @@
-import os
 import pathlib
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
-from prettyqt import core, widgets
+from prettyqt import widgets
 from prettyqt.qt import QtQuickWidgets
-from prettyqt.utils import bidict
-
-
-if TYPE_CHECKING:
-    from prettyqt.utils import datatypes
+from prettyqt.utils import bidict, datatypes
 
 
 RESIZE_MODES = bidict(
@@ -31,12 +26,8 @@ StatusStr = Literal["null", "ready", "loading", "error"]
 class QuickWidget(widgets.WidgetMixin, QtQuickWidgets.QQuickWidget):
     """Class providing a widget for displaying a Qt Quick user interface."""
 
-    def set_source(self, source: datatypes.UrlType | datatypes.PathType):
-        if isinstance(source, os.PathLike):
-            source = os.fspath(source)
-        if isinstance(source, str):
-            source = core.Url.fromLocalFile(source)
-        self.setSource(source)
+    def set_source(self, source: datatypes.UrlType | datatypes.PathType | None):
+        self.setSource(datatypes.to_local_url(source))
 
     def get_source(self) -> pathlib.Path:
         return pathlib.Path(self.source().toLocalFile())
