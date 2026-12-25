@@ -26,6 +26,7 @@ import importlib.util
 import inspect
 import logging
 import threading
+import time
 from typing import TYPE_CHECKING, Any, Literal, Self
 import weakref
 
@@ -61,6 +62,9 @@ class _GuiDispatcher(QtCore.QObject):
             self.moveToThread(app.thread())
         self._invoke.connect(self._execute, QtCore.Qt.ConnectionType.QueuedConnection)
 
+    # a Qt slot: PyQt6 else delivers through a proxy object, which
+    # `sendPostedEvents(dispatcher)` does not reach
+    @QtCore.Slot(object)
     def _execute(self, payload: tuple[Any, ...]) -> None:
         ctx, fn, args, kwargs, loop, fut = payload
         if fut.cancelled():
@@ -156,11 +160,30 @@ class AsyncBridge:
             if loop.is_running():
                 loop.call_soon_threadsafe(self._cancel_all_and_stop, loop)
         if thread is not None and thread is not threading.current_thread():
-            thread.join(timeout=timeout)
+            self._join(thread, timeout)
         with self._lock:
             self._loop = None
             self._thread = None
             self._dispatcher = None
+
+    def _join(self, thread: threading.Thread, timeout: float) -> None:
+        """Wait for the loop thread, serve its calls into the GUI thread meanwhile.
+
+        Cancelled tasks may need the GUI thread for their cleanup.
+        """
+        deadline = time.monotonic() + timeout
+        while thread.is_alive() and (remaining := deadline - time.monotonic()) > 0:
+            dispatcher = self._dispatcher
+            if (
+                dispatcher is None
+                or dispatcher.thread() != QtCore.QThread.currentThread()
+            ):
+                thread.join(remaining)
+                break
+            QtCore.QCoreApplication.sendPostedEvents(dispatcher)
+            thread.join(min(remaining, 0.01))
+        if thread.is_alive():
+            logger.warning("asyncio thread still runs %s s after stop()", timeout)
 
     def __enter__(self) -> Self:
         return self.start()

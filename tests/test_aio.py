@@ -3,6 +3,7 @@
 import asyncio
 import contextvars
 import gc
+import threading
 import weakref
 
 import pytest
@@ -252,3 +253,50 @@ def test_run_async_bridge_backend(qapp):
     )
     assert exit_code == 0
     assert completed == ["hi"]
+
+
+def test_async_bridge_stop_serves_the_cleanup_of_tasks(qapp):
+    """Tasks which need the GUI thread to clean up must not block stop()."""
+    emitter = _Emitter()
+    cleaned_up = []
+
+    async def cleanup():
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await core.run_in_gui_thread(cleaned_up.append, 1)
+
+    bridge = core.AsyncBridge().start()
+    futures = [
+        bridge.submit(core.wait_for_signal(emitter.ping)),
+        bridge.submit(cleanup()),
+    ]
+
+    async def started():
+        await core.run_in_gui_thread(lambda: None)
+
+    future = bridge.submit(started())
+    while not future.done():
+        qapp.processEvents()
+    thread = bridge._thread
+    bridge.stop(timeout=60)  # took as long as the timeout
+    assert not thread.is_alive()
+    assert all(future.cancelled() for future in futures)
+    assert cleaned_up == [1]
+
+
+def test_async_bridge_stop_reports_a_thread_which_still_runs(qapp, caplog):
+    started, release = threading.Event(), threading.Event()
+
+    async def block():
+        started.set()
+        release.wait()
+
+    bridge = core.AsyncBridge().start()
+    thread = bridge._thread
+    bridge.submit(block())
+    started.wait()
+    bridge.stop(timeout=0.05)
+    assert "still runs" in caplog.text
+    release.set()
+    thread.join()
