@@ -1251,3 +1251,132 @@ def test_readwritelock():
         assert acquired is True
         with lock.lock_for_read(0) as read_acquired:
             assert read_acquired is False
+
+
+def test_settings_cross_process_rich_types(tmp_path):
+    """Settings must preserve stdlib & Qt types across processes in both bindings."""
+    import subprocess
+    import sys
+
+    api = prettyqt.qt.API
+    # Write a helper module in tmp_path so SampleEnum is importable across processes
+    mod_file = tmp_path / "sample_enums_mod.py"
+    mod_file.write_text(
+        "import enum\n"
+        "class SampleEnum(enum.Enum):\n    ALPHA = 'alpha'\n"
+        "class SampleIntEnum(enum.IntEnum):\n    ONE = 1\n"
+        "class SampleStrEnum(enum.StrEnum):\n    FOO = 'foo'\n"
+    )
+    write_code = f"""
+import datetime, decimal, os, pathlib, sys, uuid, zoneinfo
+sys.path.insert(0, {str(tmp_path)!r})
+os.environ["QT_API"] = {api!r}
+import sample_enums_mod as sem
+from prettyqt import core, gui
+
+core.Settings.set_path("ini", "user", {str(tmp_path)!r})
+core.Settings.set_default_format("ini")
+s = core.Settings("prettyqt_test_org", "prettyqt_test_app")
+s["n"] = 5
+s["path"] = pathlib.Path("/data/file.txt")
+s["dt"] = datetime.datetime(2026, 5, 6, 7, 8, 9, 123456)
+s["dt_utc"] = datetime.datetime(2026, 5, 6, 7, 8, 9, tzinfo=datetime.timezone.utc)
+s["dt_zi"] = datetime.datetime(2026, 5, 6, 7, 8, 9, tzinfo=zoneinfo.ZoneInfo("UTC"))
+s["date"] = datetime.date(2026, 5, 6)
+s["time"] = datetime.time(7, 8, 9)
+s["delta"] = datetime.timedelta(days=2, seconds=30, microseconds=5)
+s["dec"] = decimal.Decimal("123.450")
+s["uid"] = uuid.UUID("12345678-1234-5678-1234-567812345678")
+s["enum"] = sem.SampleEnum.ALPHA
+s["intenum"] = sem.SampleIntEnum.ONE
+s["strenum"] = sem.SampleStrEnum.FOO
+s["nested"] = [
+    pathlib.Path("/a"),
+    (datetime.date(2026, 1, 1), decimal.Decimal("1.5")),
+    {{pathlib.Path("/b")}},
+    {{
+        "__prettyqt_type__": "user_key",
+        "u": uuid.UUID("12345678-1234-5678-1234-567812345678"),
+    }},
+]
+s["pqt_size"] = core.Size(10, 20)
+s["pqt_color"] = gui.Color("red")
+s.sync()
+"""
+    update_code = f"""
+import os
+os.environ["QT_API"] = {api!r}
+from prettyqt import core
+
+core.Settings.set_path("ini", "user", {str(tmp_path)!r})
+core.Settings.set_default_format("ini")
+s = core.Settings("prettyqt_test_org", "prettyqt_test_app")
+assert s["n"] == 5
+s["n"] = 6
+s.sync()
+"""
+    read_code = f"""
+import datetime, decimal, os, pathlib, sys, uuid, zoneinfo
+sys.path.insert(0, {str(tmp_path)!r})
+os.environ["QT_API"] = {api!r}
+import sample_enums_mod as sem
+from prettyqt import core, gui
+
+core.Settings.set_path("ini", "user", {str(tmp_path)!r})
+core.Settings.set_default_format("ini")
+s = core.Settings("prettyqt_test_org", "prettyqt_test_app")
+uid = uuid.UUID("12345678-1234-5678-1234-567812345678")
+assert s["n"] == 6
+assert s["path"] == pathlib.Path("/data/file.txt")
+assert isinstance(s["path"], pathlib.Path)
+assert s["dt"] == datetime.datetime(2026, 5, 6, 7, 8, 9, 123456)
+assert s["dt_utc"] == datetime.datetime(
+    2026, 5, 6, 7, 8, 9, tzinfo=datetime.timezone.utc
+)
+assert s["dt_zi"] == datetime.datetime(
+    2026, 5, 6, 7, 8, 9, tzinfo=zoneinfo.ZoneInfo("UTC")
+)
+assert isinstance(s["dt_zi"].tzinfo, zoneinfo.ZoneInfo)
+assert s["date"] == datetime.date(2026, 5, 6)
+assert type(s["date"]) is datetime.date
+assert s["time"] == datetime.time(7, 8, 9)
+assert s["delta"] == datetime.timedelta(days=2, seconds=30, microseconds=5)
+assert s["dec"] == decimal.Decimal("123.450")
+assert isinstance(s["dec"], decimal.Decimal)
+assert s["uid"] == uid
+assert s["enum"] is sem.SampleEnum.ALPHA
+assert s["intenum"] is sem.SampleIntEnum.ONE
+assert s["strenum"] is sem.SampleStrEnum.FOO
+nested = s["nested"]
+assert nested[0] == pathlib.Path("/a")
+assert nested[1] == (datetime.date(2026, 1, 1), decimal.Decimal("1.5"))
+assert nested[2] == {{pathlib.Path("/b")}}
+assert nested[3] == {{"__prettyqt_type__": "user_key", "u": uid}}
+assert s["pqt_size"] == core.Size(10, 20)
+assert isinstance(s["pqt_size"], core.Size)
+assert s["pqt_color"] == gui.Color("red")
+assert isinstance(s["pqt_color"], gui.Color)
+"""
+    for step_code in (write_code, update_code, read_code):
+        proc = subprocess.run(
+            [sys.executable, "-c", step_code], capture_output=True, text=True, check=False
+        )
+        assert proc.returncode == 0, f"stderr:\n{proc.stderr}\nstdout:\n{proc.stdout}"
+
+
+def test_to_local_url_preserves_schemes(tmp_path):
+    """to_local_url() should keep URL schemes while converting local paths."""
+    from prettyqt.utils import datatypes
+
+    assert datatypes.to_local_url("https://example.com/a.mp3").toString() == (
+        "https://example.com/a.mp3"
+    )
+    assert datatypes.to_local_url("qrc:/a.mp3").toString() == "qrc:/a.mp3"
+    local = tmp_path / "m.qml"
+    local.write_text("import QtQuick\nItem {}\n")
+    assert datatypes.to_local_url(local.as_uri()).toLocalFile() == str(local)
+    assert datatypes.to_local_url(str(local)).toLocalFile() == str(local)
+    assert datatypes.to_local_url(local).toLocalFile() == str(local)
+    win_url = datatypes.to_local_url(r"C:\Users\demo\file.qml")
+    assert win_url.isLocalFile()
+    assert win_url.scheme() == "file"

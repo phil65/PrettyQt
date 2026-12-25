@@ -858,11 +858,16 @@ def to_local_url(url: UrlType | os.PathLike[str] | None) -> QtCore.QUrl:
         case os.PathLike():
             return QtCore.QUrl.fromLocalFile(os.fspath(url))
         case str():
+            parsed = QtCore.QUrl(url)
+            if len(parsed.scheme()) > 1:
+                return parsed
             return QtCore.QUrl.fromLocalFile(url)
         case None:
             return QtCore.QUrl()
         case QtCore.QUrl():
             return url
+        case parse.ParseResult():
+            return QtCore.QUrl(url.geturl())
         case _:
             raise TypeError(url)
 

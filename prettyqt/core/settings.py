@@ -1,9 +1,17 @@
 from collections.abc import MutableMapping
 import contextlib
+import datetime as dt
+import decimal
+import enum
+import importlib
 import logging
 import os
+import pathlib
 import sys
 from typing import TYPE_CHECKING, Any, Literal, Self
+import uuid
+import weakref
+import zoneinfo
 
 from prettyqt import core
 from prettyqt.utils import bidict, datatypes
@@ -14,6 +22,218 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+
+_TYPE_KEY = "__prettyqt_type__"
+_PLAIN_TYPES = (type(None), bool, int, float, str, bytes, bytearray, complex)
+_LOCAL_ENUMS: weakref.WeakValueDictionary[tuple[str, str], type[enum.Enum]] = (
+    weakref.WeakValueDictionary()
+)
+
+
+def _encode_qt_subclass(value: Any) -> Any:
+    typ = type(value)
+    if not typ.__module__.startswith("prettyqt.") or isinstance(value, core.QObject):
+        return value
+    for base in typ.__mro__[1:]:
+        if base.__module__.startswith(("PySide6.", "PyQt6.")):
+            copy_fn = getattr(base, "__copy__", None)
+            try:
+                raw = copy_fn(value) if copy_fn is not None else base(value)
+            except TypeError:
+                break
+            return {
+                _TYPE_KEY: "qt_subclass",
+                "module": typ.__module__,
+                "qualname": typ.__qualname__,
+                "value": raw,
+            }
+    return value
+
+
+def _encode_container(value: Any) -> Any:
+    typ = type(value)
+    result: Any = value
+    if typ is list:
+        result = [_encode_value(v) for v in value]
+    elif typ is tuple:
+        encoded = [_encode_value(v) for v in value]
+        if any(e is not orig for e, orig in zip(encoded, value)):
+            result = {_TYPE_KEY: "tuple", "value": encoded}
+    elif typ in (set, frozenset):
+        items = list(value)
+        encoded = [_encode_value(v) for v in items]
+        if any(e is not orig for e, orig in zip(encoded, items)):
+            tag = "frozenset" if typ is frozenset else "set"
+            result = {_TYPE_KEY: tag, "value": encoded}
+    elif typ is dict:
+        if _TYPE_KEY in value or any(type(k) not in _PLAIN_TYPES for k in value):
+            result = {
+                _TYPE_KEY: "dict",
+                "items": [[_encode_value(k), _encode_value(v)] for k, v in value.items()],
+            }
+        else:
+            result = {k: _encode_value(v) for k, v in value.items()}
+    else:
+        result = _encode_qt_subclass(value)
+    return result
+
+
+def _encode_stdlib(value: Any) -> Any:
+    typ = type(value)
+    if isinstance(value, pathlib.PurePath):
+        kind = (
+            "pure_posix"
+            if typ is pathlib.PurePosixPath
+            else "pure_windows"
+            if typ is pathlib.PureWindowsPath
+            else "path"
+        )
+        result: Any = {_TYPE_KEY: "path", "kind": kind, "value": os.fspath(value)}
+    elif isinstance(value, dt.datetime):
+        tz = value.tzinfo.key if isinstance(value.tzinfo, zoneinfo.ZoneInfo) else None
+        result = {_TYPE_KEY: "datetime", "value": value.isoformat(), "tz": tz}
+    elif isinstance(value, dt.date):
+        result = {_TYPE_KEY: "date", "value": value.isoformat()}
+    elif isinstance(value, dt.time):
+        tz = value.tzinfo.key if isinstance(value.tzinfo, zoneinfo.ZoneInfo) else None
+        result = {_TYPE_KEY: "time", "value": value.isoformat(), "tz": tz}
+    elif isinstance(value, dt.timedelta):
+        result = {
+            _TYPE_KEY: "timedelta",
+            "value": [value.days, value.seconds, value.microseconds],
+        }
+    elif isinstance(value, decimal.Decimal):
+        result = {_TYPE_KEY: "decimal", "value": str(value)}
+    elif isinstance(value, uuid.UUID):
+        result = {_TYPE_KEY: "uuid", "value": str(value)}
+    else:
+        result = _encode_container(value)
+    return result
+
+
+def _encode_value(value: Any) -> Any:
+    """Convert non-builtin Python values into Qt-safe builtin structures.
+
+    PySide6's QDataStream deserialization rejects pickled non-builtin Python
+    objects across processes. Encoding common stdlib types and PrettyQt Qt-value
+    subclasses into tagged dicts preserves types safely across both bindings.
+    """
+    typ = type(value)
+    if typ in _PLAIN_TYPES:
+        return value
+    if isinstance(value, enum.Enum):
+        if typ.__module__.startswith(("PySide6.", "PyQt6.")):
+            return value
+        if "<locals>" in typ.__qualname__:
+            _LOCAL_ENUMS[(typ.__module__, typ.__qualname__)] = typ
+        return {
+            _TYPE_KEY: "enum",
+            "module": typ.__module__,
+            "qualname": typ.__qualname__,
+            "value": _encode_value(value.value),
+        }
+    return _encode_stdlib(value)
+
+
+def _resolve_enum_class(module: str, qualname: str) -> type[enum.Enum] | None:
+    if (cached := _LOCAL_ENUMS.get((module, qualname))) is not None:
+        return cached
+    if "<locals>" in qualname:
+        return None
+    try:
+        obj: Any = importlib.import_module(module)
+        for part in qualname.split("."):
+            obj = getattr(obj, part)
+    except ImportError, AttributeError, ValueError:
+        return None
+    if isinstance(obj, type) and issubclass(obj, enum.Enum):
+        return obj
+    return None
+
+
+def _resolve_prettyqt_class(module: str, qualname: str) -> type | None:
+    if not module.startswith("prettyqt.") or "<locals>" in qualname:
+        return None
+    try:
+        obj: Any = importlib.import_module(module)
+        for part in qualname.split("."):
+            obj = getattr(obj, part)
+    except ImportError, AttributeError, ValueError:
+        return None
+    return obj if isinstance(obj, type) else None
+
+
+def _decode_path(data: dict[str, Any]) -> pathlib.PurePath:
+    kind = data.get("kind")
+    if kind == "pure_posix":
+        return pathlib.PurePosixPath(data["value"])
+    if kind == "pure_windows":
+        return pathlib.PureWindowsPath(data["value"])
+    return pathlib.Path(data["value"])
+
+
+def _decode_datetime(data: dict[str, Any]) -> dt.datetime:
+    val = dt.datetime.fromisoformat(data["value"])
+    if tz := data.get("tz"):
+        val = val.replace(tzinfo=zoneinfo.ZoneInfo(tz))
+    return val
+
+
+def _decode_time(data: dict[str, Any]) -> dt.time:
+    val = dt.time.fromisoformat(data["value"])
+    if tz := data.get("tz"):
+        val = val.replace(tzinfo=zoneinfo.ZoneInfo(tz))
+    return val
+
+
+def _decode_enum(data: dict[str, Any]) -> Any:
+    decoded_val = _decode_value(data["value"])
+    cls = _resolve_enum_class(data["module"], data["qualname"])
+    if cls is not None:
+        with contextlib.suppress(ValueError, TypeError):
+            return cls(decoded_val)
+    return decoded_val
+
+
+def _decode_qt_subclass(data: dict[str, Any]) -> Any:
+    raw = data["value"]
+    cls = _resolve_prettyqt_class(data["module"], data["qualname"])
+    if cls is not None:
+        with contextlib.suppress(TypeError, ValueError):
+            return cls(raw)
+    return raw
+
+
+_TAG_DECODERS: dict[str, Any] = {
+    "path": _decode_path,
+    "datetime": _decode_datetime,
+    "date": lambda d: dt.date.fromisoformat(d["value"]),
+    "time": _decode_time,
+    "timedelta": lambda d: dt.timedelta(*d["value"]),
+    "decimal": lambda d: decimal.Decimal(d["value"]),
+    "uuid": lambda d: uuid.UUID(d["value"]),
+    "enum": _decode_enum,
+    "tuple": lambda d: tuple(_decode_value(v) for v in d["value"]),
+    "set": lambda d: {_decode_value(v) for v in d["value"]},
+    "frozenset": lambda d: frozenset(_decode_value(v) for v in d["value"]),
+    "dict": lambda d: {_decode_value(k): _decode_value(v) for k, v in d["items"]},
+    "qt_subclass": _decode_qt_subclass,
+}
+
+
+def _decode_value(value: Any) -> Any:
+    if isinstance(value, list):
+        return [_decode_value(v) for v in value]
+    if isinstance(value, tuple):
+        return tuple(_decode_value(v) for v in value)
+    if isinstance(value, dict):
+        if (tag := value.get(_TYPE_KEY)) is not None and (
+            decoder := _TAG_DECODERS.get(tag)
+        ) is not None:
+            return decoder(value)
+        return {k: _decode_value(v) for k, v in value.items()}
+    return value
+
 
 FormatStr = Literal["native", "ini"]
 
@@ -213,9 +433,9 @@ class Settings(Settings_):
     def set_value(self, key: str, value):
         match value:
             case Settings_():
-                setting = dict(value=dict(value), typ="subsetting")
+                setting = dict(value=_encode_value(dict(value)), typ="subsetting")
             case _:
-                setting = dict(value=value, typ="regular")
+                setting = dict(value=_encode_value(value), typ="regular")
         super().set_value(key, setting)
 
     def get_value(self, key: str, default=None):
@@ -225,7 +445,7 @@ class Settings(Settings_):
         # TODO: convert settings dicts back?
         match val:
             case {"value": setting}:
-                return setting
+                return _decode_value(setting)
             case _:
                 # this is for migration
                 self.set_value(key, val)

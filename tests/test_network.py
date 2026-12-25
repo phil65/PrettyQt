@@ -263,3 +263,34 @@ def test_restaccessmanager_and_restreply(qapp):
     assert reply.read_json() is None
     assert reply.get_network_reply() is None
     repr(reply)
+
+
+def test_networkreply_get_raw_headers(qapp):
+    import http.server
+    import threading
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("X-Test", "hello")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        manager = network.NetworkAccessManager()
+        req = network.NetworkRequest(f"http://127.0.0.1:{server.server_port}/")
+        raw_reply = manager.get(req)
+        loop = core.EventLoop()
+        raw_reply.finished.connect(loop.quit)
+        loop.exec()
+        reply = network.NetworkReply(raw_reply)
+        headers = {k.lower(): v for k, v in reply.get_raw_headers().items()}
+        assert headers["x-test"] == "hello"
+    finally:
+        server.shutdown()
+        server.server_close()

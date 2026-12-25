@@ -78,3 +78,35 @@ def test_jsvalue(qapp):
     assert not val.isArray()
     assert val.isObject()
     assert val["a"] == "b"
+
+
+def test_qmlpropertymap_delete_and_pop(qapp):
+    props = qml.QmlPropertyMap()
+    props["a"] = 2
+    props["b"] = 3
+    props["c"] = None
+    assert len(props) == 3  # noqa: PLR2004
+    assert "c" in props
+    assert props["c"] is None
+
+    del props["a"]
+    assert "a" not in props
+    assert len(props) == 2  # noqa: PLR2004
+    assert list(props) == ["b", "c"]
+    with pytest.raises(KeyError):
+        _ = props["a"]
+    with pytest.raises(KeyError):
+        del props["a"]
+
+    assert props.pop("b") == 3  # noqa: PLR2004
+    assert "b" not in props
+    assert len(props) == 1
+
+    props["a"] = 10
+    assert "a" in props
+    assert props["a"] == 10  # noqa: PLR2004
+
+    while props:
+        props.popitem()
+    assert len(props) == 0
+    assert not props

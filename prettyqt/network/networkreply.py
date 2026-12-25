@@ -104,6 +104,6 @@ class NetworkReply:
 
     def get_raw_headers(self) -> dict[str, str]:
         return {
-            h.data().decode(): self.rawHeader(h).data().decode()
-            for h in self.rawHeaderList()
+            bytes(k.data()).decode(): bytes(v.data()).decode()
+            for k, v in self.rawHeaderPairs()
         }
