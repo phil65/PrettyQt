@@ -16,7 +16,10 @@ class IntLineEdit(widgets.LineEdit):
 
     def get_value(self) -> int:
         val = super().get_value()
-        return int(val) if val and val.isnumeric() else 0
+        try:
+            return int(val)
+        except ValueError:
+            return 0
 
     def set_value(self, value: int | str):
         super().set_value(str(value))

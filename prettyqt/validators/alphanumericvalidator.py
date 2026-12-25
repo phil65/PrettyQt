@@ -12,6 +12,8 @@ class AlphaNumericValidator(gui.Validator):
     def validate(self, text: str, pos: int = 0):
         if text.replace("_", "").isalnum():
             return self.State.Acceptable, text, pos
+        if not text.strip("_"):
+            return self.State.Intermediate, text, pos
         return self.State.Invalid, text, pos
 
 

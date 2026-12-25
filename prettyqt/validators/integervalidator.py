@@ -52,6 +52,9 @@ class IntegerValidator(gui.Validator):
             return self.State.Invalid, text, pos
         if self._bottom <= val <= self._top:
             return self.State.Acceptable, text, pos
+        # more digits can still bring the number into the range
+        if 0 <= val < self._bottom or self._top < val < 0:
+            return self.State.Intermediate, text, pos
         return self.State.Invalid, text, pos
 
     bottom = core.Property(

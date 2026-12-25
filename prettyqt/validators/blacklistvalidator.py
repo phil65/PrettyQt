@@ -25,7 +25,8 @@ class BlacklistValidator(gui.Validator):
 
     def validate(self, text: str, pos: int = 0):
         if any(option == text for option in self._options):
-            return self.State.Invalid, text, pos
+            # not Invalid: typing or deleting may have to pass an excluded string
+            return self.State.Intermediate, text, pos
         return self.State.Acceptable, text, pos
 
 
