@@ -1,14 +1,20 @@
+import logging
 from typing import TYPE_CHECKING
 
 from prettyqt import core, network
 
 
 if TYPE_CHECKING:
-    from prettyqt.qt import QtCore
+    from prettyqt.qt import QtCore, QtNetwork
 
     _SingleApplicationBase = QtCore.QCoreApplication
 else:
     _SingleApplicationBase = object
+
+
+logger = logging.getLogger(__name__)
+
+LOCK_TIMEOUT = 5000  # ms
 
 
 class SingleApplicationMixin(_SingleApplicationBase):
@@ -20,22 +26,43 @@ class SingleApplicationMixin(_SingleApplicationBase):
         self.app_id = type(self).__name__ + self.applicationName()
         self._activate_on_message = True
 
+        # one entry per connected instance
+        self._in_streams: dict[QtNetwork.QLocalSocket, core.TextStream] = {}
+        # One start at a time: another instance may be about to listen. The lock of a
+        # crashed one does not count, without write access it goes on without a lock.
+        lock = core.LockFile(f"{core.QDir.tempPath()}/{self.app_id}.lock")
+        lock.tryLock(LOCK_TIMEOUT)
+        try:
+            self._connect_or_listen()
+        finally:
+            lock.unlock()
+
+    def _connect_or_listen(self):
         # Is there another instance running?
         out_socket = network.LocalSocket()
         out_socket.connect_to_server(self.app_id)
         self._is_running = out_socket.waitForConnected()
-        self._in_socket = None
-        self._in_stream = None
         if not self._is_running:
             self._out_socket = None
             self._out_stream = None
             self._server = network.LocalServer()
-            self._server.listen(self.app_id)
+            self._listen()
             self._server.newConnection.connect(self._on_new_connection)
         else:
             self._out_socket = out_socket
             self._out_stream = core.TextStream(self._out_socket)
             # self._out_stream.set_codec("UTF-8")
+
+    def _listen(self):
+        if self._server.listen(self.app_id):
+            return
+        in_use = network.QAbstractSocket.SocketError.AddressInUseError
+        if self._server.serverError() == in_use:
+            # Nobody answered on this name: the socket file of a crashed instance.
+            self._server.removeServer(self.app_id)
+            if self._server.listen(self.app_id):
+                return
+        logger.error("Could not listen for instances: %s", self._server.errorString())
 
     def is_running(self) -> bool:
         return self._is_running
@@ -57,22 +84,23 @@ class SingleApplicationMixin(_SingleApplicationBase):
         return self._out_socket.waitForBytesWritten()
 
     def _on_new_connection(self):
-        if self._in_socket:
-            self._in_socket.readyRead.disconnect(self._on_ready_read)
-        self._in_socket = self._server.nextPendingConnection()
-        if self._in_socket is None:
-            return
-        self._in_stream = core.TextStream(self._in_socket)
-        # self._in_stream.set_codec("UTF-8")
-        self._in_socket.readyRead.connect(self._on_ready_read)
-        if self._activate_on_message:
-            self._activate_window()
+        while (socket := self._server.nextPendingConnection()) is not None:
+            self._in_streams[socket] = core.TextStream(socket)
+            # self._in_stream.set_codec("UTF-8")
+            socket.readyRead.connect(self._on_ready_read)
+            if self._activate_on_message:
+                self._activate_window()
+        self._on_ready_read()  # messages may have arrived before the connect() above
+        # not with the signal `disconnected`: Qt also emits it while the server is deleted
+        for socket in list(self._in_streams):
+            if socket.state() == socket.LocalSocketState.UnconnectedState:
+                del self._in_streams[socket]
+                socket.deleteLater()
 
     def _on_ready_read(self):
-        if self._in_stream is None:
-            raise RuntimeError
-        for msg in self._in_stream.read_lines():
-            self.message_received.emit(msg)
+        for stream in list(self._in_streams.values()):
+            for msg in stream.read_lines():
+                self.message_received.emit(msg)
 
 
 if __name__ == "__main__":
