@@ -50,6 +50,17 @@ def test_no_editor_for_lists_it_can_not_show(qtbot, value):
     assert datatypes.get_editor_for_value(value) is None
 
 
+def test_list_input_keeps_other_numbers(qtbot):
+    """`typ` limits what can be typed, not what an application sets."""
+    editor = custom_widgets.ListInput(typ=int)
+    qtbot.addWidget(editor)
+    for value in ([1, 2.5], [2**60 + 1, -0.5]):
+        editor.set_value(value)
+        assert editor.get_value() == value
+    editor.set_value("1,x")
+    assert editor.get_value() == []
+
+
 def test_editors_accept_negative_input(qtbot):
     for value, text, expected in ((1, "-5", -5), (2**40, "-5", -5), (0.5, "-1.5", -1.5)):
         editor = datatypes.get_editor_for_value(value)

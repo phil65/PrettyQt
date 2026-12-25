@@ -29,9 +29,15 @@ class ListInput(widgets.LineEdit):
     def get_value(self) -> list[float | int]:  # type: ignore[override]
         # TODO: is this best place to deal with exception?
         try:
-            return [self._typ(i) for i in self.text().split(",")]
+            return [self._to_number(i) for i in self.text().split(",")]
         except ValueError:
             return []
+
+    def _to_number(self, text: str) -> float | int:
+        try:
+            return self._typ(text)
+        except ValueError:  # `set_value` also takes 2.5 for a list of integers
+            return float(text)
 
     def set_value(self, value: list[float] | str):
         if isinstance(value, list):
