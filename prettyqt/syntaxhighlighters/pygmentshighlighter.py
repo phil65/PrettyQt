@@ -193,6 +193,7 @@ class PygmentsHighlighter(gui.SyntaxHighlighter):
     ):
         super().__init__(parent)
         self._document = gui.QTextDocument(self)
+        self._block_states: dict[tuple[str, ...], int] = {}  # number per lexer state
         self._formatter = html.HtmlFormatter(nowrap=True)
         self._style = None
         self._stylename = ""
@@ -235,6 +236,11 @@ class PygmentsHighlighter(gui.SyntaxHighlighter):
                 index += length
             data = gui.TextBlockUserData(syntax_stack=statestack)
             self.currentBlock().setUserData(data)
+            # Qt highlights the next line again only if this number has changed
+            state = self._block_states.setdefault(
+                tuple(statestack), len(self._block_states)
+            )
+            self.setCurrentBlockState(state)
         else:
             index = 0
             for token, chunk in self._lexer.get_tokens(string):

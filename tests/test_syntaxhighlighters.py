@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-from prettyqt import gui, syntaxhighlighters
+from prettyqt import gui, syntaxhighlighters, widgets
 
 
 def test_jsonhighlighter():
@@ -87,6 +87,43 @@ def test_pygmentshighlighter_no_monkeypatch_and_multiline_string(qapp):
     assert formats2[0].format.foreground() == string_fmt.foreground()
     assert formats3
     assert formats3[0].format.foreground() != string_fmt.foreground()
+
+
+def test_pygmentshighlighter_updates_lines_below_an_edit(qtbot, qapp):
+    """Typing or deleting a docstring quote changes the colours of the lines below."""
+    pytest.importorskip("pygments")
+
+    def colors():
+        qapp.processEvents()
+        result = []
+        for i in range(doc.blockCount()):
+            block = doc.findBlockByNumber(i)
+            if block.text():
+                formats = block.layout().formats()
+                color = formats[0].format.foreground().color().name()
+                result.append((block.text(), color))
+        return result
+
+    editor = widgets.PlainTextEdit("a = 1\nb = 2\nc = 3\n")
+    qtbot.addWidget(editor)
+    doc = editor.document()
+    highlighter = syntaxhighlighters.PygmentsHighlighter(
+        doc, lexer="python", style="default"
+    )
+    highlighter.rehighlight()
+    code = colors()
+
+    cursor = gui.QTextCursor(doc)
+    cursor.insertText('"""\n')
+    after_typing = colors()
+    assert len({color for _, color in after_typing}) == 1
+    highlighter.rehighlight()
+    assert colors() == after_typing
+
+    cursor.movePosition(cursor.MoveOperation.Start)
+    cursor.movePosition(cursor.MoveOperation.NextBlock, cursor.MoveMode.KeepAnchor)
+    cursor.removeSelectedText()
+    assert colors() == code
 
 
 def test_selectedwordhighlighter_standalone_and_escape(qapp):
