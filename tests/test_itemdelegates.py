@@ -1,6 +1,7 @@
 """Tests for `prettyqt` package."""
 
 import enum
+import gc
 
 import pytest
 
@@ -132,6 +133,44 @@ def test_widgetdelegate_with_two_models(qtbot):
     delegate = itemdelegates.WidgetDelegate()
     for _ in range(2):
         assert [_painted(delegate, m) for m in models] == [["A", "B"], ["C", "D"]]
+
+
+def test_widgetdelegate_with_a_model_created_by_qt(qtbot):
+    """`index.model()` is a new Python object each time, but still the same model."""
+    table = widgets.TableWidget(3, 1)
+    qtbot.addWidget(table)
+    items = [widgets.LineEdit(text) for text in "abc"]
+    for row, item in enumerate(items):
+        table_item = widgets.TableWidgetItem()
+        table_item.setData(constants.USER_ROLE, item)
+        table.setItem(row, 0, table_item)
+
+    class Delegate(itemdelegates.WidgetDelegate):
+        cleared = 0
+
+        def _clear_cache(self):
+            self.cleared += 1
+            super()._clear_cache()
+
+    delegate = Delegate()
+    for _ in range(5):
+        indexes = [table.model().index(row, 0) for row in range(3)]
+        assert [delegate._editor_for_index(i).text() for i in indexes] == list("abc")
+        del indexes
+        gc.collect()
+    delegate.cleared = 0
+    table.item(0, 0).setText("changed")
+    assert delegate.cleared == 1
+
+
+def test_widgetdelegate_forgets_deleted_models(qtbot):
+    delegate = itemdelegates.WidgetDelegate()
+    for text in "abc":  # they can get the same memory address
+        model = WidgetModel(text)
+        assert _painted(delegate, model) == [text]
+        model.deleteLater()
+        core.QCoreApplication.sendPostedEvents(None, core.QEvent.Type.DeferredDelete)
+        assert not delegate._editors
 
 
 def test_icondelegate_paint_types(qtbot):

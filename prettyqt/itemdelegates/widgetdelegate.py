@@ -1,11 +1,25 @@
 from typing import TYPE_CHECKING
-import weakref
 
-from prettyqt import constants, core, widgets
+from prettyqt import constants, core, qt, widgets
 
 
 if TYPE_CHECKING:
     from prettyqt import gui
+
+
+if qt.API == "pyside6":
+    import shiboken6
+
+    def _address(obj: core.QObject) -> int:
+        """Return the address of the C++ object (also valid while it is destroyed)."""
+        return shiboken6.getCppPointer(obj)[0]
+
+else:
+    from PyQt6 import sip
+
+    def _address(obj: core.QObject) -> int:
+        """Return the address of the C++ object (also valid while it is destroyed)."""
+        return int(sip.unwrapinstance(obj))  # ty: ignore[invalid-argument-type]
 
 
 # After these an index can stand for another item (or the item for another widget).
@@ -33,7 +47,8 @@ class WidgetDelegate(widgets.StyledItemDelegate):
         super().__init__(parent)
         self._widget_role = role
         self._editors: dict[str, widgets.QWidget | None] = {}
-        self._models: weakref.WeakSet[core.QAbstractItemModel] = weakref.WeakSet()
+        # Addresses: the Python object of a model created by Qt is a new one in each call.
+        self._models: set[int] = set()
         self._cache_editors = True
 
     def paint(
@@ -62,13 +77,13 @@ class WidgetDelegate(widgets.StyledItemDelegate):
         model = index.model()
         if model is None:
             return None
-        self._watch_model(model)
+        address = self._watch_model(model)
         editor = model.data(index, self._widget_role)
         if not self._cache_editors:
             return editor
         # two reasons for caching:  1) possibly performance. 2) keeping a reference
         # perhaps it would be nicer to just cache the currently chosen editor, not sure.
-        key = str((id(model), index.row(), index.column()))
+        key = str((address, index.row(), index.column()))
         while (index := index.parent()).isValid():
             key += str((index.row(), index.column()))
         if key in self._editors:
@@ -76,14 +91,19 @@ class WidgetDelegate(widgets.StyledItemDelegate):
         self._editors[key] = editor
         return editor
 
-    def _watch_model(self, model: core.QAbstractItemModel):
+    def _watch_model(self, model: core.QAbstractItemModel) -> int:
         """Drop the cached widgets whenever the items of the model change."""
-        if model in self._models:
-            return
-        self._models.add(model)
-        self._clear_cache()  # may have widgets of a deleted model with the same id
-        for name in _CHANGE_SIGNALS:
-            getattr(model, name).connect(self._clear_cache)
+        address = _address(model)
+        if address not in self._models:
+            self._models.add(address)
+            for name in _CHANGE_SIGNALS:
+                getattr(model, name).connect(self._clear_cache)
+            model.destroyed.connect(self._on_model_destroyed)
+        return address
+
+    def _on_model_destroyed(self, model: core.QObject):
+        self._models.discard(_address(model))
+        self._clear_cache()
 
     def _clear_cache(self):
         self._editors.clear()

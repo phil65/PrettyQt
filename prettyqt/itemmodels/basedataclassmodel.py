@@ -1,6 +1,7 @@
+import decimal
 import enum
 import logging
-import math
+import numbers
 from typing import TYPE_CHECKING, Any
 
 from prettyqt import constants, core
@@ -83,6 +84,18 @@ def _fallback_sort_key(value: Any) -> tuple:
     return (1, 0, core.AbstractItemModelMixin.to_display_text(value))
 
 
+def _is_missing(value: Any) -> bool:
+    """Whether the value is None or a NaN of any number type (also decimal, NumPy)."""
+    match value:
+        case None:
+            return True
+        case decimal.Decimal():
+            return value.is_nan()
+        case numbers.Number():
+            return bool(value != value)  # noqa: PLR0124
+    return False
+
+
 def sorted_rows(values: Sequence[Any], *, descending: bool = False) -> list[int]:
     """Return the row numbers of `values` in sorted order.
 
@@ -92,8 +105,7 @@ def sorted_rows(values: Sequence[Any], *, descending: bool = False) -> list[int]
     """
     present, missing = [], []
     for row, value in enumerate(values):
-        is_missing = value is None or (isinstance(value, float) and math.isnan(value))
-        (missing if is_missing else present).append(row)
+        (missing if _is_missing(value) else present).append(row)
     try:
         present = sorted(present, key=lambda row: values[row], reverse=descending)
     except TypeError:
