@@ -15,8 +15,16 @@ if TYPE_CHECKING:
 
 class WebEngineView(widgets.WidgetMixin, QtWebEngineWidgets.QWebEngineView):
     def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.setPage(webenginecore.WebEnginePage(self))
+        if args and isinstance(args[0], webenginecore.QWebEnginePage):
+            super().__init__(*args, **kwargs)
+            return
+        if args and isinstance(args[0], webenginecore.QWebEngineProfile):
+            page = webenginecore.WebEnginePage(args[0])
+            super().__init__(page, *args[1:], **kwargs)
+        else:
+            page = webenginecore.WebEnginePage()
+            super().__init__(page, *args, **kwargs)
+        page.setParent(self)
 
     def set_url(self, url: datatypes.UrlType | datatypes.PathType):
         """Set the url of the WebEngineView.

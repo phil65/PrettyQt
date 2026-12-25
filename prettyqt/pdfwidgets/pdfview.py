@@ -44,9 +44,13 @@ class PdfView(widgets.AbstractScrollAreaMixin, QtPdfWidgets.QPdfView):
         return core.Margins(self.documentMargins())
 
     def set_file(self, path: datatypes.PathType):
+        old_doc = self.document()
         doc = pdf.PdfDocument(self)
         doc.load(os.fspath(path))
         self.setDocument(doc)
+        if old_doc is not None and old_doc is not doc and old_doc.parent() is self:
+            old_doc.close()
+            old_doc.deleteLater()
 
     def set_page_mode(self, mode: PageModeStr | QtPdfWidgets.QPdfView.PageMode):
         """Set the page mode.

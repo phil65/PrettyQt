@@ -34,13 +34,23 @@ class PdfSearchModel(core.AbstractItemModelMixin, pdf.QPdfSearchModel):
         doc = pdf.PdfDocument(self)
         self.setDocument(doc)
 
+    def rowCount(self, parent: core.ModelIndex | None = None) -> int:
+        return super().rowCount(parent or core.QModelIndex())
+
+    def columnCount(self, parent: core.ModelIndex | None = None) -> int:
+        return 0 if parent and parent.isValid() else 1
+
     def set_document(self, document: datatypes.PathType | pdf.QPdfDocument):
         """Set document for model."""
+        old_doc = self.document()
         if not isinstance(document, pdf.QPdfDocument):
             path = os.fspath(document)
             document = pdf.PdfDocument(self)
             document.load(path)
         self.setDocument(document)
+        if old_doc is not None and old_doc is not document and old_doc.parent() is self:
+            old_doc.close()
+            old_doc.deleteLater()
 
 
 if __name__ == "__main__":
