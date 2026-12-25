@@ -1,5 +1,5 @@
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 import weakref
 
 import numpy as np
@@ -18,6 +18,8 @@ from prettyqt.dataframes.utils.qttypes import source_model
 
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from prettyqt.dataframes.pandasmodels.dataframemodel import SortMode
 
 
@@ -30,6 +32,52 @@ MAX_ROW_HEIGHT = 100
 MAX_SPAN_COUNT = 20_000
 # Narrowest width (px) a column can be dragged to in the index header.
 MIN_SECTION_RESIZE = 10
+
+
+def merge_spans(spans: Iterable[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Sort (first, last) spans and join the ones which overlap or touch."""
+    merged: list[tuple[int, int]] = []
+    for first, last in sorted(spans):
+        if merged and first <= merged[-1][1] + 1:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], last))
+        else:
+            merged.append((first, last))
+    return merged
+
+
+def selected_ranges(view: widgets.QAbstractItemView) -> list[core.QItemSelectionRange]:
+    selection = view.selectionModel().selection()
+    return list(cast("Iterable[core.QItemSelectionRange]", selection))
+
+
+def sync_sections(
+    source: widgets.QAbstractItemView,
+    target: widgets.QAbstractItemView,
+    orientation: constants.Orientation,
+    min_level: int = 0,
+):
+    """Select the columns (horizontal) or rows of the source's selection in the target.
+
+    Arguments:
+        source: The view whose complete selection is used
+        target: The view whose selection is replaced
+        orientation: Whether to select complete columns or rows
+        min_level: Ignore selected cells of a header above this level
+    """
+    horizontal = orientation == constants.HORIZONTAL
+    ranges = selected_ranges(source)
+    if horizontal:
+        spans = [(r.left(), r.right()) for r in ranges if r.bottom() >= min_level]
+    else:
+        spans = [(r.top(), r.bottom()) for r in ranges if r.right() >= min_level]
+    model = target.model()
+    selection = core.ItemSelection()
+    for first, last in merge_spans(spans):
+        top_left = model.index(0, first) if horizontal else model.index(first, 0)
+        bottom_right = model.index(0, last) if horizontal else model.index(last, 0)
+        selection.select(top_left, bottom_right)
+    flag = SelectionFlag.Columns if horizontal else SelectionFlag.Rows
+    target.selectionModel().select(selection, flag | SelectionFlag.ClearAndSelect)
 
 
 def _pd_axis(df: Any, horizontal: bool) -> pd.Index | None:
@@ -470,23 +518,15 @@ class DataFrameViewer(SortableViewerMixin, widgets.Widget):
     def on_column_selection_changed(self, selected, deselected):
         if not self.table_columns.hasFocus():
             return
-        higher_levels = self.table_columns.get_higher_levels()
-        # Set selection mode so selecting one row or column at a time
-        # adds to selection each time
-        selected.merge(higher_levels, SelectionFlag.Deselect)
-        # Select the cells in the data view
-        self.table_data.selectionModel().select(
-            selected, SelectionFlag.Columns | SelectionFlag.ClearAndSelect
-        )
+        # Only the lowest level of the header affects the data table
+        leaf = _nlevels(self.df, horizontal=True) - 1
+        sync_sections(self.table_columns, self.table_data, constants.HORIZONTAL, leaf)
 
     def on_index_selection_changed(self, selected, deselected):
         if not self.table_index.hasFocus():
             return
-        higher_levels = self.table_index.get_higher_levels()
-        selected.merge(higher_levels, SelectionFlag.Deselect)
-        self.table_data.selectionModel().select(
-            selected, SelectionFlag.Rows | SelectionFlag.ClearAndSelect
-        )
+        leaf = _nlevels(self.df, horizontal=False) - 1
+        sync_sections(self.table_index, self.table_data, constants.VERTICAL, leaf)
 
     def _on_selection_changed(self, selected, deselected):
         """Runs when cells are selected in the main table.
@@ -501,14 +541,10 @@ class DataFrameViewer(SortableViewerMixin, widgets.Widget):
         # and cause and infinite loop
 
         if not self.table_columns.hasFocus():
-            self.table_columns.selectionModel().select(
-                selected, SelectionFlag.Columns | SelectionFlag.ClearAndSelect
-            )
+            sync_sections(self.table_data, self.table_columns, constants.HORIZONTAL)
 
         if not self.table_index.hasFocus():
-            self.table_index.selectionModel().select(
-                selected, SelectionFlag.Rows | SelectionFlag.ClearAndSelect
-            )
+            sync_sections(self.table_data, self.table_index, constants.VERTICAL)
 
     def auto_size_column(self, column_index: int):
         """Set the size of column at column_index to fit its contents."""
