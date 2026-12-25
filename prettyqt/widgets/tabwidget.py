@@ -1,6 +1,6 @@
 from typing import Literal, cast, overload
 
-from prettyqt import animations, core, gui, iconprovider, widgets
+from prettyqt import animations, constants, core, gui, iconprovider, widgets
 from prettyqt.utils import bidict, datatypes, listdelegators
 
 
@@ -25,22 +25,44 @@ class TabWidget(widgets.WidgetMixin, widgets.QTabWidget):
     """Stack of tabbed widgets."""
 
     def __init__(
-        self, closable: bool = False, detachable: bool = False, **kwargs
+        self, closable: bool | None = None, detachable: bool = False, **kwargs
     ) -> None:
         # Basic initalization
         super().__init__(**kwargs)
+        old_closable = self.tabsClosable()
+        old_movable = self.isMovable()
+        old_doc_mode = self.documentMode()
+        old_auto_hide = self.tabBarAutoHide()
+        old_elide = self.elideMode()
+        old_icon_size = self.iconSize()
+        old_scroll = self.usesScrollButtons()
         self.animator = animations.Animator(self)
         self.tabCloseRequested.connect(self.remove_tab)
         self.tab_bar = widgets.TabBar(self)
 
         self.setTabBar(self.tab_bar)
+        self.setMovable(old_movable)
+        self.setDocumentMode(old_doc_mode)
+        self.setTabBarAutoHide(old_auto_hide)
+        self.setElideMode(old_elide)
+        self.setIconSize(old_icon_size)
+        self.setUsesScrollButtons(old_scroll)
 
         # Used to keep a reference to detached tabs since their QMainWindow
         # does not have a parent
         self.detached_tabs: dict[str, DetachedTab] = {}
         if detachable:
             self.set_detachable()
-        self.set_closable(closable)
+        self.set_closable(old_closable if closable is None else closable)
+
+    def _get_map(self):
+        maps = super()._get_map()
+        maps |= {
+            "elideMode": constants.TEXT_ELIDE_MODE,
+            "tabPosition": TAB_POSITION,
+            "tabShape": TAB_SHAPES,
+        }
+        return maps
 
     def __len__(self) -> int:
         return self.count()

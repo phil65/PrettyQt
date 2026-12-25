@@ -53,7 +53,12 @@ else:
 class AbstractSpinBoxMixin(widgets.WidgetMixin, _AbstractSpinBoxBase):
     def __init__(self, *args, show_group_separator: bool = True, **kwargs):
         super().__init__(*args, show_group_separator=show_group_separator, **kwargs)
-        self.setLineEdit(widgets.LineEdit(parent=self))
+        old_edit = self.lineEdit()
+        new_edit = widgets.LineEdit(parent=self)
+        if old_edit is not None:
+            new_edit.setReadOnly(old_edit.isReadOnly())
+            new_edit.setAlignment(old_edit.alignment())
+        self.setLineEdit(new_edit)
 
     def _get_map(self):
         maps = super()._get_map()
@@ -61,6 +66,7 @@ class AbstractSpinBoxMixin(widgets.WidgetMixin, _AbstractSpinBoxBase):
             "alignment": constants.ALIGNMENTS,
             "buttonSymbols": SYMBOLS,
             "correctionMode": CORRECTION_MODES,
+            "stepType": STEP_TYPES,
         }
         return maps
 

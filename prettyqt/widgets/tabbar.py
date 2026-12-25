@@ -79,10 +79,22 @@ class TabBarMixin(widgets.WidgetMixin, _TabBarBase):
     tab_doubleclicked = core.Signal(int, core.QPoint)
 
     def __init__(self, *args, **kwargs) -> None:
+        if "acceptDrops" not in kwargs:
+            kwargs.setdefault("accept_drops", True)
+        if "elideMode" not in kwargs:
+            kwargs.setdefault("elide_mode", "right")
+        if "selectionBehaviorOnRemove" not in kwargs:
+            kwargs.setdefault("selection_behavior_on_remove", "left_tab")
         super().__init__(*args, **kwargs)
-        self.setAcceptDrops(True)
-        self.set_elide_mode("right")
-        self.set_selection_behavior_on_remove("left_tab")
+
+    def _get_map(self):
+        maps = super()._get_map()
+        maps |= {
+            "elideMode": constants.TEXT_ELIDE_MODE,
+            "selectionBehaviorOnRemove": REMOVE_BEHAVIOUR,
+            "shape": SHAPE,
+        }
+        return maps
 
     def __getitem__(self, index: int | slice):
         return TabBarWrapper(index, self)

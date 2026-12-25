@@ -10,6 +10,11 @@ if TYPE_CHECKING:
 
 
 class SvgRenderer(core.ObjectMixin, QtSvg.QSvgRenderer):
+    def _get_map(self):
+        maps = super()._get_map()
+        maps |= {"aspectRatioMode": constants.ASPECT_RATIO_MODE}
+        return maps
+
     def load_file(self, path: datatypes.PathType):
         result = self.load(os.fspath(path))
         if not result:

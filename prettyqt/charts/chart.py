@@ -55,15 +55,25 @@ else:
 
 class ChartMixin(widgets.GraphicsWidgetMixin, _ChartBase):
     def __init__(self, *args, **kwargs):
+        has_theme = "theme" in kwargs
         super().__init__(*args, **kwargs)
         self.max_x = 0
         self.max_y = 0
         self.min_x = 0
         self.min_y = 0
-        self.adjust_style_to_palette()
+        if not has_theme:
+            self.adjust_style_to_palette()
         gui.GuiApplication.styleHints().colorSchemeChanged.connect(
             self.adjust_style_to_palette
         )
+
+    def _get_map(self):
+        maps = super()._get_map()
+        maps |= {
+            "animationOptions": ANIMATION_OPTIONS,
+            "theme": THEMES,
+        }
+        return maps
 
     def adjust_style_to_palette(self):
         """Adjusts the chart theme to current Palette.

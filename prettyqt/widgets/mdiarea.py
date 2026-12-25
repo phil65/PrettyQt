@@ -36,6 +36,16 @@ TAB_POSITION: bidict[TabPositionStr, widgets.QTabWidget.TabPosition] = bidict(
 class MdiArea(widgets.AbstractScrollAreaMixin, widgets.QMdiArea):
     """Area in which MDI windows are displayed."""
 
+    def _get_map(self):
+        maps = super()._get_map()
+        maps |= {
+            "activationOrder": WINDOW_ORDER,
+            "tabPosition": TAB_POSITION,
+            "tabShape": widgets.tabwidget.TAB_SHAPES,
+            "viewMode": VIEW_MODE,
+        }
+        return maps
+
     def __add__(self, other: widgets.QWidget):
         self.add(other)
         return self

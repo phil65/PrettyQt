@@ -44,8 +44,9 @@ class DateTimeEditMixin(widgets.AbstractSpinBoxMixin, _DateTimeEditBase):
     value_changed = core.Signal(dt.datetime)
 
     def __init__(self, *args, **kwargs):
+        if "calendarPopup" not in kwargs:
+            kwargs.setdefault("calendar_popup", True)
         super().__init__(*args, **kwargs)
-        self.setCalendarPopup(True)
         self.dateTimeChanged.connect(self.datetime_changed)
 
     def _get_map(self):

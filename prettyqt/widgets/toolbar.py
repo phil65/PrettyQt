@@ -18,8 +18,10 @@ else:
 
 class ToolBarMixin(widgets.WidgetMixin, _ToolBarBase):
     def __init__(self, *args, **kwargs):
+        has_icon_size = "icon_size" in kwargs or "iconSize" in kwargs
         super().__init__(*args, **kwargs)
-        self.set_icon_size(24)
+        if not has_icon_size:
+            self.set_icon_size(24)
         self._menu_buttons = []
         self._tooltip_labels = []
         self._tooltip_timer = core.Timer(timeout=self.hide_tooltips)

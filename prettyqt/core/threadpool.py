@@ -122,6 +122,11 @@ class ThreadPool(core.ObjectMixin, core.QThreadPool):
     error_occured = core.Signal(Exception)
     busy_state_changed = core.Signal(bool)
 
+    def _get_map(self):
+        maps = super()._get_map()
+        maps |= {"threadPriority": core.thread.PRIORITY}
+        return maps
+
     def __contains__(self, other: core.QThread):
         return self.contains(other)
 

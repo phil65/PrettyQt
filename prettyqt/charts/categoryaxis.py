@@ -19,6 +19,11 @@ LABELS_POSITIONS: bidict[LabelsPositionStr, charts.QCategoryAxis.AxisLabelsPosit
 
 
 class CategoryAxis(charts.ValueAxisMixin, charts.QCategoryAxis):
+    def _get_map(self):
+        maps = super()._get_map()
+        maps |= {"labelsPosition": LABELS_POSITIONS}
+        return maps
+
     def __delitem__(self, index: str):
         """Remove category label."""
         self.remove(index)

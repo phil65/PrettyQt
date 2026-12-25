@@ -19,6 +19,11 @@ LABEL_POSITION: bidict[LabelPositionStr, QtCharts.QPieSlice.LabelPosition] = bid
 
 
 class PieSlice(core.ObjectMixin, QtCharts.QPieSlice):
+    def _get_map(self):
+        maps = super()._get_map()
+        maps |= {"labelPosition": LABEL_POSITION}
+        return maps
+
     def __repr__(self):
         return get_repr(self, self.label(), self.value())
 

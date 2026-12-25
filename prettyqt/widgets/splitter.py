@@ -22,8 +22,9 @@ class SplitterMixin(widgets.FrameMixin, _SplitterBase):
         orientation: constants.OrientationStr | constants.Orientation = "horizontal",
         **kwargs,
     ):
+        if "handleWidth" not in kwargs:
+            kwargs.setdefault("handle_width", 10)
         super().__init__(constants.ORIENTATION.get_enum_value(orientation), **kwargs)
-        self.setHandleWidth(10)
 
     @overload
     def __getitem__(self, index: int | str) -> widgets.QWidget: ...

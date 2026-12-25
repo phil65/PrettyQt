@@ -34,7 +34,9 @@ class TreeViewMixin(widgets.AbstractItemViewMixin, _TreeViewBase):
         )
         if not self.styleSheet():  # keep a style sheet passed as kwarg
             self.setStyleSheet("QTreeView::item { padding: 5px }")
+        header_hidden = self.isHeaderHidden()
         self.h_header = widgets.HeaderView("horizontal", parent=self)
+        self.setHeaderHidden(header_hidden)
 
     @property
     def h_header(self) -> widgets.HeaderView:
