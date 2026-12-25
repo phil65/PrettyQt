@@ -1,9 +1,12 @@
 """Shared palette-aware visual styling and delegates for DataFrame viewers."""
 
 from dataclasses import dataclass
+import logging
 from typing import TYPE_CHECKING, Any
 
 from prettyqt import constants, core, gui, widgets
+from prettyqt.dataframes.frames import Kind
+from prettyqt.dataframes.frames.celltext import edit_text, parse_edit_text
 from prettyqt.dataframes.pandasmodels.dataframemodel import DataFrameModel
 from prettyqt.dataframes.utils import icons
 
@@ -13,6 +16,8 @@ if TYPE_CHECKING:
 
     from prettyqt.dataframes.utils.qttypes import IndexLike
 
+
+logger = logging.getLogger(__name__)
 
 # Horizontal text padding inside a data cell (each side).
 CELL_HPAD = 6
@@ -168,8 +173,37 @@ class _PaletteColorsMixin:
         return self._fallback[1]
 
 
+def _source_cell(index: IndexLike) -> tuple[Any, IndexLike]:
+    """The model below the proxies and the cell's index there.
+
+    Asked directly it returns and takes the Python value, a proxy converts it to a Qt
+    type on the way (timestamps, lists).
+    """
+    model = index.model()
+    while isinstance(model, core.QAbstractProxyModel):
+        index = model.mapToSource(index)
+        model = model.sourceModel()
+    return model, index
+
+
+class _CellTextEdit(widgets.QLineEdit):
+    """Editor for the exact text of a cell value."""
+
+    def __init__(self, parent: widgets.QWidget | None = None):
+        super().__init__(parent)
+        self.setFrame(False)
+        self.setMaxLength(2**31 - 1)  # the default cuts long texts
+
+
 class DataCellDelegate(_PaletteColorsMixin, widgets.StyledItemDelegate):
-    """Clean cell renderer: horizontal padding, muted null marker, no dotted focus."""
+    """Clean cell renderer: horizontal padding, muted null marker, no dotted focus.
+
+    Cells are edited as text which shows the exact value (integers and booleans: Qt's
+    editors). Values without a text form (lists, bytes, ...) have no editor. Closing an
+    editor without a change writes nothing.
+    """
+
+    _INITIAL_VALUE = "dataframe_initial_value"
 
     def __init__(
         self,
@@ -262,6 +296,51 @@ class DataCellDelegate(_PaletteColorsMixin, widgets.StyledItemDelegate):
             painter.setBrush(constants.BrushStyle.NoBrush)
             painter.drawRect(rect.adjusted(0, 0, -1, -1))
         painter.restore()
+
+    @staticmethod
+    def _editor_value(editor: widgets.QWidget) -> Any:
+        if isinstance(editor, _CellTextEdit):
+            return editor.text()
+        return editor.metaObject().userProperty().read(editor)
+
+    def createEditor(self, parent: widgets.QWidget, option: Any, index: IndexLike) -> Any:
+        model, cell = _source_cell(index)
+        value = model.data(cell, constants.EDIT_ROLE)
+        if isinstance(value, int) and abs(value) < 2**31:
+            return super().createEditor(parent, option, index)  # spin box, combo box
+        kind = model.data(cell, DataFrameModel.Roles.KindRole) or Kind.OBJECT
+        return None if edit_text(value, kind) is None else _CellTextEdit(parent)
+
+    def setEditorData(self, editor: widgets.QWidget | None, index: IndexLike):
+        if editor is None:
+            return
+        if isinstance(editor, _CellTextEdit):
+            model, cell = _source_cell(index)
+            value = model.data(cell, constants.EDIT_ROLE)
+            kind = model.data(cell, DataFrameModel.Roles.KindRole) or Kind.OBJECT
+            editor.setText(edit_text(value, kind) or "")
+        else:
+            super().setEditorData(editor, index)
+        editor.setProperty(self._INITIAL_VALUE, self._editor_value(editor))
+
+    def setModelData(self, editor: widgets.QWidget | None, model: Any, index: IndexLike):
+        if editor is None:
+            return
+        if self._editor_value(editor) == editor.property(self._INITIAL_VALUE):
+            return
+        if not isinstance(editor, _CellTextEdit):
+            super().setModelData(editor, model, index)
+            return
+        model, cell = _source_cell(index)
+        value = model.data(cell, constants.EDIT_ROLE)
+        kind = model.data(cell, DataFrameModel.Roles.KindRole) or Kind.OBJECT
+        dtype = model.data(cell, DataFrameModel.Roles.DTypeRole)
+        try:
+            new = parse_edit_text(editor.text(), value, kind, dtype)
+        except (ValueError, ArithmeticError) as e:
+            logger.warning("Could not edit the cell: %s", e)
+            return
+        model.setData(cell, new, constants.EDIT_ROLE)
 
 
 def _draw_grid_edges(painter: Any, rect: Any, right: gui.QColor, bottom: gui.QColor):

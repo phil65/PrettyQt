@@ -1,13 +1,16 @@
 """The three DataFrame viewers: sorting, MultiIndex headers, backends."""
 
+import datetime as dt
+import decimal
+
 import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pytest
 
-from prettyqt import constants, gui
+from prettyqt import constants, core, gui, widgets
 from prettyqt.dataframes import pandasmodels
-from prettyqt.dataframes.frames import Kind
+from prettyqt.dataframes.frames import Kind, celltext
 from prettyqt.dataframes.pandaswidgets import (
     DataFrameViewer,
     GridDataFrameViewer,
@@ -17,6 +20,7 @@ from prettyqt.dataframes.pandaswidgets import (
 from prettyqt.dataframes.pandaswidgets._viewer_style import ViewerColors
 from prettyqt.dataframes.pandaswidgets.sortcontroller import SortController
 from prettyqt.dataframes.utils import icons
+from prettyqt.qt import QtTest
 
 
 pl = pytest.importorskip("polars")
@@ -693,3 +697,183 @@ print("ok")
     )
     assert result.returncode == 0, result.stderr[-2000:]
     assert "ok" in result.stdout
+
+
+# --- editing cells ---
+
+EDIT_DATA = {
+    "float": 0.123456,
+    "small": 1e-9,
+    "stamp": pd.Timestamp("2024-01-02 03:04:05.000006"),
+    "zoned": pd.Timestamp("2024-01-02 03:04", tz="Europe/Berlin"),
+    "duration": pd.Timedelta(days=1, seconds=2),
+    "period": pd.Period("2024-01", freq="M"),
+    "date": dt.date(2024, 1, 2),
+    "decimal": decimal.Decimal("1.50"),
+    "text": "line\nbreak",
+    "flag": True,
+    "int": -3,
+    "big": 2**40,
+    "none": None,
+    "list": [1, 2],
+    "bytes": b"ab",
+}
+
+
+@pytest.fixture(params=[False, True], ids=["frame", "proxy"])
+def make_edit_table(request, qtbot):
+    """A shown data table, with the frame's model or a proxy on it."""
+
+    def make(df: pd.DataFrame):
+        table = SimpleDataFrameViewer(df)
+        qtbot.addWidget(table)
+        if request.param:
+            proxy = core.IdentityProxyModel(parent=table)
+            proxy.setSourceModel(table.model())
+            widgets.QTableView.setModel(table, proxy)
+        table.resize(1600, 300)
+        table.show()
+        return table
+
+    return make
+
+
+def press(qtbot, editor, key: str):
+    qtbot.keyClick(editor, getattr(constants.Key, key))
+    widgets.QApplication.processEvents()  # Qt commits the value in a queued call
+
+
+def open_editor(table, row: int, column: int):
+    """Open the cell editor as a double click does, return it (None: no editor)."""
+    index = table.model().index(row, column)
+    table.setCurrentIndex(index)
+    pos = table.visualRect(index).center()
+    left = constants.MouseButton.LeftButton
+    no_modifier = constants.KeyboardModifier.NoModifier
+    QtTest.QTest.mouseClick(table.viewport(), left, no_modifier, pos)
+    QtTest.QTest.mouseDClick(table.viewport(), left, no_modifier, pos)
+    editors = [
+        w
+        for w in table.viewport().children()
+        if isinstance(w, widgets.QWidget) and w.isVisible()
+    ]
+    return editors[-1] if editors else None
+
+
+@pytest.mark.parametrize("key", ["Key_Tab", "Key_Return", "Key_Escape"])
+def test_closing_an_editor_keeps_the_value(make_edit_table, qtbot, key):
+    df = pd.DataFrame([EDIT_DATA, EDIT_DATA])
+    before = df.copy(deep=True)
+    table = make_edit_table(df)
+    changed = []
+    table.model().dataChanged.connect(lambda *_: changed.append(True))
+    for column, name in enumerate(EDIT_DATA):
+        table.scrollTo(table.model().index(0, column))
+        editor = open_editor(table, 0, column)
+        assert (editor is None) == (name in {"list", "bytes"}), name
+        if editor is not None:
+            press(qtbot, editor, key)
+            table.closePersistentEditor(table.currentIndex())
+    pd.testing.assert_frame_equal(df, before)
+    assert not changed
+
+
+@pytest.mark.parametrize(
+    ("column", "text", "expected"),
+    [
+        ("float", "0.1234567", 0.1234567),
+        ("float", "", None),
+        ("small", "x", 1e-9),  # no number: unchanged
+        (
+            "stamp",
+            "2024-05-06 07:08:09.123456",
+            pd.Timestamp("2024-05-06 07:08:09.123456"),
+        ),
+        ("stamp", "", pd.NaT),
+        (
+            "zoned",
+            "2024-05-06 07:08",
+            pd.Timestamp("2024-05-06 07:08", tz="Europe/Berlin"),
+        ),
+        ("duration", "2 days", pd.Timedelta(days=2)),
+        ("period", "2025-02", pd.Period("2025-02", freq="M")),
+        ("date", "2024-05-06", dt.date(2024, 5, 6)),
+        ("decimal", "2.25", decimal.Decimal("2.25")),
+        ("text", "12", "12"),
+        ("text", "", ""),
+        ("big", str(2**41), 2**41),
+        ("none", "a", "a"),
+    ],
+)
+def test_edit_cell_text(make_edit_table, qtbot, column, text, expected):
+    df = pd.DataFrame([EDIT_DATA, EDIT_DATA])
+    table = make_edit_table(df)
+    position = list(EDIT_DATA).index(column)
+    table.scrollTo(table.model().index(0, position))
+    editor = open_editor(table, 0, position)
+    editor.selectAll()
+    qtbot.keyClick(editor, constants.Key.Key_Delete)
+    qtbot.keyClicks(editor, text)
+    press(qtbot, editor, "Key_Return")
+    value = df.iloc[0, position]
+    if expected is None or expected is pd.NaT:
+        assert pd.isna(value)
+    else:
+        assert value == expected
+        assert type(value) is type(expected) or isinstance(value, float | np.integer)
+    assert df[column].dtype == pd.DataFrame([EDIT_DATA])[column].dtype
+
+
+def test_edit_integers_and_booleans(make_edit_table, qtbot):
+    df = pd.DataFrame({"int": [-3, 1], "flag": [True, False]})
+    table = make_edit_table(df)
+    editor = open_editor(table, 0, 0)
+    editor.setValue(-7)
+    press(qtbot, editor, "Key_Return")
+    editor = open_editor(table, 0, 1)
+    editor.setCurrentIndex(0)
+    press(qtbot, editor, "Key_Return")
+    assert df.iloc[0].tolist() == [-7, False]
+
+
+@pytest.mark.parametrize(
+    ("dtype", "text", "expected"),
+    [
+        ("Int64", "5", 5),
+        ("float64", "1.5", 1.5),
+        ("complex128", "1+2j", 1 + 2j),
+        ("boolean", "true", True),
+        ("str", "a", "a"),
+        ("datetime64[ns, UTC]", "2024-01-02", pd.Timestamp("2024-01-02", tz="UTC")),
+        ("timedelta64[ns]", "2 days", pd.Timedelta(days=2)),
+        ("period[M]", "2024-02", pd.Period("2024-02", freq="M")),
+        (
+            "timestamp[us, tz=UTC][pyarrow]",
+            "2024-01-02",
+            pd.Timestamp("2024-01-02", tz="UTC"),
+        ),
+        ("date32[pyarrow]", "2024-01-02", dt.date(2024, 1, 2)),
+        ("time64[us][pyarrow]", "03:04:05", dt.time(3, 4, 5)),
+        (pd.CategoricalDtype([1.5, 2.5]), "2.5", 2.5),
+    ],
+)
+def test_parse_text_for_missing_value(dtype, text, expected):
+    df = pd.DataFrame({"a": pd.Series([None], dtype=dtype)})
+    model = pandasmodels.DataFrameModel(df)
+    index = model.index(0, 0)
+    kind = model.data(index, model.Roles.KindRole)
+    assert celltext.edit_text(model.data(index, constants.EDIT_ROLE), kind) == ""
+    native = model.data(index, model.Roles.DTypeRole)
+    value = celltext.parse_edit_text(text, None, kind, native)
+    assert value == expected
+    assert model.setData(index, value)
+    assert df.iloc[0, 0] == expected
+
+
+def test_parse_edit_text_invalid():
+    with pytest.raises(ValueError, match="category"):
+        celltext.parse_edit_text("c", "a", Kind.CATEGORICAL, pd.CategoricalDtype(["a"]))
+    with pytest.raises(ValueError, match="boolean"):
+        celltext.parse_edit_text("maybe", None, Kind.BOOLEAN)
+    with pytest.raises(ArithmeticError):
+        celltext.parse_edit_text("x", decimal.Decimal(1), Kind.DECIMAL)
