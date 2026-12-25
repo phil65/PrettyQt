@@ -1,5 +1,6 @@
 """Tests for `prettyqt` package."""
 
+import json
 import warnings
 
 import pytest
@@ -148,6 +149,65 @@ def test_webenginepage(qapp, tmp_path):
     page.get_scroll_position()
     page.get_contents_size()
     # page.choose_files("open", [], [])
+
+
+def _run_js(qtbot, page, code):
+    results = []
+    page.runJavaScript(f"JSON.stringify({code})", results.append)
+    qtbot.waitUntil(lambda: bool(results), timeout=30_000)
+    return json.loads(results[0])
+
+
+@pytest.fixture
+def form_page(qtbot):
+    page = webenginecore.WebEnginePage()
+    with qtbot.waitSignal(page.loadFinished, timeout=30_000):
+        page.setHtml(
+            """<title>form</title>
+            <input id="i" value="old" data-name='a "b"'><textarea id="t">old</textarea>
+            <script>
+            var events = [];
+            for (const name of ["input", "change", "mousedown"])
+                document.addEventListener(name, (e) => events.push(name + e.target.id));
+            </script>"""
+        )
+    return page
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "plain",
+        'say "hi"',
+        "it's `${1}`",
+        r"C:\new",
+        "\u2028 </script> \u20ac \U0001f600",
+        '"); document.title = "changed"; ("',
+        5,
+    ],
+)
+def test_webenginepage_set_input_value(qtbot, form_page, value):
+    # a field which was edited before keeps its value if only the attribute is set
+    _run_js(qtbot, form_page, "document.querySelector('#i').value = 'edited'")
+    form_page.set_input_value("#i", value)
+    form_page.set_input_value("#t", value)
+    code = "[...document.querySelectorAll('input, textarea')].map((e) => e.value)"
+    assert _run_js(qtbot, form_page, code) == [str(value)] * 2
+    assert _run_js(qtbot, form_page, "document.title") == "form"
+    assert _run_js(qtbot, form_page, "events") == [
+        "inputi",
+        "changei",
+        "inputt",
+        "changet",
+    ]
+
+
+def test_webenginepage_selector_with_quotes(qtbot, form_page):
+    selector = """[data-name='a "b"']"""
+    form_page.set_input_value(selector, "new")
+    form_page.mousedown(selector, "left")
+    assert _run_js(qtbot, form_page, "document.querySelector('#i').value") == "new"
+    assert _run_js(qtbot, form_page, "events") == ["inputi", "changei", "mousedowni"]
 
 
 def test_webenginepermission(qapp):

@@ -439,7 +439,7 @@ class WebEnginePage(core.ObjectMixin, webenginecore.QWebEnginePage):
         return self.runJavaScript(
             f"""
             (function () {{
-                var element = document.querySelector({selector!r});
+                var element = document.querySelector({json.dumps(selector)});
                 var evt = document.createEvent("MouseEvents");
                 evt.initMouseEvent("mousedown", true, true, window,
                                    1, 1, 1, 1, 1, false, false, false, false,
@@ -450,9 +450,24 @@ class WebEnginePage(core.ObjectMixin, webenginecore.QWebEnginePage):
         )
 
     def set_input_value(self, selector: str, value):
-        """Set the value of the input matched by given selector."""
-        script = f'document.querySelector({selector!r}).setAttribute("value", "{value}")'
-        self.runJavaScript(script)
+        """Set the value of the input matched by given selector.
+
+        The page gets the same events as for a value entered by the user.
+
+        Arguments:
+            selector: A CSS3 selector to targeted element (input, textarea or select)
+            value: New value, inserted as text
+        """
+        self.runJavaScript(
+            f"""
+            (function () {{
+                var element = document.querySelector({json.dumps(selector)});
+                element.value = {json.dumps(str(value))};
+                element.dispatchEvent(new Event("input", {{bubbles: true}}));
+                element.dispatchEvent(new Event("change", {{bubbles: true}}));
+            }})();
+        """
+        )
 
 
 if __name__ == "__main__":
