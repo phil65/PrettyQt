@@ -78,6 +78,28 @@ def test_signal_hook_arg_trimming_and_disconnect(qapp):
     assert not manager.active
 
 
+def test_signal_hook_slot_with_type_checking_annotation(qapp):
+    """Connecting must not evaluate the annotations of the slot."""
+
+    def slot(value: OnlyImportedForTypeChecking) -> None:  # noqa: F821  # ty: ignore
+        received.append(value)
+
+    received = []
+    manager = signalhooks.get_hook_manager()
+    hook = _CountingHook()
+    manager.register(hook)
+    try:
+        emitter = _Emitter()
+        emitter.value_changed.connect(slot)
+        emitter.pair_changed.connect(slot)
+        emitter.value_changed.emit(42)
+        emitter.pair_changed.emit("a", 1)
+    finally:
+        manager.unregister(hook)
+    assert received == [42, "a"]
+    assert len(hook.calls) == 2  # noqa: PLR2004
+
+
 def test_signal_hook_bound_method_disconnect_and_gc(qapp):
     manager = signalhooks.get_hook_manager()
     hook = _CountingHook()

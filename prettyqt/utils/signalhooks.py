@@ -11,6 +11,7 @@ without clobbering each other or breaking Qt semantics:
 - Restores the original `SignalInstance` methods completely when no hooks are active.
 """
 
+import annotationlib
 import contextlib
 import dataclasses
 import functools
@@ -80,12 +81,17 @@ def get_callable_name(fn: Callable[..., Any]) -> str:
 _UNSET = object()
 
 
+def _signature(fn: Callable[..., Any]) -> inspect.Signature:
+    """Signature of `fn`; names only imported under `TYPE_CHECKING` do not matter."""
+    return inspect.signature(fn, annotation_format=annotationlib.Format.FORWARDREF)
+
+
 def max_positional_args(fn: Callable[..., Any]) -> int | None:
     """Return the max positional arg count for `fn`, or `None` if unbounded."""
     if (val := getattr(fn, "_prettyqt_max_args", _UNSET)) is not _UNSET:
         return val if isinstance(val, int) or val is None else None
     try:
-        sig = inspect.signature(fn)
+        sig = _signature(fn)
     except ValueError, TypeError:
         return None
     count = 0
@@ -117,7 +123,7 @@ def is_wrappable_slot(slot: Any) -> bool:
             return False
         # Skip other C builtins without an inspectable Python signature.
         try:
-            inspect.signature(slot)
+            _signature(slot)
         except ValueError, TypeError:
             return False
     return True
