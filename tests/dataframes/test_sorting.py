@@ -7,9 +7,9 @@ import pandas as pd
 import pyarrow as pa
 import pytest
 
-from prettyqt import constants, gui
+from prettyqt import constants, core, gui, widgets
 from prettyqt.dataframes import frames, pandasmodels, pandaswidgets
-from prettyqt.dataframes.frames.pandassource import numpy_argsort
+from prettyqt.dataframes.frames.pandassource import PandasSource, numpy_argsort
 
 
 pl = pytest.importorskip("polars")
@@ -187,6 +187,84 @@ def test_stale_permutation_is_dropped():
     permutation = model.compute_sort_permutation(1, constants.ASCENDING)
     assert model.apply_sort_permutation(permutation)
     assert model.row_order is not None
+
+
+@pytest.mark.parametrize("sort_mode", ["copy", "permutation"])
+def test_pandas_filter_proxies_over_a_sorted_model(sort_mode):
+    df = pd.DataFrame({"name": ["apple", "bean", "avocado", "carrot"], "n": [1, 2, 3, 4]})
+    model = pandasmodels.DataFrameModel(df, sort_mode=sort_mode)
+    by_name = pandasmodels.PandasStringColumnFilterProxyModel()
+    by_name.setSourceModel(model)
+    by_name.set_search_term("a")
+    by_value = pandasmodels.PandasEvalFilterProxyModel()
+    by_value.setSourceModel(model)
+    by_value.set_expression("n < 3")
+    model.sort(1, constants.DESCENDING)
+    assert [cell(by_name, i, 0) for i in range(by_name.rowCount())] == [
+        "avocado",
+        "apple",
+    ]
+    assert [cell(by_value, i, 0) for i in range(by_value.rowCount())] == ["bean", "apple"]
+    by_value.set_expression("n > 3")
+    assert [cell(by_value, i, 0) for i in range(by_value.rowCount())] == ["carrot"]
+
+
+@pytest.mark.parametrize("sort_mode", ["copy", "permutation"])
+def test_sort_keeps_the_selected_records(qtbot, frame, sort_mode):
+    """Selection, current cell and open editors must not move to other records."""
+    holder = pandasmodels.DataFrameHolder(frame)
+    model = pandasmodels.DataFrameModel(holder, sort_mode=sort_mode)
+    header = pandasmodels.VerticalHeaderModel(holder)
+    label = core.QPersistentModelIndex(header.index(4, 0))
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    view.setModel(model)
+    row = core.QPersistentModelIndex(model.index(4, 0))
+    view.setCurrentIndex(model.index(4, 3))  # the only one with s == "a"
+    for column in (1, 2, 4):
+        for order in (constants.ASCENDING, constants.DESCENDING):
+            model.sort(column, order)
+            rows = {i.row() for i in (row, view.currentIndex(), *view.selectedIndexes())}
+            assert [cell(model, i, 2) for i in rows] == ["a"]
+            if sort_mode == "permutation":
+                assert label.data() == "4"
+    assert view.currentIndex().column() == 3
+    assert len(view.selectedIndexes()) == 1
+    model.clear_sort()
+    if sort_mode == "permutation":
+        assert (row.row(), view.currentIndex().row(), label.row()) == (4, 4, 4)
+
+
+def test_sort_with_an_open_editor(qtbot):
+    model = pandasmodels.DataFrameModel(base_frame())
+    view = widgets.TableView()
+    qtbot.addWidget(view)
+    view.setModel(model)
+    view.show()
+    cell_index = model.index(0, 4)
+    view.setCurrentIndex(cell_index)
+    view.edit(cell_index)
+    editor = view.findChild(widgets.QSpinBox)
+    model.sort(4)
+    editor.setValue(99)
+    view.commitData(editor)
+    assert model.df["n"].to_dict() == {0: 99, 1: 1, 2: 2, 3: 1, 4: 2}
+
+
+def test_copy_sort_of_a_source_without_argsort():
+    """Where the rows went is unknown: a reset clears the selection."""
+
+    class SortOnly(PandasSource):
+        argsort = None
+
+        def sort(self, column, descending=False):
+            return self.native.sort_values(self.native.columns[column])
+
+    model = pandasmodels.DataFrameModel(SortOnly(base_frame()))
+    index = core.QPersistentModelIndex(model.index(4, 2))
+    model.sort(1)
+    assert cell(model, 0, 2) == "a"
+    assert not index.isValid()
 
 
 def test_permutation_layout_signals(qtbot):
