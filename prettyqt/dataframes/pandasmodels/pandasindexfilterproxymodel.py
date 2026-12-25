@@ -107,6 +107,8 @@ class BasePandasIndexFilterProxyModel(core.AbstractProxyModel):
         if len(mask) != rowcount:
             logger.warning("Filter mask has %s entries for %s rows", len(mask), rowcount)
             mask = np.zeros(rowcount, dtype=bool)
+        elif (order := getattr(source, "row_order", None)) is not None:
+            mask = mask[order]  # frame order -> the rows shown (display-only sort)
         self._filter_index = mask
         self._source_to_proxy = np.cumsum(mask) - 1
         self._proxy_to_source = np.flatnonzero(mask)

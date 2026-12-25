@@ -189,6 +189,26 @@ def test_stale_permutation_is_dropped():
     assert model.row_order is not None
 
 
+@pytest.mark.parametrize("sort_mode", ["copy", "permutation"])
+def test_pandas_filter_proxies_over_a_sorted_model(sort_mode):
+    df = pd.DataFrame({"name": ["apple", "bean", "avocado", "carrot"], "n": [1, 2, 3, 4]})
+    model = pandasmodels.DataFrameModel(df, sort_mode=sort_mode)
+    by_name = pandasmodels.PandasStringColumnFilterProxyModel()
+    by_name.setSourceModel(model)
+    by_name.set_search_term("a")
+    by_value = pandasmodels.PandasEvalFilterProxyModel()
+    by_value.setSourceModel(model)
+    by_value.set_expression("n < 3")
+    model.sort(1, constants.DESCENDING)
+    assert [cell(by_name, i, 0) for i in range(by_name.rowCount())] == [
+        "avocado",
+        "apple",
+    ]
+    assert [cell(by_value, i, 0) for i in range(by_value.rowCount())] == ["bean", "apple"]
+    by_value.set_expression("n > 3")
+    assert [cell(by_value, i, 0) for i in range(by_value.rowCount())] == ["carrot"]
+
+
 def test_permutation_layout_signals(qtbot):
     model = pandasmodels.DataFrameModel(base_frame(), sort_mode="permutation")
     with qtbot.waitSignals([model.layoutAboutToBeChanged, model.layoutChanged]):
