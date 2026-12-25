@@ -128,6 +128,36 @@ def _scan_range(state: _FrameState, col: int) -> tuple[float, float] | None:
     return state.source.value_range(col)
 
 
+def _move_persistent_indexes(
+    model: core.QAbstractTableModel,
+    old_order: np.ndarray | None,
+    new_order: np.ndarray | None,
+):
+    """Let selection, current cell and editors follow their records.
+
+    To be called between the two layout signals, when the model shows the new order.
+
+    Args:
+        model: The model whose rows moved
+        old_order: Frame row for each model row before (None: the frame's order)
+        new_order: The same after the change
+    """
+    if not (old := model.persistentIndexList()):
+        return
+    rows = np.fromiter((index.row() for index in old), dtype=np.intp, count=len(old))
+    if old_order is not None:
+        rows = old_order[rows]
+    if new_order is not None:
+        position = np.empty(len(new_order), dtype=np.intp)
+        position[new_order] = np.arange(len(new_order))
+        rows = position[rows]
+    new = [
+        model.index(row, index.column())
+        for row, index in zip(rows.tolist(), old, strict=True)
+    ]
+    model.changePersistentIndexList(old, new)
+
+
 # Built once: flags() runs per painted cell, and enum flag operations are slow.
 _READ_ONLY_FLAGS = constants.IS_ENABLED | constants.IS_SELECTABLE
 _EDITABLE_FLAGS = _READ_ONLY_FLAGS | constants.IS_EDITABLE
@@ -272,7 +302,9 @@ class DataFrameModel(DataFrameHolderMixin, core.AbstractTableModel):
         self.layoutAboutToBeChanged.emit()
 
     def _on_row_order_changed(self, origin: Any):
+        old_order = self._state.row_order
         self._refresh_state()  # blocks were read in the old order
+        _move_persistent_indexes(self, old_order, self._state.row_order)
         self.layoutChanged.emit()
 
     def _on_row_marks_changed(self, origin: Any):
@@ -594,8 +626,17 @@ class DataFrameModel(DataFrameHolderMixin, core.AbstractTableModel):
         if not isinstance(source, SortableSource):
             return
         new = source.sort(ncol, descending=descending)
+        if not isinstance(source, PermutableSource):  # where the rows went is unknown
+            with self.reset_model():
+                self.df = new
+            return
+        old_order = self._state.row_order
         with self.change_layout():
+            # only needed for a selection, a current cell or an open editor
+            moved = bool(self.persistentIndexList())
+            rows = source.argsort(ncol, descending=descending) if moved else None
             self.df = new
+            _move_persistent_indexes(self, old_order, rows)
 
     def compute_sort_permutation(
         self, column: int, order: constants.SortOrder = constants.ASCENDING
@@ -767,15 +808,19 @@ class VerticalHeaderModel(DataFrameHolderMixin, core.AbstractTableModel):
 
     def __init__(self, df: Any = None, **kwargs):
         super().__init__(**kwargs)
+        self._old_row_order: np.ndarray | None = None  # while it changes
         self._init_holder(df)
         # A display-only sort (holder.row_order) moves the row labels too.
         self.holder.row_order_about_to_change.connect(self._on_row_order_about_to_change)
         self.holder.row_order_changed.connect(self._on_row_order_changed)
 
     def _on_row_order_about_to_change(self, origin: Any):
+        self._old_row_order = self.holder.row_order
         self.layoutAboutToBeChanged.emit()
 
     def _on_row_order_changed(self, origin: Any):
+        _move_persistent_indexes(self, self._old_row_order, self.holder.row_order)
+        self._old_row_order = None
         self.layoutChanged.emit()
 
     def _row(self, row: int) -> int:
