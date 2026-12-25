@@ -1,10 +1,10 @@
 from collections.abc import Iterable, Sequence
 import datetime as dt
 import logging
-import traceback
 from typing import Any, ClassVar
 
 from prettyqt import constants, core, itemmodels
+from prettyqt.utils import signallogger
 
 
 logger = logging.getLogger(__name__)
@@ -141,11 +141,7 @@ class MessageColumn(itemmodels.ColumnItem):
     def get_data(self, item: logging.LogRecord, role: constants.ItemDataRole):
         match role:
             case constants.DISPLAY_ROLE:
-                return (
-                    traceback.format_exc()
-                    if isinstance(item.msg, Exception)
-                    else item.msg % item.args
-                )
+                return signallogger.format_message(item)
 
 
 class LogRecordModel(itemmodels.ColumnTableModel):
