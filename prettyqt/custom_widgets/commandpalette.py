@@ -1,7 +1,9 @@
 import collections
+import contextlib
 import logging
 import pathlib
 from typing import TYPE_CHECKING
+import weakref
 
 from prettyqt import constants, core, gui, itemmodels, widgets
 from prettyqt.utils import colors
@@ -75,7 +77,8 @@ class CommandTable(widgets.TableView):
         self.h_header.setSectionResizeMode(1, resize_mode.Stretch)
         self.h_header.setSectionResizeMode(2, resize_mode.ResizeToContents)
         self.setColumnWidth(0, 220)
-        self.pressed.connect(self._on_clicked)
+        self.clicked.connect(self._on_clicked)  # left button only
+        self._watched_actions: weakref.WeakSet[gui.QAction] = weakref.WeakSet()
         self.set_delegate("html", column=0)
         self._proxy.set_match_color("#468cc6")
         self.setShowGrid(False)
@@ -102,6 +105,30 @@ class CommandTable(widgets.TableView):
         self.action_clicked.emit(source.row())
         if data is not None:
             data.trigger()
+
+    def watch_actions(self, actions: Iterable[gui.QAction]):
+        """Remove the rows of these actions when the actions get deleted."""
+        table_ref = weakref.ref(self)  # the actions must not keep the table alive
+        for action in actions:
+            if action in self._watched_actions:
+                continue
+            self._watched_actions.add(action)
+            action_ref = weakref.ref(action)
+
+            def _on_destroyed(*_, action_ref=action_ref):
+                table = table_ref()
+                action = action_ref()
+                if table is not None and action is not None:
+                    with contextlib.suppress(RuntimeError):  # table deleted, too
+                        table._remove_action(action)
+
+            action.destroyed.connect(_on_destroyed)
+
+    def _remove_action(self, action: gui.QAction):
+        # the action is half destroyed: no call into it, only compare the wrapper
+        self._watched_actions.discard(action)
+        rows = [row for row, item in enumerate(self._model.items) if item is action]
+        self._model.remove_items(rows)
 
     def execute_focused(self):
         """Trigger the action of the current row."""
@@ -214,11 +241,14 @@ class CommandPalette(widgets.Widget):
 
     def add_actions(self, actions: Iterable[gui.QAction]):
         """Append actions to the palette."""
-        self._table._model.add_items(actions)
+        actions = self._table._model.add_items(actions)
+        self._table.watch_actions(actions)
 
     def set_actions(self, actions: Iterable[gui.QAction]):
         """Replace all actions of the palette (also refreshes changed action texts)."""
-        self._table._model.set_list(list(actions))
+        actions = list(actions)
+        self._table._model.set_list(actions)
+        self._table.watch_actions(actions)
 
     def get_actions(self) -> list[gui.QAction]:
         """Return the actions of the palette."""
