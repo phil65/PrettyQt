@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
-from prettyqt import constants, core
+from prettyqt import constants
 from prettyqt.dataframes.pandasmodels.categorymodel import CategoryModel
 from prettyqt.utils import helpers
 
@@ -82,11 +82,17 @@ class PandasCategoryListModel(CategoryModel):
             return self.df[self.series == category]
         return super().data(index, role)
 
+    def _get_drag_source(self) -> str:
+        return f"{super()._get_drag_source()} {self.col!r}"
+
     def mimeData(self, indexes):
-        mime_data = core.MimeData()
-        data = [i.row() for i in indexes if i.column() == 0]
-        mime_data.set_json_data(self.MIME_TYPE, data)
-        return mime_data
+        rows = [i.row() for i in indexes if i.column() == 0]
+        return self._rows_to_mime(self.MIME_TYPE, rows)
+
+    def canDropMimeData(self, mime_data, action, row, column, parent_index) -> bool:
+        if not self._rows_from_mime(mime_data, self.MIME_TYPE, self.rowCount()):
+            return False  # rows of another frame or column
+        return super().canDropMimeData(mime_data, action, row, column, parent_index)
 
     def mimeTypes(self):
         return [self.MIME_TYPE]
@@ -95,13 +101,11 @@ class PandasCategoryListModel(CategoryModel):
         if parent_index.isValid():
             return False
 
-        if mime_data.hasFormat(self.MIME_TYPE):
-            indexes = mime_data.get_json_data(self.MIME_TYPE)
+        if indexes := self._rows_from_mime(mime_data, self.MIME_TYPE, self.rowCount()):
             cats = self.series.cat.categories.tolist()
             cats = helpers.move_in_list(cats, indexes, row)
             self.reorder_categories(cats)
-            return False
-        return None
+        return False
 
     def sort(self, ncol: int, order: constants.SortOrder = constants.ASCENDING):
         if ncol != 0:

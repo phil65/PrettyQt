@@ -34,26 +34,30 @@ class PandasColumnListModel(SchemaModel):
     content_type = "features"
 
     def mimeData(self, indexes):
-        mime_data = core.MimeData()
-        data = [i.row() for i in indexes if i.column() == 0]
-        mime_data.set_json_data(self.MIME_TYPE, data)
-        return mime_data
+        rows = [i.row() for i in indexes if i.column() == 0]
+        return self._rows_to_mime(self.MIME_TYPE, rows)
+
+    def _dropped_columns(self, mime_data) -> list[int]:
+        return self._rows_from_mime(mime_data, self.MIME_TYPE, self.rowCount())
+
+    def canDropMimeData(self, mime_data, action, row, column, parent_index) -> bool:
+        if self.df is None or not self._dropped_columns(mime_data):
+            return False  # rows of another frame
+        return super().canDropMimeData(mime_data, action, row, column, parent_index)
 
     def dropMimeData(self, mime_data, action, row, column, parent_index):
         df = self.df
         if parent_index.isValid() or df is None:
             # Since we only drop in between items, parent_index must be invalid
             return False
-        if mime_data.hasFormat(self.MIME_TYPE):
-            data = mime_data.get_json_data(self.MIME_TYPE)
+        if data := self._dropped_columns(mime_data):
             positions = helpers.move_in_list(list(range(len(df.columns))), data, row)
             with self.change_layout():
                 self.df = df.iloc[:, positions]
             self.update_all()
             return False
 
-        if mime_data.hasFormat("mime_indexes"):
-            data = mime_data.get_json_data("mime_indexes")
+        if data := self._rows_from_mime(mime_data, "mime_indexes", df.index.nlevels):
             with self.reset_model():
                 self.df = df.reset_index(level=data)
             self.update_all()
@@ -337,23 +341,29 @@ class PandasIndexListModel(
         return len(self.HEADER)
 
     def mimeData(self, indexes):
-        mime_data = core.MimeData()
-        data = [i.row() for i in indexes if i.column() == 0]
-        mime_data.set_json_data(self.MIME_TYPE, data)
-        return mime_data
+        rows = [i.row() for i in indexes if i.column() == 0]
+        return self._rows_to_mime(self.MIME_TYPE, rows)
+
+    def _dropped_levels(self, mime_data) -> list[int]:
+        return self._rows_from_mime(mime_data, self.MIME_TYPE, self.rowCount())
+
+    def canDropMimeData(self, mime_data, action, row, column, parent_index) -> bool:
+        if self.df is None or not self._dropped_levels(mime_data):
+            return False  # rows of another frame
+        return super().canDropMimeData(mime_data, action, row, column, parent_index)
 
     def dropMimeData(self, mime_data, action, row, column, parent_index):
         if parent_index.isValid():
             return False
         assert self.df is not None
-        if mime_data.hasFormat(self.MIME_TYPE):
-            data = mime_data.get_json_data(self.MIME_TYPE)
+        if data := self._dropped_levels(mime_data):
             names = list(self.df.index.names)
             names = helpers.move_in_list(names, data, row)
             with self.change_layout():
                 self.df = self.df.reorder_levels(order=names)
-        elif mime_data.hasFormat("mime_columns"):
-            data = mime_data.get_json_data("mime_columns")
+        elif data := self._rows_from_mime(
+            mime_data, "mime_columns", len(self.df.columns)
+        ):
             cols = self.df.columns.tolist()
             to_append = [cols[i] for i in data]
             # TODO: make sure drop offset is taken into account

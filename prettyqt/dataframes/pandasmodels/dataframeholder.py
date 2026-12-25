@@ -1,6 +1,8 @@
 """A shared, observable container for one frame (pandas, polars, pyarrow)."""
 
+import json
 from typing import Any
+import uuid
 
 import numpy as np
 import pandas as pd
@@ -87,6 +89,8 @@ class DataFrameHolder(core.Object):
         self._source: FrameSource | None = None
         self._row_order: np.ndarray | None = None
         self._row_marks: np.ndarray | None = None
+        self.drag_id = uuid.uuid4().hex
+        """Names this holder in the MIME data of its models."""
         self._store(df)
 
     def _store(self, df: Any):
@@ -209,6 +213,41 @@ class DataFrameHolderMixin:
     @property
     def source(self) -> FrameSource | None:
         return self._holder.source
+
+    # drag and drop: rows only mean something for the frame they were dragged from
+
+    def _get_drag_source(self) -> str:
+        """Id for the MIME data, the same for all models of the holder."""
+        return self._holder.drag_id
+
+    def _rows_to_mime(self, mime_type: str, rows: list[int]) -> core.MimeData:
+        mime_data = core.MimeData()
+        data = {"source": self._get_drag_source(), "rows": rows}
+        mime_data.set_json_data(mime_type, data)
+        return mime_data
+
+    def _rows_from_mime(
+        self, mime_data: core.QMimeData, mime_type: str, count: int
+    ) -> list[int]:
+        """The dragged rows; [] for another frame, column or type of data.
+
+        Args:
+            mime_data: The dragged data
+            mime_type: MIME type to read
+            count: Number of rows there are, for a frame which changed meanwhile
+        """
+        if not mime_data.hasFormat(mime_type):
+            return []
+        try:
+            data = json.loads(bytes(mime_data.data(mime_type).data()))
+        except ValueError:
+            return []
+        if not isinstance(data, dict) or data.get("source") != self._get_drag_source():
+            return []
+        rows = data.get("rows")
+        if not isinstance(rows, list) or not all(row in range(count) for row in rows):
+            return []
+        return rows
 
     def _on_holder_about_to_change(self, origin: Any):
         if origin is not self:
