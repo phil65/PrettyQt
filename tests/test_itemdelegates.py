@@ -2,6 +2,8 @@
 
 import enum
 
+import pytest
+
 from prettyqt import constants, core, gui, itemdelegates, widgets
 from prettyqt.qt import QtCore
 
@@ -68,6 +70,68 @@ def test_widgetdelegate(qtbot, tablewidget):
     opt.rect = core.QRect(10, 20, 100, 30)
     delegate.updateEditorGeometry(editor, opt, core.ModelIndex())
     assert editor.geometry() == opt.rect
+
+
+class WidgetModel(core.AbstractTableModel):
+    """Lists line edits, or creates one per data() call."""
+
+    def __init__(self, texts: str, create: bool = False):
+        super().__init__()
+        self.items = [widgets.LineEdit(text) for text in texts]
+        self.create = create
+
+    def rowCount(self, parent=None):
+        return len(self.items)
+
+    def columnCount(self, parent=None):
+        return 1
+
+    def data(self, index, role=constants.DISPLAY_ROLE):
+        item = self.items[index.row()]
+        if role == constants.USER_ROLE:
+            return widgets.LineEdit(item.text()) if self.create else item
+        return item.text() if role == constants.DISPLAY_ROLE else None
+
+    def sort(self, column, order=constants.ASCENDING):
+        self.layoutAboutToBeChanged.emit()
+        self.items.sort(key=lambda w: w.text())
+        self.layoutChanged.emit()
+
+
+def _painted(delegate, model):
+    rows = range(model.rowCount())
+    return [delegate._editor_for_index(model.index(i, 0)).text() for i in rows]
+
+
+@pytest.mark.parametrize("create", [False, True])
+def test_widgetdelegate_follows_model_changes(qtbot, create):
+    model = WidgetModel("CAB", create)
+    delegate = itemdelegates.WidgetDelegate()
+    parent = widgets.Widget()
+    qtbot.addWidget(parent)
+    assert _painted(delegate, model) == ["C", "A", "B"]
+    model.sort(0)
+    assert _painted(delegate, model) == ["A", "B", "C"]
+    model.beginRemoveRows(core.ModelIndex(), 0, 0)
+    del model.items[0]
+    model.endRemoveRows()
+    assert _painted(delegate, model) == ["B", "C"]
+
+    index = model.index(0, 0)
+    editor = delegate.createEditor(parent, widgets.StyleOptionViewItem(), index)
+    assert editor.text() == "B"
+    editor.setText("edited")
+    delegate.setModelData(editor, model, index)
+    assert _painted(delegate, model) == ["edited", "C"]
+    if not create:
+        assert [w.text() for w in model.items] == ["edited", "C"]
+
+
+def test_widgetdelegate_with_two_models(qtbot):
+    models = [WidgetModel("AB"), WidgetModel("CD")]
+    delegate = itemdelegates.WidgetDelegate()
+    for _ in range(2):
+        assert [_painted(delegate, m) for m in models] == [["A", "B"], ["C", "D"]]
 
 
 def test_icondelegate_paint_types(qtbot):
