@@ -194,6 +194,21 @@ def _signal_key(signal_instance: Any, info: SignalInfo) -> tuple[int, str]:
     return (hash(signal_instance), info.signature)
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class _WrappedSlot:
+    """A wrapped slot, as long as its connection exists.
+
+    The slot can outlive the connection, and a new sender can get the memory address (so
+    the key) of a deleted one. Only PySide6 tells whether a connection still exists.
+    """
+
+    ref: weakref.ref[Any]
+    connection: Any
+
+    def get(self) -> Any | None:
+        return self.ref() if self.connection else None
+
+
 class SignalHook(Protocol):
     """Protocol implemented by signal-slot hooks registered on `SignalHookManager`."""
 
@@ -219,8 +234,8 @@ class SignalHookManager:
         self._orig_connect: Any = None
         self._orig_disconnect: Any = None
         self._orig_emit: Any = None
-        # (hash(signal), signature) -> {slot_key: [weakref.ref(wrapped_slot), ...]}
-        self._wrapped: dict[tuple[int, str], dict[Any, list[weakref.ref[Any]]]] = {}
+        # (hash(signal), signature) -> {slot_key: [wrapped slot, ...]}
+        self._wrapped: dict[tuple[int, str], dict[Any, list[_WrappedSlot]]] = {}
 
     @property
     def active(self) -> bool:
@@ -271,7 +286,7 @@ class SignalHookManager:
                     current = wrapped
             conn = orig_connect(sig_self, current, *args, **kwargs)
             if current is not slot:
-                manager._record_wrapped(sig_self, info, slot, current)
+                manager._record_wrapped(sig_self, info, slot, current, conn)
             return conn
 
         def patched_disconnect(sig_self: Any, *args: Any, **kwargs: Any) -> Any:
@@ -285,10 +300,14 @@ class SignalHookManager:
             if target is not None and not isinstance(
                 target, QtCore.QMetaObject.Connection
             ):
-                wrapped = manager._pop_wrapped(s_key, target)
+                while (wrapped := manager._pop_wrapped(s_key, target)) is not None:
+                    try:
+                        result = orig_disconnect(sig_self, wrapped, *args[1:], **kwargs)
+                    except TypeError:  # PyQt6: not connected, see _WrappedSlot
+                        continue
+                    manager._restore_disconnect()
+                    return result
                 manager._restore_disconnect()
-                if wrapped is not None:
-                    return orig_disconnect(sig_self, wrapped, *args[1:], **kwargs)
             return orig_disconnect(sig_self, *args, **kwargs)
 
         def patched_emit(sig_self: Any, *args: Any) -> Any:
@@ -339,12 +358,14 @@ class SignalHookManager:
         """Restore `disconnect` if no hook and no wrapped connection needs it."""
         if self._installed or self._orig_disconnect is None:
             return
-        for s_key, per_sig in list(self._wrapped.items()):
-            if not any(ref() is not None for refs in per_sig.values() for ref in refs):
-                del self._wrapped[s_key]
-        if not self._wrapped:
-            QtCore.SignalInstance.disconnect = self._orig_disconnect
-            self._orig_disconnect = None
+        while self._wrapped:  # up to the first one alive: this runs in every disconnect
+            s_key = next(iter(self._wrapped))
+            per_sig = self._wrapped[s_key]
+            if any(entry.get() is not None for es in per_sig.values() for entry in es):
+                return
+            del self._wrapped[s_key]
+        QtCore.SignalInstance.disconnect = self._orig_disconnect
+        self._orig_disconnect = None
 
     def _record_wrapped(
         self,
@@ -352,14 +373,15 @@ class SignalHookManager:
         info: SignalInfo,
         original_slot: Any,
         wrapped_slot: Any,
+        connection: Any,
     ) -> None:
         s_key = _signal_key(signal_instance, info)
         slot_k = _slot_key(original_slot)
         per_sig = self._wrapped.setdefault(s_key, {})
         entries = per_sig.setdefault(slot_k, [])
-        # Prune dead weakrefs opportunistically.
-        entries[:] = [ref for ref in entries if ref() is not None]
-        entries.append(weakref.ref(wrapped_slot))
+        # Prune dead entries opportunistically.
+        entries[:] = [entry for entry in entries if entry.get() is not None]
+        entries.append(_WrappedSlot(weakref.ref(wrapped_slot), connection))
 
     def _pop_wrapped(self, s_key: tuple[int, str], original_slot: Any) -> Any | None:
         per_sig = self._wrapped.get(s_key)
@@ -370,8 +392,7 @@ class SignalHookManager:
         if not entries:
             return None
         while entries:
-            ref = entries.pop()
-            if (target := ref()) is not None:
+            if (target := entries.pop().get()) is not None:
                 if not entries:
                     per_sig.pop(slot_k, None)
                     if not per_sig:

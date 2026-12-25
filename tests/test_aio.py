@@ -110,6 +110,37 @@ def test_signal_hook_disconnect_after_unregister(qapp):
     assert core.SignalInstance.disconnect is original
 
 
+def test_signal_hook_disconnect_with_an_outdated_entry(qapp):
+    """A wrapped slot which is not connected must not get in the way.
+
+    The entries of a deleted sender can match a new one at the same memory address.
+    """
+    wrapped = []
+
+    class KeepingHook(_CountingHook):
+        def wrap_slot(self, signal_info, slot):
+            wrapped.append(super().wrap_slot(signal_info, slot))
+            return wrapped[-1]
+
+    manager = signalhooks.get_hook_manager()
+    hook = KeepingHook()
+    received = []
+
+    def slot(value):
+        received.append(value)
+
+    emitter = _Emitter()
+    manager.register(hook)
+    connection = emitter.value_changed.connect(slot)
+    manager.unregister(hook)
+    core.QObject.disconnect(connection)  # the entry stays, the hook keeps the wrapper
+    emitter.value_changed.connect(slot)
+    emitter.value_changed.emit(1)
+    emitter.value_changed.disconnect(slot)
+    emitter.value_changed.emit(2)
+    assert received == [1]
+
+
 def test_signal_hook_slot_with_type_checking_annotation(qapp):
     """Connecting must not evaluate the annotations of the slot."""
 
