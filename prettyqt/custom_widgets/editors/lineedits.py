@@ -32,6 +32,16 @@ class IntLineEdit(widgets.LineEdit):
     )
 
 
+class LargeIntLineEdit(IntLineEdit):
+    """IntLineEdit for integers of any size, also negative ones."""
+
+    value_changed = core.Signal(object)  # Signal(int) has 32 bit
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.set_validator(core.QRegularExpression("-?[0-9]+"))
+
+
 class FloatLineEdit(widgets.LineEdit):
     value_changed = core.Signal(float)
 

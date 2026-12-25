@@ -3,6 +3,7 @@ import re
 from typing import TYPE_CHECKING, ClassVar, cast
 
 from prettyqt import core, custom_widgets, widgets
+from prettyqt.qt import QtCore
 
 
 if TYPE_CHECKING:
@@ -11,7 +12,7 @@ if TYPE_CHECKING:
     from prettyqt import validators
 
 
-class RegexFlag(enum.IntEnum):
+class RegexFlag(enum.IntFlag):
     NOFLAG = 0
     ASCII = 256  # assume ascii "locale"
     IGNORECASE = 2  # ignore case
@@ -41,7 +42,7 @@ class RegexInput(widgets.Widget):
         verbose=re.VERBOSE,
     )
     Flags = RegexFlag
-    core.Enum(Flags)
+    QtCore.QFlag(Flags)
 
     value_changed = core.Signal(object)
 

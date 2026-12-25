@@ -1,7 +1,6 @@
 import builtins
 
 from prettyqt import core, widgets
-from prettyqt.utils import helpers
 
 
 class ListInput(widgets.LineEdit):
@@ -16,6 +15,7 @@ class ListInput(widgets.LineEdit):
         **kwargs,
     ):
         super().__init__(object_name=object_name, **kwargs)
+        self._typ = typ
         match typ:
             case builtins.int:
                 self.set_validator("int_list", allow_single=allow_single)
@@ -29,7 +29,7 @@ class ListInput(widgets.LineEdit):
     def get_value(self) -> list[float | int]:  # type: ignore[override]
         # TODO: is this best place to deal with exception?
         try:
-            return helpers.string_to_num_array(self.text())
+            return [self._typ(i) for i in self.text().split(",")]
         except ValueError:
             return []
 

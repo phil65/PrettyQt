@@ -8,8 +8,8 @@ class SizeEdit(widgets.Widget):
     def __init__(self, *args, object_name: str = "size_edit", **kwargs):
         super().__init__(*args, object_name=object_name, **kwargs)
         self.set_margin(0)
-        self.spinbox_width = widgets.SpinBox(maximum=999999)
-        self.spinbox_height = widgets.SpinBox(maximum=999999)
+        self.spinbox_width = widgets.SpinBox(minimum=-999999, maximum=999999)
+        self.spinbox_height = widgets.SpinBox(minimum=-999999, maximum=999999)
         layout = self.set_layout("horizontal", margin=0)
         layout.add(widgets.Label("width", alignment="center_right"))
         layout.add(self.spinbox_width)

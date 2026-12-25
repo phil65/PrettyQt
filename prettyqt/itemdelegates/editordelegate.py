@@ -1,12 +1,20 @@
 import enum
 import logging
 from typing import Any, cast
+import weakref
 
 from prettyqt import constants, core, gui, widgets
 from prettyqt.utils import datatypes
 
 
 logger = logging.getLogger(__name__)
+
+
+def _is_equal(a: Any, b: Any) -> bool:
+    try:
+        return type(a) is type(b) and bool(a == b)
+    except TypeError, ValueError:  # e.g. arrays: no single truth value
+        return False
 
 
 class EditorDelegate(widgets.StyledItemDelegate):
@@ -83,6 +91,10 @@ class EditorDelegate(widgets.StyledItemDelegate):
         super().__init__(*args, **kwargs)
         self._role = role
         self._validator = validator
+        # what the open editors returned right after loading
+        self._loaded: weakref.WeakKeyDictionary[widgets.QWidget, Any] = (
+            weakref.WeakKeyDictionary()
+        )
 
     def paint(
         self,
@@ -121,10 +133,7 @@ class EditorDelegate(widgets.StyledItemDelegate):
     ):
         val = self._data_for_index(index, self._role)
         logger.info("creating editor for %r...", val)
-        if isinstance(val, list):
-            widget = datatypes.get_editor_for_value_list(val, parent)
-        else:
-            widget = datatypes.get_editor_for_value(val, parent)
+        widget = datatypes.get_editor_for_value(val, parent)
         if widget is None:
             logger.warning("Could not find editor for %r (%s)", val, type(val))
             return None
@@ -141,7 +150,9 @@ class EditorDelegate(widgets.StyledItemDelegate):
         value = self._data_for_index(index, self._role)
         logger.info("setting data for %r to %r", editor, value)
         # editors are prettyqt editor widgets with get_value() / set_value()
-        cast("Any", editor).set_value(value)
+        editor_ = cast("Any", editor)
+        editor_.set_value(value)
+        self._loaded[editor] = editor_.get_value()
 
     def setModelData(
         self,
@@ -149,7 +160,10 @@ class EditorDelegate(widgets.StyledItemDelegate):
         model: core.QAbstractItemModel,
         index: core.ModelIndex,
     ):
-        if (value := cast("Any", editor).get_value()) is not None:
+        value = cast("Any", editor).get_value()
+        if editor in self._loaded and _is_equal(value, self._loaded[editor]):
+            return  # nothing entered: keep the value, the editor may show it rounded
+        if value is not None:
             logger.info("setting data for %r to %r", model, value)
             model.setData(index, value, self._role)
             # self.closeEditor.emit(editor, self.EndEditHint.NoHint)
