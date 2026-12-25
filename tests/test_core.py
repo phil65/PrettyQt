@@ -779,6 +779,36 @@ def test_threadpool():
     core.ThreadPool()
 
 
+@pytest.mark.parametrize("jobs", [1, 5])
+def test_threadpool_counts_jobs(qtbot, jobs):
+    pool = core.ThreadPool()
+    pool.setMaxThreadCount(2)
+    busy, counts = [], []
+    pool.busy_state_changed.connect(busy.append)
+    pool.job_num_updated.connect(counts.append)
+    for _ in range(jobs):
+        pool.start_worker(lambda: None)
+    qtbot.waitUntil(lambda: len(counts) >= 2 * jobs, timeout=5000)
+    assert counts == [*range(1, jobs + 1), *reversed(range(jobs))]
+    assert busy == [True, False]
+
+
+def test_threadpool_counts_failed_and_repeated_jobs(qtbot):
+    def fail():
+        raise ValueError
+
+    pool = core.ThreadPool()
+    busy, counts = [], []
+    pool.busy_state_changed.connect(busy.append)
+    pool.job_num_updated.connect(counts.append)
+    worker = core.threadpool.Worker(fail)
+    for i in (1, 2):
+        pool.start_worker(worker)
+        qtbot.waitUntil(lambda i=i: len(counts) >= 2 * i, timeout=5000)
+    assert counts == [1, 0, 1, 0]
+    assert busy == [True, False, True, False]
+
+
 def test_timeline():
     timeline = core.TimeLine()
     timeline.set_direction("backward")

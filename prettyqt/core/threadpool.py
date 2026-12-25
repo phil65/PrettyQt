@@ -3,6 +3,7 @@ import functools
 import inspect
 import logging
 from typing import Self
+import weakref
 
 from prettyqt import core
 
@@ -121,6 +122,8 @@ class ThreadPool(core.ObjectMixin, core.QThreadPool):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._active_workers: set[Worker] = set()
+        self._known_workers: weakref.WeakSet[Worker] = weakref.WeakSet()
+        self._job_count = 0  # started, end not reported yet
 
     def start_worker(
         self,
@@ -148,11 +151,13 @@ class ThreadPool(core.ObjectMixin, core.QThreadPool):
             self._active_workers.discard(runnable)
 
         _release_worker._prettyqt_skip_trace = True  # ty: ignore[missing-attribute]
-        runnable.signals.finished.connect(_release_worker)
-        runnable.signals.error.connect(_release_worker)
-        runnable.signals.finished.connect(self._on_job_ended)
-        runnable.signals.error.connect(self._on_job_ended)
-        runnable.signals.error.connect(self._on_exception)
+        if runnable not in self._known_workers:  # else connected by an earlier start
+            self._known_workers.add(runnable)
+            runnable.signals.finished.connect(_release_worker)
+            runnable.signals.error.connect(_release_worker)
+            runnable.signals.finished.connect(self._on_job_ended)
+            runnable.signals.error.connect(self._on_job_ended)
+            runnable.signals.error.connect(self._on_exception)
         if result_fn:
             runnable.signals.result.connect(result_fn)
         if finished_fn:
@@ -161,17 +166,18 @@ class ThreadPool(core.ObjectMixin, core.QThreadPool):
             runnable.signals.progress.connect(progress_fn)
         if error_fn:
             runnable.signals.error.connect(error_fn)
-        thread_count = self.activeThreadCount()
-        if thread_count == 0:
+        self._job_count += 1
+        if self._job_count == 1:
             self.busy_state_changed.emit(True)
-        self.job_num_updated.emit(thread_count + 1)  # + 1 because we didnt start yet.
+        self.job_num_updated.emit(self._job_count)
         super().start(runnable, priority)
 
     def _on_job_ended(self):
-        thread_count = self.activeThreadCount()
-        if thread_count == 1:  # this is the last job
+        # not activeThreadCount(): the job may or may not have left the pool by now
+        self._job_count -= 1
+        if self._job_count == 0:
             self.busy_state_changed.emit(False)
-        self.job_num_updated.emit(thread_count - 1)  # -1 because we didnt really end yet.
+        self.job_num_updated.emit(self._job_count)
 
     _on_job_ended._prettyqt_skip_trace = True  # ty: ignore[missing-attribute]
 
