@@ -223,6 +223,11 @@ def _get_members(obj: object) -> list[tuple[str, object]]:
     return members
 
 
+def _shown_name(name: object) -> object:
+    """The display value of a name, dict keys without a text of their own as repr."""
+    return repr(name) if name is None or name is False or name == "" else name
+
+
 class NameColumn(itemmodels.ColumnItem):
     name = "Name"
     doc = "The name of the object."
@@ -230,7 +235,7 @@ class NameColumn(itemmodels.ColumnItem):
     def get_data(self, item, role: constants.ItemDataRole = constants.DISPLAY_ROLE):
         match role:
             case constants.DISPLAY_ROLE:
-                return item.obj_name or "<root>"
+                return _shown_name(item.obj_name) if item.obj_path else "<root>"
             case constants.FOREGROUND_ROLE:
                 return gui.QColor("green") if callable(item.obj) else None
             case constants.FONT_ROLE:

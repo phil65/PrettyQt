@@ -328,6 +328,14 @@ def test_pythonobjecttreemodel_refresh(qapp):
     assert [model.index(i, 0).data() for i in range(2)] == ["a", "zz"]
 
 
+def test_pythonobjecttreemodel_falsy_dict_keys(qapp):
+    obj = {0: "zero", "": "empty", None: "none", "a": 1}
+    model = itemmodels.PythonObjectTreeModel(obj)
+    assert [model.index(i, 0).data() for i in range(4)] == [0, "''", "None", "a"]
+    model = itemmodels.PythonObjectTreeModel({False: 1, 1: 2})
+    assert [model.index(i, 0).data() for i in range(2)] == ["False", 1]
+
+
 def test_astmodel_rename_variable(qapp):
     model = itemmodels.AstModel("def f(x):\n    return x + 1\n")
     model.rename_variable("x", "y")
