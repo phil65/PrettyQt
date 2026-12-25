@@ -14,6 +14,8 @@ else:
 
 logger = logging.getLogger(__name__)
 
+LOCK_TIMEOUT = 5000  # ms
+
 
 class SingleApplicationMixin(_SingleApplicationBase):
     message_received = core.Signal(str)
@@ -24,12 +26,22 @@ class SingleApplicationMixin(_SingleApplicationBase):
         self.app_id = type(self).__name__ + self.applicationName()
         self._activate_on_message = True
 
+        # one entry per connected instance
+        self._in_streams: dict[QtNetwork.QLocalSocket, core.TextStream] = {}
+        # One start at a time: another instance may be about to listen. The lock of a
+        # crashed one does not count, without write access it goes on without a lock.
+        lock = core.LockFile(f"{core.QDir.tempPath()}/{self.app_id}.lock")
+        lock.tryLock(LOCK_TIMEOUT)
+        try:
+            self._connect_or_listen()
+        finally:
+            lock.unlock()
+
+    def _connect_or_listen(self):
         # Is there another instance running?
         out_socket = network.LocalSocket()
         out_socket.connect_to_server(self.app_id)
         self._is_running = out_socket.waitForConnected()
-        # one entry per connected instance
-        self._in_streams: dict[QtNetwork.QLocalSocket, core.TextStream] = {}
         if not self._is_running:
             self._out_socket = None
             self._out_stream = None

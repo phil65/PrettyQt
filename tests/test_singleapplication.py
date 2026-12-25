@@ -1,6 +1,8 @@
 """Tests for SingleApplicationMixin, on a plain QObject (one application only)."""
 
+import pathlib
 import socket
+import subprocess
 import sys
 import uuid
 
@@ -73,3 +75,58 @@ def test_messages_of_several_instances(qtbot, name):
     _send(others[-1], "last")
     qtbot.waitUntil(lambda: messages[4:] == ["last"], timeout=5000)
     assert len(first._in_streams) == 3  # noqa: PLR2004
+
+
+# Between "nobody answers" and listening, it waits for the other one to get there, too.
+SCRIPT = """
+import pathlib, sys, time
+from prettyqt import core, network
+from prettyqt.utils.singleapplication import SingleApplicationMixin
+
+folder, name, role, other = sys.argv[1:]
+
+class Socket(network.LocalSocket):
+    def waitForConnected(self, *args):
+        if connected := super().waitForConnected(*args):
+            return connected
+        pathlib.Path(folder, role).touch()
+        end = time.monotonic() + 1
+        while time.monotonic() < end and not pathlib.Path(folder, other).exists():
+            time.sleep(0.01)
+        return connected
+
+network.LocalSocket = Socket
+
+class App(SingleApplicationMixin, core.CoreApplication):
+    def applicationName(self):
+        return name
+
+while not pathlib.Path(folder, "go").exists():
+    time.sleep(0.01)
+app = App([])
+print("second" if app.is_running() else "first", flush=True)
+sys.stdin.read()
+"""
+
+
+def test_two_starts_at_the_same_moment(tmp_path, name):
+    """Only one of them is the first instance, it does not lose its name."""
+    cmd = [sys.executable, "-c", SCRIPT, str(tmp_path), name]
+    processes = [
+        subprocess.Popen(
+            [*cmd, *roles],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            cwd=pathlib.Path(__file__).parents[1],
+        )
+        for roles in (("a", "b"), ("b", "a"))
+    ]
+    try:
+        (tmp_path / "go").touch()
+        # the pipes stay open meanwhile: the first one must not quit before the second
+        lines = [process.stdout.readline().strip() for process in processes]
+    finally:
+        for process in processes:
+            process.communicate("", timeout=30)
+    assert sorted(lines) == ["first", "second"]
