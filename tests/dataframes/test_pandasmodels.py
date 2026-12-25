@@ -146,6 +146,19 @@ def test_indexlistmodel_remove_rows(multi_df):
     assert list(model.df.columns) == ["x", "y"]
 
 
+@pytest.mark.parametrize("levels", [1, 2])
+def test_indexlistmodel_remove_all_rows(multi_df, levels):
+    """The new default index is a row as well, proxies must show it."""
+    df = multi_df if levels == 2 else multi_df.droplevel(1)
+    model = pandasmodels.PandasIndexListModel(df)
+    proxy = core.QSortFilterProxyModel()
+    proxy.setSourceModel(model)
+    assert proxy.rowCount() == levels
+    assert model.removeRows(0, levels)
+    assert model.rowCount() == proxy.rowCount() == 1
+    assert isinstance(model.df.index, pd.RangeIndex)
+
+
 # --- PandasCategoryListModel ---
 
 

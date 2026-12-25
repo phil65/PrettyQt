@@ -251,10 +251,15 @@ class PandasIndexListModel(
         """Remove index levels (the rows of this model) from the DataFrame."""
         if self.df is None or count <= 0 or row < 0 or row + count > self.rowCount():
             return False
-        with self.remove_rows(row, row + count - 1, parent):
-            # drop=True discards the level values instead of moving them into columns.
-            # Removing every level leaves a fresh RangeIndex.
-            self.df = self.df.reset_index(level=list(range(row, row + count)), drop=True)
+        # drop=True discards the level values instead of moving them into columns.
+        new = self.df.reset_index(level=list(range(row, row + count)), drop=True)
+        if count == self.rowCount():
+            # Removing every level leaves a fresh RangeIndex: there still is a row.
+            with self.reset_model():
+                self.df = new
+        else:
+            with self.remove_rows(row, row + count - 1, parent):
+                self.df = new
         return True
 
     def flags(self, index: IndexLike) -> constants.ItemFlag:
