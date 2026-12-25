@@ -203,9 +203,15 @@ class LogTextEdit(widgets.PlainTextEdit):
         new_logger = logging.getLogger()
         # self.handler = signallogger.LineSignalLogger()
         # self.handler.log_line.connect(self.append_text)
-        self.handler = signallogger.SignalLogger()
+        self.handler = handler = signallogger.SignalLogger()
         self.handler.signals.log_record.connect(self.append_record)
-        core.CoreApplication.call_on_exit(lambda: new_logger.removeHandler(self.handler))
+
+        def detach(*_args):
+            new_logger.removeHandler(handler)
+
+        # no reference to self here: the closure outlives the widget
+        core.CoreApplication.call_on_exit(detach)
+        self.destroyed.connect(detach)
         self.handler.setLevel(logging.INFO)
         new_logger.addHandler(self.handler)
         fmt = logging.Formatter("%(asctime)s  %(levelname)s  %(message)s")

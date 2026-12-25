@@ -1,7 +1,9 @@
 """Tests for `prettyqt` package."""
 
+import gc
 import logging
 import re
+import weakref
 
 import pytest
 
@@ -465,6 +467,19 @@ def test_labeledslider(qtbot, qttester):
     qttester.send_mousemove(slider.sl, core.PointF(20, 20))
     slider.repaint()
     slider.hide()
+
+
+def test_logtextedit_is_freed(qapp):
+    """The root logger and the exit handler must not keep it alive."""
+    handlers = list(logging.getLogger().handlers)
+    textedit = custom_widgets.LogTextEdit()
+    ref = weakref.ref(textedit)
+    textedit.deleteLater()
+    core.QCoreApplication.sendPostedEvents(None, core.QEvent.Type.DeferredDelete)
+    assert logging.getLogger().handlers == handlers
+    del textedit
+    gc.collect()
+    assert ref() is None
 
 
 def test_logtextedit(qtbot):
