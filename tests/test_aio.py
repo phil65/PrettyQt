@@ -78,6 +78,91 @@ def test_signal_hook_arg_trimming_and_disconnect(qapp):
     assert not manager.active
 
 
+def test_signal_hook_disconnect_after_unregister(qapp):
+    """Slots connected while a hook was active can be disconnected later."""
+    manager = signalhooks.get_hook_manager()
+    manager._wrapped.clear()  # connections of other tests
+    manager._restore_disconnect()
+    original = core.SignalInstance.disconnect
+    received = []
+
+    def slot(value):
+        received.append(value)
+
+    def other_slot(value):
+        received.append(-value)
+
+    emitter = _Emitter()
+    for connected in (slot, other_slot):
+        hook = _CountingHook()
+        manager.register(hook)
+        emitter.value_changed.connect(connected)
+        manager.unregister(hook)
+    emitter.value_changed.emit(1)
+    assert sorted(received) == [-1, 1]
+    emitter.value_changed.disconnect(slot)
+    emitter.value_changed.emit(2)
+    assert sorted(received) == [-2, -1, 1]
+    emitter.value_changed.disconnect(other_slot)
+    emitter.value_changed.emit(3)
+    assert sorted(received) == [-2, -1, 1]
+    # nothing left to disconnect: not patched any more
+    assert core.SignalInstance.disconnect is original
+
+
+def test_signal_hook_disconnect_with_an_outdated_entry(qapp):
+    """A wrapped slot which is not connected must not get in the way.
+
+    The entries of a deleted sender can match a new one at the same memory address.
+    """
+    wrapped = []
+
+    class KeepingHook(_CountingHook):
+        def wrap_slot(self, signal_info, slot):
+            wrapped.append(super().wrap_slot(signal_info, slot))
+            return wrapped[-1]
+
+    manager = signalhooks.get_hook_manager()
+    hook = KeepingHook()
+    received = []
+
+    def slot(value):
+        received.append(value)
+
+    emitter = _Emitter()
+    manager.register(hook)
+    connection = emitter.value_changed.connect(slot)
+    manager.unregister(hook)
+    core.QObject.disconnect(connection)  # the entry stays, the hook keeps the wrapper
+    emitter.value_changed.connect(slot)
+    emitter.value_changed.emit(1)
+    emitter.value_changed.disconnect(slot)
+    emitter.value_changed.emit(2)
+    assert received == [1]
+
+
+def test_signal_hook_slot_with_type_checking_annotation(qapp):
+    """Connecting must not evaluate the annotations of the slot."""
+
+    def slot(value: OnlyImportedForTypeChecking) -> None:  # noqa: F821  # ty: ignore
+        received.append(value)
+
+    received = []
+    manager = signalhooks.get_hook_manager()
+    hook = _CountingHook()
+    manager.register(hook)
+    try:
+        emitter = _Emitter()
+        emitter.value_changed.connect(slot)
+        emitter.pair_changed.connect(slot)
+        emitter.value_changed.emit(42)
+        emitter.pair_changed.emit("a", 1)
+    finally:
+        manager.unregister(hook)
+    assert received == [42, "a"]
+    assert len(hook.calls) == 2  # noqa: PLR2004
+
+
 def test_signal_hook_bound_method_disconnect_and_gc(qapp):
     manager = signalhooks.get_hook_manager()
     hook = _CountingHook()
