@@ -205,14 +205,11 @@ class SimpleDataFrameViewer(SortableViewerMixin, widgets.TableView):
             min(ix.column() for ix in indexes), max(ix.column() for ix in indexes) + 1
         )
         chunks = model.fetch_window(min(rows), max(rows) + 1, cols)
-        lines = [
-            "\t".join(
-                "" if chunk.values[i] is None else str(chunk.values[i])
-                for chunk in chunks
-            )
+        cells = (
+            ["" if chunk.values[i] is None else str(chunk.values[i]) for chunk in chunks]
             for i in range(max(rows) + 1 - min(rows))
-        ]
-        gui.GuiApplication.clipboard().setText("\n".join(lines))
+        )
+        gui.GuiApplication.clipboard().setText(helpers.to_clipboard_text(cells))
 
     def paste(self):
         """Paste tab-separated clipboard text, starting at the current cell."""
@@ -222,8 +219,8 @@ class SimpleDataFrameViewer(SortableViewerMixin, widgets.TableView):
             return
         current = self.currentIndex()
         top, left = (current.row(), current.column()) if current.isValid() else (0, 0)
-        for i, line in enumerate(text.splitlines()):
-            for j, cell in enumerate(line.split("\t")):
+        for i, row in enumerate(helpers.from_clipboard_text(text)):
+            for j, cell in enumerate(row):
                 index = model.index(top + i, left + j)
                 if index.isValid():
                     model.setData(index, helpers.infer_type(cell), constants.EDIT_ROLE)

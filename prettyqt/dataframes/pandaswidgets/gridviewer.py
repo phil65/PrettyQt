@@ -17,6 +17,7 @@ from prettyqt.dataframes.pandaswidgets.dataframeviewer import (
     DataTableView,
     _pd_axis,
     axis_spans,
+    sync_sections,
 )
 from prettyqt.dataframes.pandaswidgets.sortcontroller import (
     SortableViewerMixin,
@@ -31,7 +32,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-SelectionFlag = core.ItemSelectionModel.SelectionFlag
 # Distance (px) from a header cell edge that starts a drag-resize.
 EDGE_TOLERANCE = 4
 # Vertical padding of a column header row (a bit taller than data rows).
@@ -546,12 +546,8 @@ class GridDataFrameViewer(SortableViewerMixin, widgets.Widget):
             return
         self._syncing_selection = True
         try:
-            self.table_header.selectionModel().select(
-                selected, SelectionFlag.Columns | SelectionFlag.ClearAndSelect
-            )
-            self.table_index.selectionModel().select(
-                selected, SelectionFlag.Rows | SelectionFlag.ClearAndSelect
-            )
+            sync_sections(self.table_data, self.table_header, constants.HORIZONTAL)
+            sync_sections(self.table_data, self.table_index, constants.VERTICAL)
         finally:
             self._syncing_selection = False
 
@@ -560,9 +556,7 @@ class GridDataFrameViewer(SortableViewerMixin, widgets.Widget):
             return
         self._syncing_selection = True
         try:
-            self.table_data.selectionModel().select(
-                selected, SelectionFlag.Columns | SelectionFlag.ClearAndSelect
-            )
+            sync_sections(self.table_header, self.table_data, constants.HORIZONTAL)
             self.table_index.selectionModel().clear()
         finally:
             self._syncing_selection = False
@@ -572,9 +566,7 @@ class GridDataFrameViewer(SortableViewerMixin, widgets.Widget):
             return
         self._syncing_selection = True
         try:
-            self.table_data.selectionModel().select(
-                selected, SelectionFlag.Rows | SelectionFlag.ClearAndSelect
-            )
+            sync_sections(self.table_index, self.table_data, constants.VERTICAL)
             self.table_header.selectionModel().clear()
         finally:
             self._syncing_selection = False

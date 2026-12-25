@@ -1,5 +1,6 @@
+import bisect
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 import weakref
 
 import numpy as np
@@ -18,6 +19,8 @@ from prettyqt.dataframes.utils.qttypes import source_model
 
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from prettyqt.dataframes.pandasmodels.dataframemodel import SortMode
 
 
@@ -30,6 +33,78 @@ MAX_ROW_HEIGHT = 100
 MAX_SPAN_COUNT = 20_000
 # Narrowest width (px) a column can be dragged to in the index header.
 MIN_SECTION_RESIZE = 10
+
+
+def merge_spans(spans: Iterable[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Sort (first, last) spans and join the ones which overlap or touch."""
+    merged: list[tuple[int, int]] = []
+    for first, last in sorted(spans):
+        if merged and first <= merged[-1][1] + 1:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], last))
+        else:
+            merged.append((first, last))
+    return merged
+
+
+def selected_ranges(view: widgets.QAbstractItemView) -> list[core.QItemSelectionRange]:
+    selection = view.selectionModel().selection()
+    return list(cast("Iterable[core.QItemSelectionRange]", selection))
+
+
+def _complete_sections(
+    view: widgets.QAbstractItemView, horizontal: bool
+) -> list[tuple[int, int]] | None:
+    """Spans of the selected columns / rows, None if not all of their cells are."""
+    ranges = selected_ranges(view)
+    model = view.model()
+    if horizontal:
+        end = model.rowCount() - 1
+        if any(r.top() > 0 or r.bottom() < end for r in ranges):
+            return None
+        return [(r.left(), r.right()) for r in ranges]
+    end = model.columnCount() - 1
+    if any(r.left() > 0 or r.right() < end for r in ranges):
+        return None
+    return [(r.top(), r.bottom()) for r in ranges]
+
+
+def sync_sections(
+    source: widgets.QAbstractItemView,
+    target: widgets.QAbstractItemView,
+    orientation: constants.Orientation,
+    min_level: int = 0,
+):
+    """Select the columns (horizontal) or rows of the source's selection in the target.
+
+    Arguments:
+        source: The view whose complete selection is used
+        target: The view whose selection is replaced
+        orientation: Whether to select complete columns or rows
+        min_level: Ignore selected cells of a header above this level
+    """
+    horizontal = orientation == constants.HORIZONTAL
+    ranges = selected_ranges(source)
+    if horizontal:
+        spans = [(r.left(), r.right()) for r in ranges if r.bottom() >= min_level]
+    else:
+        spans = [(r.top(), r.bottom()) for r in ranges if r.right() >= min_level]
+    spans = merge_spans(spans)
+    mode = SelectionFlag.ClearAndSelect
+    selected = _complete_sections(target, horizontal)
+    if selected is not None and merge_spans([*selected, *spans]) == spans:
+        # Nothing to deselect: only add the new ones, there can be many others.
+        mode = SelectionFlag.Select
+        spans = sorted(set(spans).difference(merge_spans(selected)))
+        if not spans:
+            return
+    model = target.model()
+    selection = core.ItemSelection()
+    for first, last in spans:
+        top_left = model.index(0, first) if horizontal else model.index(first, 0)
+        bottom_right = model.index(0, last) if horizontal else model.index(last, 0)
+        selection.select(top_left, bottom_right)
+    flag = SelectionFlag.Columns if horizontal else SelectionFlag.Rows
+    target.selectionModel().select(selection, flag | mode)
 
 
 def _pd_axis(df: Any, horizontal: bool) -> pd.Index | None:
@@ -135,14 +210,11 @@ class DataTableView(widgets.TableView):
             min(ix.column() for ix in indexes), max(ix.column() for ix in indexes) + 1
         )
         chunks = model.fetch_window(min(rows), max(rows) + 1, cols)
-        lines = [
-            "\t".join(
-                "" if chunk.values[i] is None else str(chunk.values[i])
-                for chunk in chunks
-            )
+        cells = (
+            ["" if chunk.values[i] is None else str(chunk.values[i]) for chunk in chunks]
             for i in range(max(rows) + 1 - min(rows))
-        ]
-        gui.GuiApplication.clipboard().setText("\n".join(lines))
+        )
+        gui.GuiApplication.clipboard().setText(helpers.to_clipboard_text(cells))
 
     def paste(self):
         """Paste tab-separated clipboard text, starting at the current cell."""
@@ -152,8 +224,8 @@ class DataTableView(widgets.TableView):
             return
         current = self.currentIndex()
         top, left = (current.row(), current.column()) if current.isValid() else (0, 0)
-        for i, line in enumerate(text.splitlines()):
-            for j, cell in enumerate(line.split("\t")):
+        for i, row in enumerate(helpers.from_clipboard_text(text)):
+            for j, cell in enumerate(row):
                 index = model.index(top + i, left + j)
                 if index.isValid():  # clip to the frame
                     model.setData(index, helpers.infer_type(cell), constants.EDIT_ROLE)
@@ -470,23 +542,15 @@ class DataFrameViewer(SortableViewerMixin, widgets.Widget):
     def on_column_selection_changed(self, selected, deselected):
         if not self.table_columns.hasFocus():
             return
-        higher_levels = self.table_columns.get_higher_levels()
-        # Set selection mode so selecting one row or column at a time
-        # adds to selection each time
-        selected.merge(higher_levels, SelectionFlag.Deselect)
-        # Select the cells in the data view
-        self.table_data.selectionModel().select(
-            selected, SelectionFlag.Columns | SelectionFlag.ClearAndSelect
-        )
+        # Only the lowest level of the header affects the data table
+        leaf = _nlevels(self.df, horizontal=True) - 1
+        sync_sections(self.table_columns, self.table_data, constants.HORIZONTAL, leaf)
 
     def on_index_selection_changed(self, selected, deselected):
         if not self.table_index.hasFocus():
             return
-        higher_levels = self.table_index.get_higher_levels()
-        selected.merge(higher_levels, SelectionFlag.Deselect)
-        self.table_data.selectionModel().select(
-            selected, SelectionFlag.Rows | SelectionFlag.ClearAndSelect
-        )
+        leaf = _nlevels(self.df, horizontal=False) - 1
+        sync_sections(self.table_index, self.table_data, constants.VERTICAL, leaf)
 
     def _on_selection_changed(self, selected, deselected):
         """Runs when cells are selected in the main table.
@@ -501,14 +565,10 @@ class DataFrameViewer(SortableViewerMixin, widgets.Widget):
         # and cause and infinite loop
 
         if not self.table_columns.hasFocus():
-            self.table_columns.selectionModel().select(
-                selected, SelectionFlag.Columns | SelectionFlag.ClearAndSelect
-            )
+            sync_sections(self.table_data, self.table_columns, constants.HORIZONTAL)
 
         if not self.table_index.hasFocus():
-            self.table_index.selectionModel().select(
-                selected, SelectionFlag.Rows | SelectionFlag.ClearAndSelect
-            )
+            sync_sections(self.table_data, self.table_index, constants.VERTICAL)
 
     def auto_size_column(self, column_index: int):
         """Set the size of column at column_index to fit its contents."""
@@ -600,6 +660,9 @@ class HeaderView(custom_widgets.OrientedTableView):
         self._header_is_resizing: int | None = None
         self.resize_start_pos = 0
         self.initial_header_size = 0
+        # level: first and last sections of the merged cells, in order
+        self._level_spans: dict[int, tuple[list[int], list[int]]] = {}
+        self._selecting_levels = False
 
         # Handled by self.eventFilter()
         self.setMouseTracking(True)
@@ -665,6 +728,7 @@ class HeaderView(custom_widgets.OrientedTableView):
     def refresh(self, set_spans: bool = True):
         """Rebuild spans and sizes after the frame changed."""
         self.clearSpans()  # spans of a previous frame
+        self._level_spans = {}
         if set_spans and self.header_model().df is not None:
             self.set_spans()
         self.init_size()
@@ -694,22 +758,41 @@ class HeaderView(custom_widgets.OrientedTableView):
     def selectionChanged(self, selected, deselected):
         super().selectionChanged(selected, deselected)  # repaints the selection
         df = self.header_model().df
-        if df is None:
+        if df is None or self._selecting_levels:
             return
-        if self.is_horizontal():
-            if _nlevels(df, horizontal=True) == 1:
-                return
-            for ix in self.selectedIndexes():
-                for row in range(ix.row()):
-                    ix2 = self.model().index(row, ix.column())
-                    self.setSelection(self.visualRect(ix2), SelectionFlag.Select)
-        else:
-            if _nlevels(df, horizontal=False) == 1:
-                return
-            for ix in self.selectedIndexes():
-                for col in range(ix.column()):
-                    ix2 = self.model().index(ix.row(), col)
-                    self.setSelection(self.visualRect(ix2), SelectionFlag.Select)
+        horizontal = self.is_horizontal()
+        levels = _nlevels(df, horizontal)
+        if levels == 1:
+            return
+        above: list[list[tuple[int, int]]] = [[] for _ in range(levels - 1)]
+        for r in selected_ranges(self):
+            lowest = r.bottom() if horizontal else r.right()
+            first, last = (r.left(), r.right()) if horizontal else (r.top(), r.bottom())
+            for level in range(min(lowest, levels - 1)):
+                above[level].append(self._widen_to_spans(level, first, last))
+        model = self.model()
+        selection = core.ItemSelection()
+        for level, sections in enumerate(above):
+            for section in merge_spans(sections):
+                start, end = (
+                    model.index(level, i) if horizontal else model.index(i, level)
+                    for i in section
+                )
+                selection.select(start, end)
+        self._selecting_levels = True
+        try:
+            self.selectionModel().select(selection, SelectionFlag.Select)
+        finally:
+            self._selecting_levels = False
+
+    def _widen_to_spans(self, level: int, first: int, last: int) -> tuple[int, int]:
+        """Include the merged cells at both ends: Qt paints one as its first section."""
+        starts, ends = self._level_spans.get(level, ([], []))
+        if (i := bisect.bisect_right(starts, first) - 1) >= 0 and ends[i] >= first:
+            first = starts[i]
+        if (i := bisect.bisect_right(starts, last) - 1) >= 0:
+            last = max(last, ends[i])
+        return first, last
 
     def init_size(self):
         """Fit the index level columns (bounded row sample: O(1) in the length).
@@ -732,6 +815,9 @@ class HeaderView(custom_widgets.OrientedTableView):
         df = self.header_model().df
         for level, start, length in axis_spans(df, self.is_horizontal()):
             self.set_section_span(level, start, length)
+            starts, ends = self._level_spans.setdefault(level, ([], []))
+            starts.append(start)
+            ends.append(start + length - 1)
 
     def eventFilter(self, source: core.QObject, event: core.QEvent):
         if not isinstance(event, gui.QMouseEvent):
