@@ -16,6 +16,7 @@ from prettyqt.custom_widgets.chat import (
     ComrakRenderer,
     QtMarkdownRenderer,
     RenderTheme,
+    literaltext,
     mermaid,
 )
 from prettyqt.custom_widgets.chat.chatwidget import DEMO_ANSWER, ChatDemo
@@ -1024,3 +1025,171 @@ def test_local_images_are_links(qtbot, tmp_path, renderer):
         for y in range(0, shot.height(), 5)
     }
     assert "#ff0000" not in colors
+
+
+# --- texts from outside are shown as they are ---------------------------------------
+
+HIDING_TEXTS = [
+    "Runs ls <title> && rm -rf ~/work",
+    "Runs ls <!-- && rm -rf ~/work -->",
+    "deletes <workdir>. This cannot be undone.",
+    "Runs ls <span style='color: white'>&& rm -rf ~/work</span>",
+    "[//]: # (rm -rf ~/work)",
+    "[ls](https://example.com/rm-rf)",
+    "List<T> &amp; &lt;b&gt;",
+]
+OPTIONS = [("allow", "Allow", "allow_once"), ("reject", "Reject", "reject_once")]
+
+
+def shown_text(label: QtWidgets.QLabel) -> str:
+    """The text a plain text label shows, without the places added for wrapping."""
+    assert label.textFormat() == QtCore.Qt.TextFormat.PlainText
+    return label.text().replace("\u200b", "")
+
+
+@pytest.mark.parametrize("text", HIDING_TEXTS)
+def test_permission_shows_everything(qtbot, text):
+    view = make_view(qtbot)
+    card = view.get_widget(
+        view.add_permission_request(text, [("a", text, "allow_once")], description=text)
+    )
+    assert card.text_label.toPlainText() == text
+    assert shown_text(card.title_label) == text
+    assert card.buttons[0].text().replace("&&", "&").replace("\n", " ") == text
+    card.select("a")
+    assert shown_text(card.note_label) == f"✓ {text}"
+    assert card.get_text() == card.get_title() == text
+    assert card.get_note() == f"✓ {text}"
+
+
+@pytest.mark.parametrize(
+    ("char", "code"),
+    [
+        ("\u202e", "<U+202E>"),  # right-to-left override
+        ("\u2066", "<U+2066>"),  # isolate
+        ("\u200b", "<U+200B>"),  # zero width space
+        ("\u00ad", "<U+00AD>"),  # soft hyphen
+        ("\u3164", "<U+3164>"),  # Hangul filler, a letter without a glyph
+        ("\ufe0f", "<U+FE0F>"),  # variation selector without an emoji
+        ("\U000e0041", "<U+E0041>"),  # tag character
+        ("\u00a0", "<U+00A0>"),
+        ("\u2028", "<U+2028>"),
+        ("\x1b", "<U+001B>"),
+        ("\r", "<U+000D>"),
+    ],
+)
+def test_permission_shows_invisible_characters(qtbot, char, code):
+    view = make_view(qtbot)
+    text = f"rm a{char}b"
+    card = view.get_widget(
+        view.add_permission_request(text, [("a", text, "allow_once")], description=text)
+    )
+    shown = f"rm a{code}b"
+    assert card.text_label.toPlainText() == shown
+    assert shown_text(card.title_label) == shown
+    assert card.buttons[0].text() == shown
+    assert card.get_text() == text
+    assert card.get_title() == text
+
+
+@pytest.mark.parametrize(
+    "text", ["a\n\tb c", "👩\u200d💻 ✔\ufe0f ❤\ufe0f\u200d🔥", "Größe → 5 €"]
+)
+def test_visible_characters_stay(text):
+    assert literaltext.reveal_invisible(text) == text
+
+
+def test_reveal_invisible_line_breaks():
+    assert literaltext.reveal_invisible("a\r\nb") == "a\nb"
+    assert literaltext.reveal_invisible("a\nb", one_line=True) == "a<U+000A>b"
+    joiners = "\u200d" * 3
+    assert literaltext.reveal_invisible(f"💻{joiners}💻") == f"💻{'<U+200D>' * 3}💻"
+
+
+def test_permission_long_words_wrap(qtbot):
+    view = make_view(qtbot, width=300, height=900)
+    word = "x" * 300
+    card = view.get_widget(
+        view.add_permission_request(
+            word, [("a", word, "allow_once"), *OPTIONS], description=word
+        )
+    )
+    view.flush()
+    label = card.title_label
+    assert label.minimumSizeHint().width() <= label.width()
+    line = label.fontMetrics().height()
+    assert label.height() >= 5 * line
+    assert card.text_label.document().idealWidth() <= card.text_label.width()
+    assert all(b.sizeHint().width() <= b.width() for b in card.buttons)
+    assert all(card.rect().contains(b.geometry()) for b in card.buttons)
+
+
+def test_button_shows_ampersand(qtbot):
+    view = make_view(qtbot)
+    request = view.add_permission_request("Run?", [("a", "Allow a&b", "allow_once")])
+    assert view.get_widget(request).buttons[0].text() == "Allow a&&b"
+
+
+@pytest.mark.parametrize("text", HIDING_TEXTS)
+def test_labels_are_plain_text(qtbot, text):
+    view = make_view(qtbot, width=1200)
+    tool = view.get_widget(view.add_tool_call(text, status=text))
+    view.flush()
+    assert shown_text(tool.title_label) == text
+    assert tool.status_label.textFormat() == QtCore.Qt.TextFormat.PlainText
+    message = view.get_widget(view.add_message("assistant", "x", name=text))
+    assert shown_text(message.name_label) == text
+    plan = view.get_widget(view.set_plan([text], title=text))
+    assert shown_text(plan.title_label) == text
+    card = ChatCard("", "x")
+    view.add_card(card)
+    card.set_note(text)
+    assert shown_text(card.note_label) == text
+
+
+def test_tooltips_are_plain_text(qtbot):
+    text = "<img src='file:///x.png'>" + "a" * 40
+    view = make_view(qtbot)
+    tool = view.get_widget(view.add_tool_call(text, locations=[text]))
+    message = view.get_widget(view.add_message("assistant", "x"))
+    chip = message.add_resource_link(text, "a&b")
+    assert chip.text() == "a&&b"
+    for widget in (tool.title_label, tool.locations_label, chip):
+        assert "<img" not in widget.toolTip()
+        assert "&lt;img src=" in widget.toolTip()
+    assert literaltext.tooltip_text("a & b") == "a & b"
+    chat_widget = ChatWidget()
+    qtbot.addWidget(chat_widget)
+    chat_widget.set_suggestions([text])
+    assert chat_widget.get_suggestions() == [text]
+
+
+def test_tool_call_input_shows_invisible_characters(qtbot):
+    view = make_view(qtbot)
+    tool = view.get_widget(view.add_tool_call("Edit", input="ls \u202e rm"))
+    tool.set_diff("+a\u200bb")
+    assert tool.input_text.toPlainText() == "ls <U+202E> rm"
+    assert tool.diff_text.toPlainText() == "+a<U+200B>b"
+    assert (tool.get_input(), tool.get_diff()) == ("ls \u202e rm", "+a\u200bb")
+
+
+@pytest.mark.parametrize("renderer", [ComrakRenderer, QtMarkdownRenderer])
+def test_card_markdown_shows_html_as_text(qtbot, renderer):
+    view = make_view(qtbot, renderer=renderer())
+    card = ChatCard("Apply?", "Drops **3** List<T> rows\u202e. <!-- not this -->\n\nlast")
+    view.add_card(card)
+    shown = card.text_label.toPlainText().split("\n")
+    assert [line.strip() for line in shown] == [
+        "Drops 3 List<T> rows<U+202E>. <!-- not this -->",
+        "last",
+    ]
+
+
+def test_card_link_activated_once(qtbot):
+    view = make_view(qtbot)
+    links = []
+    view.link_activated.connect(links.append)
+    card = ChatCard("Apply?", "[x](https://qt.io)")
+    view.add_card(card)
+    card.text_label.anchorClicked.emit(QtCore.QUrl("https://qt.io"))
+    assert links == ["https://qt.io"]

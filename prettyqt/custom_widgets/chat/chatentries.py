@@ -18,6 +18,12 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from prettyqt import core, iconprovider
 from prettyqt.custom_widgets.chat import mermaid
+from prettyqt.custom_widgets.chat.literaltext import (
+    button_text,
+    label_text,
+    reveal_invisible,
+    tooltip_text,
+)
 from prettyqt.custom_widgets.chat.markdownrenderer import (
     COPY_SCHEME,
     COPY_TEXT,
@@ -127,17 +133,19 @@ def _tool_button(
 
 
 class ElidingLabel(QtWidgets.QLabel):
-    """A one-line label which elides its text (full text in the tooltip)."""
+    """A one-line label which elides its (plain) text (full text in the tooltip)."""
 
     def __init__(self, text: str = "", parent: QtWidgets.QWidget | None = None):
         super().__init__(parent)
         self._full_text = ""
+        self.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         self.setSizePolicy(SP.Ignored, SP.Preferred)
         self.set_full_text(text)
 
     def set_full_text(self, text: str):
         self._full_text = " ".join(text.split())
-        self.setToolTip(self._full_text if len(self._full_text) > 40 else "")  # noqa: PLR2004
+        is_long = len(self._full_text) > 40  # noqa: PLR2004
+        self.setToolTip(tooltip_text(self._full_text) if is_long else "")
         self._elide()
 
     def get_full_text(self) -> str:
@@ -146,7 +154,8 @@ class ElidingLabel(QtWidgets.QLabel):
     def _elide(self):
         metrics = self.fontMetrics()
         mode = QtCore.Qt.TextElideMode.ElideRight
-        self.setText(metrics.elidedText(self._full_text, mode, max(self.width(), 10)))
+        text = reveal_invisible(self._full_text)
+        self.setText(metrics.elidedText(text, mode, max(self.width(), 10)))
 
     def minimumSizeHint(self) -> QtCore.QSize:
         return QtCore.QSize(10, super().minimumSizeHint().height())
@@ -560,6 +569,7 @@ class ChatMessageWidget(ChatEntry):
         header.setSpacing(4)
         self.name_label = QtWidgets.QLabel(self)
         self.name_label.setObjectName("chat_message_name")
+        self.name_label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         font = small_font(self.font())
         font.setBold(True)
         self.name_label.setFont(font)
@@ -588,7 +598,7 @@ class ChatMessageWidget(ChatEntry):
             self.browser.set_message_text(text)
 
     def retranslate(self):
-        self.name_label.setText(self._name or self._tr(DEFAULT_ROLE_NAMES[self.role]))
+        self.name_label.setText(self._name_text())
         self.copy_button.setToolTip(self._tr(COPY_MESSAGE_TEXT))
         self.browser.retranslate()
 
@@ -623,7 +633,7 @@ class ChatMessageWidget(ChatEntry):
                 QtCore.Qt.TransformationMode.SmoothTransformation,
             )
         label.setPixmap(pixmap)
-        label.setToolTip(name or f"{image.width()} x {image.height()}")
+        label.setToolTip(tooltip_text(name or f"{image.width()} x {image.height()}"))
         area_layout = area.layout()
         assert area_layout is not None
         area_layout.addWidget(label)
@@ -645,8 +655,8 @@ class ChatMessageWidget(ChatEntry):
         area = self._attachment_area()
         chip = QtWidgets.QToolButton(area)
         chip.setObjectName(f"chat_message_link_{len(self.attachments)}")
-        chip.setText(name or uri.rstrip("/").rsplit("/", 1)[-1] or uri)
-        chip.setToolTip(f"{description}\n{uri}".strip())
+        chip.setText(button_text(name or uri.rstrip("/").rsplit("/", 1)[-1] or uri))
+        chip.setToolTip(tooltip_text(f"{description}\n{uri}".strip()))
         chip.setIcon(
             iconprovider.get_icon(icon or "mdi.file-document-outline", as_qicon=True)
         )
@@ -667,10 +677,13 @@ class ChatMessageWidget(ChatEntry):
     def set_name(self, name: str):
         """Set the name shown above the text ("": the role's name)."""
         self._name = name
-        self.name_label.setText(name or self._tr(DEFAULT_ROLE_NAMES[self.role]))
+        self.name_label.setText(self._name_text())
+
+    def _name_text(self) -> str:
+        return label_text(self.get_name())
 
     def get_name(self) -> str:
-        return self.name_label.text()
+        return self._name or self._tr(DEFAULT_ROLE_NAMES[self.role])
 
     def set_text(self, text: str):
         self.browser.set_message_text(text)

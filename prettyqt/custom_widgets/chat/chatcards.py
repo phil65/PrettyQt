@@ -2,6 +2,7 @@
 
 import dataclasses
 import html
+import textwrap
 from typing import TYPE_CHECKING, Any, Literal
 
 from prettyqt import core, iconprovider
@@ -13,6 +14,12 @@ from prettyqt.custom_widgets.chat.chatentries import (
     ElidingLabel,
     MessageBrowser,
     small_font,
+)
+from prettyqt.custom_widgets.chat.literaltext import (
+    button_text,
+    label_text,
+    reveal_invisible,
+    tooltip_text,
 )
 from prettyqt.custom_widgets.chat.markdownrenderer import blend
 from prettyqt.qt import QtCore, QtGui, QtWidgets
@@ -377,6 +384,7 @@ class ToolCallCard(ChatEntry):
         self.status_label = QtWidgets.QLabel(self)
         self.status_label.setObjectName("chat_tool_call_status")
         self.status_label.setFont(small_font(self.font()))
+        self.status_label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         row.addWidget(self.toggle)
         row.addWidget(self.status_icon)
         row.addWidget(self.kind_icon)
@@ -386,6 +394,7 @@ class ToolCallCard(ChatEntry):
         self.locations_label = QtWidgets.QLabel(self)
         self.locations_label.setObjectName("chat_tool_call_locations")
         self.locations_label.setWordWrap(True)
+        self.locations_label.setTextFormat(QtCore.Qt.TextFormat.RichText)
         self.locations_label.setFont(small_font(self.font()))
         self.locations_label.setTextInteractionFlags(TIF.LinksAccessibleByMouse)
         self.locations_label.setContentsMargins(42, 0, 0, 2)
@@ -424,8 +433,10 @@ class ToolCallCard(ChatEntry):
         self._status = "running"
         self._kind: str | None = None
         self._locations: list[tuple[str, int | None]] = []
+        self._input = ""
+        self._diff = ""
         self.set_kind(kind)
-        self.input_text.set_content(input)
+        self.set_input(input)
         self.output_text.set_content(output)
         self._update_sections()
         self.set_locations(locations)
@@ -457,7 +468,7 @@ class ToolCallCard(ChatEntry):
         """Set the status (`ToolStatusStr`, an ACP status, or any other text)."""
         self._status = normalize_status(status)
         self.status_icon.set_status(self._status)
-        self.status_label.setText(self._status_text())
+        self.status_label.setText(reveal_invisible(self._status_text()))
         self._update_colors()
 
     def get_status(self) -> str:
@@ -491,11 +502,12 @@ class ToolCallCard(ChatEntry):
         ]
         links = [
             f'<a href="{html.escape(_location_url(p, line))}">'
-            f"{html.escape(_location_text(p, line))}</a>"
+            f"{html.escape(reveal_invisible(_location_text(p, line)))}</a>"
             for p, line in self._locations
         ]
         self.locations_label.setText(" · ".join(links))
-        self.locations_label.setToolTip("\n".join(p for p, _ in self._locations))
+        paths = "\n".join(p for p, _ in self._locations)
+        self.locations_label.setToolTip(tooltip_text(paths))
         self.locations_label.setVisible(bool(links))
         self.updateGeometry()
 
@@ -503,11 +515,12 @@ class ToolCallCard(ChatEntry):
         return list(self._locations)
 
     def set_input(self, text: str):
-        self.input_text.set_content(text)
+        self._input = text
+        self.input_text.set_content(reveal_invisible(text))
         self._update_sections()
 
     def get_input(self) -> str:
-        return self.input_text.toPlainText()
+        return self._input
 
     def set_output(self, text: str):
         self.output_text.set_content(text)
@@ -523,11 +536,12 @@ class ToolCallCard(ChatEntry):
 
     def set_diff(self, text: str):
         """Set the changes as a unified diff (shown coloured)."""
-        self.diff_text.set_diff(text)
+        self._diff = text
+        self.diff_text.set_diff(reveal_invisible(text))
         self._update_sections()
 
     def get_diff(self) -> str:
-        return self.diff_text.toPlainText()
+        return self._diff
 
     def _update_sections(self):
         any_section = False
@@ -626,8 +640,15 @@ class ChatCard(ChatEntry):
     ```
 
     `set_note` shows a note below the text without resolving the card. Titles, texts
-    and notes are shown as given (the application translates them).
+    and notes are shown as given (the application translates them): titles and notes are
+    plain text, HTML in the Markdown text is shown as text, images as links. Invisible
+    characters and those changing the text direction are shown as codes (`<U+202E>`).
+    Markdown leaves parts out (link targets, link definitions): what the user decides on
+    belongs in the title, or in a `PermissionCard`.
     """
+
+    _markdown_text = True
+    """Whether the text is Markdown (else plain text)."""
 
     action_triggered = core.Signal(str)
     """(action text) an action button was clicked."""
@@ -651,24 +672,22 @@ class ChatCard(ChatEntry):
         row.setSpacing(6)
         self.icon_label = QtWidgets.QLabel(self)
         self.icon_label.setVisible(False)
-        self.title_label = QtWidgets.QLabel(title, self)
+        self.title_label = QtWidgets.QLabel(self)
         self.title_label.setObjectName("chat_card_title")
         self.title_label.setWordWrap(True)
         self.title_label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         font = self.title_label.font()
         font.setBold(True)
         self.title_label.setFont(font)
-        self.title_label.setVisible(bool(title))
+        self.set_title(title)
         row.addWidget(self.icon_label, 0, QtCore.Qt.AlignmentFlag.AlignTop)
         row.addWidget(self.title_label, 1)
         layout.addLayout(row)
-        self.text_label = QtWidgets.QLabel(self)
+        self.text_label = MessageBrowser(
+            self, markdown=self._markdown_text, translate=translate
+        )
         self.text_label.setObjectName("chat_card_text")
-        self.text_label.setWordWrap(True)
-        self.text_label.setTextFormat(QtCore.Qt.TextFormat.MarkdownText)
-        self.text_label.setTextInteractionFlags(TIF.TextBrowserInteraction)
-        self.text_label.setOpenExternalLinks(False)
-        self.text_label.linkActivated.connect(self.link_activated)
+        self.text_label.link_activated.connect(self.link_activated)
         layout.addWidget(self.text_label)
         self._content_layout = QtWidgets.QVBoxLayout()
         self._content_layout.setSpacing(4)
@@ -679,6 +698,8 @@ class ChatCard(ChatEntry):
         self.note_label.setObjectName("chat_card_note")
         self.note_label.setVisible(False)
         self.note_label.setWordWrap(True)
+        self.note_label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self._note = ""
         self._button_row.addWidget(self.note_label, 1)
         self._button_row.addStretch()
         layout.addLayout(self._button_row)
@@ -690,22 +711,24 @@ class ChatCard(ChatEntry):
             self.set_icon(icon)
 
     def __repr__(self):
-        return f"{type(self).__name__}({self.title_label.text()!r})"
+        return f"{type(self).__name__}({self._title!r})"
 
     def set_title(self, title: str):
-        self.title_label.setText(title)
+        self._title = title
+        self.title_label.setText(label_text(title))
         self.title_label.setVisible(bool(title))
 
     def get_title(self) -> str:
-        return self.title_label.text()
+        return self._title
 
     def set_text(self, text: str):
         """Set the text (Markdown)."""
-        self.text_label.setText(text)
+        self._text = text
+        self.text_label.set_message_text(reveal_invisible(text))
         self.text_label.setVisible(bool(text))
 
     def get_text(self) -> str:
-        return self.text_label.text()
+        return self._text
 
     def set_icon(self, icon: str | QtGui.QIcon | None):
         if icon is None:
@@ -782,14 +805,18 @@ class ChatCard(ChatEntry):
 
         E.g. why an action cannot run right now. `set_resolved` shows its note here.
         """
-        self.note_label.setText(note)
+        self._show_note(note)
         self.note_label.setVisible(bool(note))
         set_text_role_color(self.note_label, muted_color(self))
         self.updateGeometry()
         self.update()
 
+    def _show_note(self, note: str):
+        self._note = note
+        self.note_label.setText(label_text(note))
+
     def get_note(self) -> str:
-        return self.note_label.text()
+        return self._note
 
     def background_color(self) -> QtGui.QColor | None:
         return self._base()
@@ -803,7 +830,7 @@ class ChatCard(ChatEntry):
         parts = [f"**{self.get_title()}**"] if self.get_title() else []
         if text := self.get_text():
             parts.append(text)
-        if note := self.note_label.text():
+        if note := self.get_note():
             parts.append(f"*{note}*")
         return "\n\n".join(parts)
 
@@ -837,7 +864,15 @@ class PermissionCard(ChatCard):
     Clicking an option emits `option_selected` with its id and resolves the card
     (it shows the choice); `set_cancelled` resolves it as cancelled. `reopen`
     asks again.
+
+    The user decides on what the card shows, so title, description and option names are
+    shown literally and in full: as plain text (Markdown drops parts, e.g. link targets),
+    invisible characters as codes.
     """
+
+    _markdown_text = False
+    _OPTION_LINE_LENGTH = 32
+    """Longer option names are wrapped, the buttons stacked."""
 
     option_selected = core.Signal(str)
     """(option id) the user chose an option."""
@@ -873,6 +908,11 @@ class PermissionCard(ChatCard):
                 icon=PERMISSION_ICONS.get(option.kind),
                 primary=option is first_allow,
             )
+            name = reveal_invisible(option.name, one_line=True)
+            lines = textwrap.wrap(name, self._OPTION_LINE_LENGTH) or [""]
+            button.setText("\n".join(button_text(line) for line in lines))
+            if len(lines) > 1:
+                self._button_row.setDirection(QtWidgets.QBoxLayout.Direction.TopToBottom)
             button.setObjectName(f"chat_permission_{option.option_id}")
             button.setProperty("chat_option", option.option_id)
             button.clicked.connect(self._on_option)
@@ -920,7 +960,7 @@ class PermissionCard(ChatCard):
         else:
             name = next(o.name for o in self.options if o.option_id == self._selected)
             note = self._tr(SELECTED_NOTE, option=name)
-        self.note_label.setText(note)
+        self._show_note(note)
 
     def get_selected(self) -> str | None:
         """The chosen option's id (None: none yet, or cancelled)."""
@@ -990,8 +1030,10 @@ class PlanCard(ChatEntry):
         row.setSpacing(6)
         icon = QtWidgets.QLabel(self)
         icon.setPixmap(iconprovider.get_icon("mdi.format-list-checks").pixmap(16, 16))
-        self.title_label = QtWidgets.QLabel(title or self._tr(PLAN_TITLE), self)
+        self.title_label = QtWidgets.QLabel(self)
         self.title_label.setObjectName("chat_plan_title")
+        self.title_label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self.title_label.setText(reveal_invisible(self.get_title()))
         font = self.title_label.font()
         font.setBold(True)
         self.title_label.setFont(font)
@@ -1026,10 +1068,10 @@ class PlanCard(ChatEntry):
     def set_title(self, title: str | None):
         """Set the title (None or "": "Plan", translated)."""
         self._title = title
-        self.title_label.setText(title or self._tr(PLAN_TITLE))
+        self.title_label.setText(reveal_invisible(self.get_title()))
 
     def get_title(self) -> str:
-        return self.title_label.text()
+        return self._title or self._tr(PLAN_TITLE)
 
     def retranslate(self):
         self.set_title(self._title)
@@ -1059,12 +1101,12 @@ class PlanCard(ChatEntry):
             self._rows.append((icon, label))
         for item, (icon, label) in zip(self.items, self._rows, strict=True):
             icon.set_status(item.status)
-            label.setText(item.content)
+            label.setText(label_text(item.content))
             font = self.font()
             font.setBold(item.priority == "high")
             font.setStrikeOut(item.status == "cancelled")
             label.setFont(font)
-            label.setToolTip(self._item_tooltip(item))
+            label.setToolTip(tooltip_text(self._item_tooltip(item)))
             done = item.status in ("completed", "cancelled")
             if done:
                 set_text_role_color(label, muted_color(self))
@@ -1110,6 +1152,6 @@ class PlanCard(ChatEntry):
     def to_markdown(self) -> str:
         marks = {"completed": "[x]", "cancelled": "[-]"}
         if self._markdown_mode:
-            return f"**{self.title_label.text()}**\n\n{self.browser.get_message_text()}"
+            return f"**{self.get_title()}**\n\n{self.browser.get_message_text()}"
         lines = [f"- {marks.get(i.status, '[ ]')} {i.content}" for i in self.items]
-        return f"**{self.title_label.text()}**\n\n" + "\n".join(lines)
+        return f"**{self.get_title()}**\n\n" + "\n".join(lines)

@@ -407,8 +407,10 @@ class ChatView(widgets.ScrollArea):
 
     def _add(self, entry: ChatEntry):
         self._entries[entry.entry_id] = entry
+        text_label = entry.text_label if isinstance(entry, ChatCard) else None
         for browser in entry.findChildren(MessageBrowser):
-            browser.link_activated.connect(self.link_activated)
+            if browser is not text_label:  # a card's text: through the card's signal
+                browser.link_activated.connect(self.link_activated)
             browser.copied.connect(self.copied)
         if isinstance(entry, (ToolCallCard, ChatCard)):
             entry.link_activated.connect(self.link_activated)
@@ -610,7 +612,8 @@ class ChatView(widgets.ScrollArea):
 
         options: `PermissionOption`s, (option_id, name, kind) tuples or mappings;
         kind: allow_once, allow_always, reject_once, reject_always. The choice is
-        emitted by `permission_selected` (request id, option id).
+        emitted by `permission_selected` (request id, option id). title and
+        description are shown as plain text, exactly as given.
         """
         entry_id = self._new_id("permission", id)
         card = PermissionCard(
@@ -641,6 +644,8 @@ class ChatView(widgets.ScrollArea):
             widget.entry_id = entry_id
             if widget.get_translate() is None and self._translate is not None:
                 widget.set_translate(self._translate)
+            if isinstance(widget, ChatCard) and self._renderer is not None:
+                widget.text_label.set_renderer(self._renderer)
             entry = widget
         else:
             entry = _CardContainer(entry_id, widget)

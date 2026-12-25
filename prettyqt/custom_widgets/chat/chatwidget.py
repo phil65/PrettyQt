@@ -7,6 +7,7 @@ from prettyqt.custom_widgets.chat.chatcards import ChatCard
 from prettyqt.custom_widgets.chat.chatentries import small_font, translated
 from prettyqt.custom_widgets.chat.chatinput import ChatInput
 from prettyqt.custom_widgets.chat.chatview import ChatView
+from prettyqt.custom_widgets.chat.literaltext import button_text, tooltip_text
 from prettyqt.custom_widgets.chat.markdownrenderer import blend
 from prettyqt.qt import QtCore, QtGui, QtWidgets
 
@@ -102,6 +103,7 @@ class ChatWidget(widgets.Widget):
         self.title_label = QtWidgets.QLabel(self)
         self.title_label.setObjectName("chat_title")
         self.title_label.setContentsMargins(10, 6, 10, 4)
+        self.title_label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         font = self.title_label.font()
         font.setBold(True)
         self.title_label.setFont(font)
@@ -183,8 +185,9 @@ class ChatWidget(widgets.Widget):
         for i, text in enumerate(texts):
             chip = QtWidgets.QToolButton(self.suggestions)
             chip.setObjectName(f"chat_suggestion_{i}")
-            chip.setText(text if len(text) <= 60 else f"{text[:57]}…")  # noqa: PLR2004
-            chip.setToolTip(text)
+            label = text if len(text) <= 60 else f"{text[:57]}…"  # noqa: PLR2004
+            chip.setText(button_text(label))
+            chip.setToolTip(tooltip_text(text))
             chip.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
             chip.setProperty("chat_suggestion", text)
             chip.clicked.connect(self._on_suggestion_clicked)
@@ -192,7 +195,8 @@ class ChatWidget(widgets.Widget):
         self.suggestions.setVisible(bool(texts))
 
     def get_suggestions(self) -> list[str]:
-        return [b.toolTip() for b in self.suggestions.findChildren(QtWidgets.QToolButton)]
+        chips = self.suggestions.findChildren(QtWidgets.QToolButton)
+        return [str(chip.property("chat_suggestion")) for chip in chips]
 
     def _on_suggestion_clicked(self):
         if (chip := self.sender()) is not None:
@@ -367,7 +371,7 @@ class ChatDemo(ChatWidget):
                 ("always", "Always allow", "allow_always"),
                 ("reject", "Reject", "reject_once"),
             ],
-            description="The script writes *sales_clean.csv*.",
+            description="The script writes sales_clean.csv.",
         )
         view.resolve_permission(permission, "once")
         self._message = self.view.add_message("assistant")
