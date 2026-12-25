@@ -422,9 +422,17 @@ class NotificationArea(widgets.Widget):
         cursor_pos = gui.Cursor.get_pos()
         return geom.contains(cursor_pos)
 
+    def _call_later(self, msec: int, callback: Callable[[], None]):
+        """Call `callback` after `msec`, but not when the area is gone by then."""
+        timer = core.Timer(self)  # a child: deleted together with the area
+        timer.setSingleShot(True)
+        timer.timeout.connect(callback)
+        timer.timeout.connect(timer.deleteLater)
+        timer.start(msec)
+
     def _show_notification(self, notification: Notification):
         if self._cursor_in_area():
-            core.Timer.singleShot(1000, lambda: self._show_notification(notification))
+            self._call_later(1000, lambda: self._show_notification(notification))
             return
         if not self.isVisible():
             self.show()
@@ -438,7 +446,7 @@ class NotificationArea(widgets.Widget):
             notification.fade_in(self.entry_effect_duration)
         self.adjustSize()
         if notification.timeout is not None and notification.timeout > 0:
-            core.Timer.singleShot(notification.timeout, lambda: self.remove(notification))
+            self._call_later(notification.timeout, lambda: self.remove(notification))
 
     @core.Slot()
     def remove(self, notification: Notification | None = None):

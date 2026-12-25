@@ -113,6 +113,20 @@ def test_notification_fade_in_and_fade_out_ranges(qtbot):
     qtbot.waitUntil(lambda: notif.opacity_effect.opacity() == 1.0, timeout=2000)
 
 
+def test_notification_timeout_after_the_area_is_gone(qtbot):
+    """The timeout of a notification must not touch an area that was deleted before."""
+    from prettyqt.custom_widgets.notification import NotificationArea
+
+    window = widgets.Widget()
+    area = NotificationArea(window)
+    area._cursor_in_area = lambda: False  # ty: ignore[invalid-assignment]
+    area.display("hello", "info", timeout=50)
+    window.deleteLater()
+    with qtbot.captureExceptions() as exceptions:
+        qtbot.wait(200)
+    assert not exceptions
+
+
 def test_fx_fade_in_after_fade_out_double_call_and_child(qtbot):
     """fx.fade_in() must recover from fade_out(), repeated calls, and work on children."""
     win = widgets.Widget()
