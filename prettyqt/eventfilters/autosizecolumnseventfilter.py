@@ -27,6 +27,9 @@ class AutoSizeColumnsEventFilter(eventfilters.BaseEventFilter):
 
     def _on_model_change(self):
         self._autosized_sections = set()
+        self.last_span = None
+        if self._widget.isVisible():
+            self._on_scroll()
         # sel_model = self._widget.selectionModel()
         # sel_model.currentColumnChanged.connect(self._resize_current_col_to_content)
 
@@ -49,7 +52,7 @@ class AutoSizeColumnsEventFilter(eventfilters.BaseEventFilter):
         if self.orientation == constants.VERTICAL:
             colcount = model.columnCount()
             span = self._widget.get_visible_section_span("horizontal")
-            if span == self.last_span:
+            if span in {(-1, -1), self.last_span}:
                 return
             self.last_span = span
             col, end = span
@@ -64,7 +67,7 @@ class AutoSizeColumnsEventFilter(eventfilters.BaseEventFilter):
         elif isinstance(self._widget, widgets.QTableView):  # rows: tables only
             rowcount = model.rowCount()
             span = self._widget.get_visible_section_span("vertical")
-            if span == self.last_span:
+            if span in {(-1, -1), self.last_span}:
                 return
             self.last_span = span
             row, end = span

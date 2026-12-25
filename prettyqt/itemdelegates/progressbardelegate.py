@@ -1,3 +1,4 @@
+import math
 from typing import TYPE_CHECKING
 
 from prettyqt import constants, core, widgets
@@ -31,12 +32,20 @@ class ProgressBarDelegate(widgets.StyledItemDelegate):
         progress = index.data(self._role)
         if progress is None:
             return
+        try:
+            value = float(progress)
+        except TypeError, ValueError:
+            super().paint(painter, option, index)
+            return
+        if not math.isfinite(value):
+            super().paint(painter, option, index)
+            return
         opt = widgets.StyleOptionProgressBar()
         opt.rect = option.rect
         opt.minimum = 0
         opt.maximum = self._total
-        opt.progress = int(progress)
-        pct = round(progress * 100 / self._total) if self._total else 0
+        opt.progress = int(max(0, min(self._total, value)))
+        pct = round(value * 100 / self._total) if self._total else 0
         opt.text = f"{pct}%"
         opt.textVisible = True
         opt.state |= widgets.Style.StateFlag.State_Horizontal

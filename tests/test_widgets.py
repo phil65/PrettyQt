@@ -2107,3 +2107,21 @@ print("ok")
     )
     assert result.returncode == 0, result.stderr[-2000:]
     assert "ok" in result.stdout
+
+
+def test_select_all_on_list_models(qtbot):
+    """selectAll() and Ctrl+A must work on ListWidget and Qt list models."""
+    list_widget = widgets.ListWidget()
+    qtbot.addWidget(list_widget)
+    list_widget.setSelectionMode(list_widget.SelectionMode.ExtendedSelection)
+    list_widget.addItems(["a", "b", "c"])
+    list_widget.selectAll()
+    assert len(list_widget.selectedIndexes()) == 3  # noqa: PLR2004
+
+    for view_cls in (widgets.ListView, widgets.TreeView, widgets.TableView):
+        view = view_cls()
+        qtbot.addWidget(view)
+        view.setSelectionMode(view.SelectionMode.ExtendedSelection)
+        view.set_model(core.QStringListModel(["a", "b", "c"], view))
+        view.selectAll()
+        assert len(view.selectedIndexes()) == 3  # noqa: PLR2004

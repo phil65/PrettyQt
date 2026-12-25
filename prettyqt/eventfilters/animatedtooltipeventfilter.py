@@ -45,8 +45,7 @@ class AnimatedToolTipEventFilter(eventfilters.BaseEventFilter):
                         center.setX(obj.rect().left())
                         delta = core.Point(-distance, 0)
                 center = obj.mapToGlobal(center)
-                self.slide_anim.set_start_value(center + delta)
-                self.slide_anim.set_end_value(center)
+                self.slide_anim.set_range(center + delta, center)
                 self.animation.start_animation()
             case core.QEvent.Type.Leave:
                 self.tool_tip.hide()

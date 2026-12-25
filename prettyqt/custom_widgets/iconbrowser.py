@@ -26,16 +26,20 @@ class IconBrowser(widgets.MainWindow):
         self.setMinimumSize(500, 500)
         self.set_title("Icon Browser")
         font_maps = {k: v.charmap for k, v in iconprovider._instance().fonts.items()}
-        icon_names = [
-            f"{font_collection}.{icon_name}"
-            for font_collection, font_data in font_maps.items()
-            for icon_name in font_data
-        ]
-        model = IconModel(icon_color="text_role")
-        model.setStringList(sorted(icon_names))
+        self._icons_by_collection: dict[str, list[str]] = {
+            collection: sorted(f"{collection}.{name}" for name in font_data)
+            for collection, font_data in font_maps.items()
+        }
+        all_icons = sorted(
+            icon for icons in self._icons_by_collection.values() for icon in icons
+        )
+        self._icons_by_collection[ALL_COLLECTIONS] = all_icons
+        self._current_collection = ALL_COLLECTIONS
+        self._model = IconModel(icon_color="text_role")
+        self._model.setStringList(all_icons)
 
         self._proxy_model = itemmodels.FuzzyFilterProxyModel()
-        self._proxy_model.setSourceModel(model)
+        self._proxy_model.setSourceModel(self._model)
         self._proxy_model.set_filter_case_sensitive(True)
         self._proxy_model.set_match_color(None)
 
@@ -82,6 +86,10 @@ class IconBrowser(widgets.MainWindow):
 
     def _trigger_instant_update(self):
         """Stop timer used for committing search term and update proxy model instantly."""
+        collection = self._combobox.currentText() or ALL_COLLECTIONS
+        if collection != self._current_collection:
+            self._current_collection = collection
+            self._model.setStringList(self._icons_by_collection.get(collection, []))
         self._proxy_model.set_search_term(self._lineedit.text())
 
     def _copy_icon_text(self):

@@ -307,3 +307,18 @@ def test_radiodelegate_edit_role_and_focus_out_none_mask(qtbot, tablewidget):
     dummy = widgets.Widget()
     ev = gui.QFocusEvent(core.Event.Type.FocusOut)
     delegate.eventFilter(dummy, ev)
+
+
+def test_progressbardelegate_text_empty_and_nan(qtbot):
+    """ProgressBarDelegate.paint() must not raise on strings, empty, or NaN/inf."""
+    values = [50, "50", "", "n/a", float("nan"), float("inf")]
+    model = gui.StandardItemModel(len(values), 1)
+    for row, val in enumerate(values):
+        model.setData(model.index(row, 0), val, constants.DISPLAY_ROLE)
+    delegate = itemdelegates.ProgressBarDelegate()
+    canvas = gui.QPixmap(100, 40)
+    with gui.Painter(canvas) as painter:
+        opt = widgets.StyleOptionViewItem()
+        opt.rect = core.QRect(0, 0, 100, 40)
+        for row in range(len(values)):
+            delegate.paint(painter, opt, model.index(row, 0))

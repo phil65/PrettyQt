@@ -99,6 +99,7 @@ class RegexEditorWidget(widgets.Widget):
                 self._highlighter.set_spans(None)
                 self.table_matches.set_model(None)
                 self.label_num_matches.set_text("0 matches")
+                self.update_sub_textedit()
                 return
             try:
                 self.prog = re.compile(
@@ -124,7 +125,10 @@ class RegexEditorWidget(widgets.Widget):
         if self.prog:
             text = self.textedit_teststring.text()
             replace_with = self.lineedit_sub.text()
-            substituted = self.prog.sub(replace_with, text)
+            try:
+                substituted = self.prog.sub(replace_with, text)
+            except (re.PatternError, IndexError) as exc:
+                substituted = str(exc)
             self.textedit_sub.set_text(substituted)
         else:
             self.textedit_sub.set_text("")

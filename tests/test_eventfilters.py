@@ -175,3 +175,49 @@ def test_section_auto_span_event_filter_without_model(qtbot):
     ef._update_spans()
     resize_event = gui.QResizeEvent(core.QSize(300, 200), core.QSize(100, 100))
     assert ef.eventFilter(view, resize_event) is False
+
+
+def test_animated_tooltip_event_filter_hover(qtbot):
+    """AnimatedToolTipEventFilter must animate without AttributeError on hover."""
+    button = widgets.PushButton("x")
+    qtbot.addWidget(button)
+    button.setToolTip("hint")
+    tip = eventfilters.AnimatedToolTipEventFilter(button)
+    button.installEventFilter(tip)
+    button.move(120, 150)
+    button.resize(80, 30)
+    button.show()
+
+    p = core.QPointF(1, 1)
+    widgets.Application.sendEvent(button, gui.QEnterEvent(p, p, p))
+    assert tip.tool_tip.isVisible()
+    assert tip.tool_tip.text() == "hint"
+    expected_end = button.mapToGlobal(core.QPoint(button.rect().center().x(), 0))
+    assert tip.slide_anim.endValue() == expected_end
+    tip.animation.stop()
+    tip.tool_tip.hide()
+
+
+def test_autosize_columns_resizes_after_model_change(qapp, qtbot):
+    """AutoSizeColumnsEventFilter must resize columns for subsequent models."""
+    table = widgets.TableView()
+    qtbot.addWidget(table)
+    table.resize(600, 200)
+    ef = eventfilters.AutoSizeColumnsEventFilter(table)
+    table.installEventFilter(ef)
+    table.show()
+
+    def make_model(text: str) -> gui.StandardItemModel:
+        m = gui.StandardItemModel(table)
+        m.appendRow([gui.StandardItem(text) for _ in range(3)])
+        return m
+
+    table.set_model(make_model("short"))
+    qapp.processEvents()
+    short_width = table.columnWidth(0)
+
+    table.set_model(make_model("a much, much longer text than before"))
+    qapp.processEvents()
+    long_width = table.columnWidth(0)
+    assert long_width > short_width
+    assert long_width >= table.sizeHintForColumn(0)
