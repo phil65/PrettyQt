@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from prettyqt import constants, gui
+from prettyqt import constants, core, gui
 from prettyqt.dataframes.pandaswidgets import DataFrameViewer, GridDataFrameViewer
 from prettyqt.dataframes.pandaswidgets.dataframeviewer import HeaderView
 
@@ -130,3 +130,45 @@ def test_selecting_many_rows_of_a_multiindex(qtbot, monkeypatch):
     viewer.table_data.selectAll()
     assert selected(viewer.table_index) == {(r, c) for r in range(count) for c in (0, 1)}
     assert calls == []
+
+
+def test_only_the_new_part_of_a_selection_is_synced(make_viewer, monkeypatch):
+    """Else each cell added to a long selection takes longer than the one before."""
+    viewer = make_viewer(pd.DataFrame({"a": range(200), "b": range(200)}))
+    synced = []
+
+    class Selection(core.ItemSelection):
+        def select(self, *args):
+            synced.append(args)
+            super().select(*args)
+
+    monkeypatch.setattr(core, "ItemSelection", Selection)
+    table = viewer.table_data
+    flag = core.ItemSelectionModel.SelectionFlag
+    for row in range(0, 200, 2):
+        table.selectionModel().select(table.model().index(row, 0), flag.Select)
+    assert len(synced) == 101  # 100 rows and a column
+    assert rows(viewer.table_index) == list(range(0, 200, 2))
+    assert columns(columns_view(viewer)) == [0]
+
+
+def test_any_change_of_the_selection_is_synced(make_viewer):
+    viewer = make_viewer(pd.DataFrame(np.zeros((12, 6))))
+    views = (viewer.table_index, columns_view(viewer))
+    table = viewer.table_data
+    model = table.model()
+    flag = core.ItemSelectionModel.SelectionFlag
+    flags = [flag.Select] * 4 + [flag.Deselect, flag.Toggle, flag.ClearAndSelect]
+    rng = np.random.default_rng(0)
+    for _ in range(200):
+        (top, bottom), (left, right) = (np.sort(rng.integers(0, n, 2)) for n in (12, 6))
+        selection = core.QItemSelection(
+            model.index(int(top), int(left)), model.index(int(bottom), int(right))
+        )
+        table.selectionModel().select(selection, flags[rng.integers(len(flags))])
+        if rng.random() < 0.1:  # headers can differ from the table
+            section = views[0].model().index(int(top), 0)
+            views[0].selectionModel().select(section, flag.ClearAndSelect)
+        else:
+            assert rows(views[0]) == rows(table)
+            assert columns(views[1]) == columns(table)

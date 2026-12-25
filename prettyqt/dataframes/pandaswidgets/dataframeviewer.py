@@ -51,6 +51,23 @@ def selected_ranges(view: widgets.QAbstractItemView) -> list[core.QItemSelection
     return list(cast("Iterable[core.QItemSelectionRange]", selection))
 
 
+def _complete_sections(
+    view: widgets.QAbstractItemView, horizontal: bool
+) -> list[tuple[int, int]] | None:
+    """Spans of the selected columns / rows, None if not all of their cells are."""
+    ranges = selected_ranges(view)
+    model = view.model()
+    if horizontal:
+        end = model.rowCount() - 1
+        if any(r.top() > 0 or r.bottom() < end for r in ranges):
+            return None
+        return [(r.left(), r.right()) for r in ranges]
+    end = model.columnCount() - 1
+    if any(r.left() > 0 or r.right() < end for r in ranges):
+        return None
+    return [(r.top(), r.bottom()) for r in ranges]
+
+
 def sync_sections(
     source: widgets.QAbstractItemView,
     target: widgets.QAbstractItemView,
@@ -71,14 +88,23 @@ def sync_sections(
         spans = [(r.left(), r.right()) for r in ranges if r.bottom() >= min_level]
     else:
         spans = [(r.top(), r.bottom()) for r in ranges if r.right() >= min_level]
+    spans = merge_spans(spans)
+    mode = SelectionFlag.ClearAndSelect
+    selected = _complete_sections(target, horizontal)
+    if selected is not None and merge_spans([*selected, *spans]) == spans:
+        # Nothing to deselect: only add the new ones, there can be many others.
+        mode = SelectionFlag.Select
+        spans = sorted(set(spans).difference(merge_spans(selected)))
+        if not spans:
+            return
     model = target.model()
     selection = core.ItemSelection()
-    for first, last in merge_spans(spans):
+    for first, last in spans:
         top_left = model.index(0, first) if horizontal else model.index(first, 0)
         bottom_right = model.index(0, last) if horizontal else model.index(last, 0)
         selection.select(top_left, bottom_right)
     flag = SelectionFlag.Columns if horizontal else SelectionFlag.Rows
-    target.selectionModel().select(selection, flag | SelectionFlag.ClearAndSelect)
+    target.selectionModel().select(selection, flag | mode)
 
 
 def _pd_axis(df: Any, horizontal: bool) -> pd.Index | None:
