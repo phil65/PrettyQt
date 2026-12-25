@@ -3,11 +3,15 @@
 import asyncio
 import contextvars
 import gc
+import os
+import subprocess
+import sys
+import threading
 import weakref
 
 import pytest
 
-from prettyqt import core, widgets
+from prettyqt import core, qt, widgets
 from prettyqt.utils import signalhooks
 
 
@@ -337,3 +341,133 @@ def test_run_async_bridge_backend(qapp):
     )
     assert exit_code == 0
     assert completed == ["hi"]
+
+
+def test_async_bridge_stop_serves_the_cleanup_of_tasks(qapp):
+    """Tasks which need the GUI thread to clean up must not block stop()."""
+    emitter = _Emitter()
+    cleaned_up = []
+
+    async def cleanup():
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await core.run_in_gui_thread(cleaned_up.append, 1)
+
+    bridge = core.AsyncBridge().start()
+    futures = [
+        bridge.submit(core.wait_for_signal(emitter.ping)),
+        bridge.submit(cleanup()),
+    ]
+
+    async def started():
+        await core.run_in_gui_thread(lambda: None)
+
+    future = bridge.submit(started())
+    while not future.done():
+        qapp.processEvents()
+    thread = bridge._thread
+    bridge.stop(timeout=60)  # took as long as the timeout
+    assert not thread.is_alive()
+    assert all(future.cancelled() for future in futures)
+    assert cleaned_up == [1]
+
+
+def test_async_bridge_stop_during_stop(qapp):
+    """The cleanup of a task calls stop() while it already waits for the task."""
+    bridge = core.AsyncBridge().start()
+    started = threading.Event()
+    cleaned_up = []
+
+    async def cleanup():
+        try:
+            started.set()
+            await asyncio.Event().wait()
+        finally:
+            await core.run_in_gui_thread(bridge.stop)
+            bridge.stop()
+            await core.run_in_gui_thread(cleaned_up.append, 1)
+
+    future = bridge.submit(cleanup())
+    assert started.wait(timeout=5)
+    thread = bridge._thread
+    bridge.stop(timeout=60)
+    assert not thread.is_alive()
+    assert future.cancelled()
+    assert cleaned_up == [1]
+    assert not bridge.is_running
+    assert bridge.start().is_running
+    bridge.stop()
+    assert not bridge.is_running
+
+
+def test_async_bridge_stop_reports_a_thread_which_still_runs(qapp, caplog):
+    started, release = threading.Event(), threading.Event()
+
+    async def block():
+        started.set()
+        release.wait()
+
+    bridge = core.AsyncBridge().start()
+    thread = bridge._thread
+    bridge.submit(block())
+    started.wait()
+    bridge.stop(timeout=0.05)
+    assert "still runs" in caplog.text
+    release.set()
+    thread.join()
+
+
+@pytest.mark.parametrize("shared", [False, True], ids=["submit", "schedule_coroutine"])
+def test_cancelling_the_future_cancels_the_coroutine(qapp, shared):
+    started, ended = threading.Event(), threading.Event()
+    log = []
+
+    async def job():
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            log.append("cancelled")
+            raise
+        finally:
+            ended.set()
+
+    bridge = core.aio.get_async_bridge() if shared else core.AsyncBridge().start()
+    try:
+        future = core.schedule_coroutine(job()) if shared else bridge.submit(job())
+        assert started.wait(10)
+        assert future.cancel()
+        assert ended.wait(10)
+        assert log == ["cancelled"]
+    finally:
+        core.aio.stop_async_bridge()
+        bridge.stop()
+
+
+def test_async_bridge_started_before_the_application():
+    """It reaches the GUI thread as soon as there is one, and stops at exit."""
+    code = """
+from prettyqt import core
+from prettyqt.core import aio
+
+bridge = aio.get_async_bridge()  # e.g. at import time
+app = core.CoreApplication([])
+
+
+async def job():
+    await core.run_in_gui_thread(print, "called")
+    await core.run_in_gui_thread(app.quit)
+
+
+core.schedule_coroutine(job())
+core.QTimer.singleShot(10_000, app.quit)  # if job() fails
+app.exec()
+print("running:", bridge.is_running)
+"""
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_API=qt.API)
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, env=env, timeout=120
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert result.stdout.split() == ["called", "running:", "False"]

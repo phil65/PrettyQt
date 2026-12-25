@@ -26,6 +26,7 @@ import importlib.util
 import inspect
 import logging
 import threading
+import time
 from typing import TYPE_CHECKING, Any, Literal, Self
 import weakref
 
@@ -61,6 +62,9 @@ class _GuiDispatcher(QtCore.QObject):
             self.moveToThread(app.thread())
         self._invoke.connect(self._execute, QtCore.Qt.ConnectionType.QueuedConnection)
 
+    # a Qt slot: PyQt6 else delivers through a proxy object, which
+    # `sendPostedEvents(dispatcher)` does not reach
+    @QtCore.Slot(object)
     def _execute(self, payload: tuple[Any, ...]) -> None:
         ctx, fn, args, kwargs, loop, fut = payload
         if fut.cancelled():
@@ -117,6 +121,8 @@ class AsyncBridge:
         self._dispatcher: _GuiDispatcher | None = None
         self._started = threading.Event()
         self._lock = threading.Lock()
+        self._stops_at_quit = False  # the shared bridge only
+        self._stopped_by: threading.Thread | None = None  # while stop() runs
 
     @property
     def is_running(self) -> bool:
@@ -147,20 +153,50 @@ class AsyncBridge:
         return self
 
     def stop(self, timeout: float = 5.0) -> None:
-        """Cancel pending tasks and stop the background event loop thread."""
+        """Cancel pending tasks and stop the background event loop thread.
+
+        Does nothing if a task calls it for its cleanup while `stop()` waits for it.
+        """
+        current = threading.current_thread()
         with self._lock:
             loop = self._loop
             thread = self._thread
             if loop is None:
                 return
-            if loop.is_running():
-                loop.call_soon_threadsafe(self._cancel_all_and_stop, loop)
-        if thread is not None and thread is not threading.current_thread():
-            thread.join(timeout=timeout)
-        with self._lock:
-            self._loop = None
-            self._thread = None
-            self._dispatcher = None
+            if self._stopped_by is None:
+                self._stopped_by = current
+                if loop.is_running():
+                    loop.call_soon_threadsafe(self._cancel_all_and_stop, loop)
+            elif current in (self._stopped_by, thread):
+                return
+        try:
+            if thread is not None and thread is not current:
+                self._join(thread, timeout)
+        finally:
+            with self._lock:
+                self._loop = None
+                self._thread = None
+                self._dispatcher = None
+                self._stopped_by = None
+
+    def _join(self, thread: threading.Thread, timeout: float) -> None:
+        """Wait for the loop thread, serve its calls into the GUI thread meanwhile.
+
+        Cancelled tasks may need the GUI thread for their cleanup.
+        """
+        deadline = time.monotonic() + timeout
+        while thread.is_alive() and (remaining := deadline - time.monotonic()) > 0:
+            dispatcher = self._dispatcher
+            if (
+                dispatcher is None
+                or dispatcher.thread() != QtCore.QThread.currentThread()
+            ):
+                thread.join(remaining)
+                break
+            QtCore.QCoreApplication.sendPostedEvents(dispatcher)
+            thread.join(min(remaining, 0.01))
+        if thread.is_alive():
+            logger.warning("asyncio thread still runs %s s after stop()", timeout)
 
     def __enter__(self) -> Self:
         return self.start()
@@ -218,14 +254,22 @@ class AsyncBridge:
             def _on_done(done_task: asyncio.Task[T]) -> None:
                 if result_fut.done():
                     return
-                if done_task.cancelled():
-                    result_fut.cancel()
-                elif (exc := done_task.exception()) is not None:
-                    result_fut.set_exception(exc)
-                else:
-                    result_fut.set_result(done_task.result())
+                # InvalidStateError: cancelled by another thread just now
+                with contextlib.suppress(concurrent.futures.InvalidStateError):
+                    if done_task.cancelled():
+                        result_fut.cancel()
+                    elif (exc := done_task.exception()) is not None:
+                        result_fut.set_exception(exc)
+                    else:
+                        result_fut.set_result(done_task.result())
+
+            def _on_cancel(future: concurrent.futures.Future[T]) -> None:
+                if future.cancelled():
+                    with contextlib.suppress(RuntimeError):  # loop closed
+                        loop.call_soon_threadsafe(task.cancel)
 
             task.add_done_callback(_on_done)
+            result_fut.add_done_callback(_on_cancel)
 
         if on_error is not None:
             result_fut.add_done_callback(lambda f: _report_future_error(f, on_error))
@@ -245,11 +289,12 @@ class AsyncBridge:
             except BaseException as exc:  # noqa: BLE001
                 fut.set_exception(exc)
             return fut
-        if self._dispatcher is None:
-            msg = "No QCoreApplication available for GUI thread dispatch."
-            raise RuntimeError(msg)
+        with self._lock:
+            if self._dispatcher is None:  # started before the application
+                self._dispatcher = _GuiDispatcher()
+            dispatcher = self._dispatcher
         ctx = contextvars.copy_context()
-        self._dispatcher._invoke.emit((ctx, fn, args, kwargs, running_loop, fut))
+        dispatcher._invoke.emit((ctx, fn, args, kwargs, running_loop, fut))
         return fut
 
 
@@ -266,9 +311,11 @@ def get_async_bridge(*, auto_start: bool = True) -> AsyncBridge:
         bridge = _default_bridge
     if auto_start and not bridge.is_running:
         bridge.start()
-        app = QtCore.QCoreApplication.instance()
-        if app is not None:
-            app.aboutToQuit.connect(stop_async_bridge)
+    # also if the bridge was started before the application
+    app = QtCore.QCoreApplication.instance()
+    if app is not None and bridge.is_running and not bridge._stops_at_quit:
+        bridge._stops_at_quit = True
+        app.aboutToQuit.connect(stop_async_bridge)
     return bridge
 
 
