@@ -502,6 +502,28 @@ def test_logtextedit(qtbot):
     textedit.hide()
 
 
+def test_logtextedit_unusual_records(qtbot, monkeypatch):
+    monkeypatch.setattr(logging, "raiseExceptions", False)  # no report on stderr
+    textedit = custom_widgets.LogTextEdit()
+    qtbot.addWidget(textedit)
+    logger = logging.getLogger("prettyqt-test")
+    logger.setLevel(logging.INFO)
+    logger.addHandler(textedit.handler)
+    logger.propagate = False
+    try:
+        logger.info("GET /a%20b")
+        logger.info("%d", "x")
+        logger.error(ValueError("boom"))
+    finally:
+        logger.removeHandler(textedit.handler)
+        logger.propagate = True
+        logging.getLogger().removeHandler(textedit.handler)
+    text = textedit.text()
+    assert "GET /a%20b" in text
+    assert "%d ('x',)" in text
+    assert "ValueError: boom" in text
+
+
 def test_popupinfo(qtbot):
     popup = custom_widgets.PopupInfo()
     qtbot.addWidget(popup)

@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any
 
 from prettyqt import core, iconprovider, widgets
 from prettyqt.custom_widgets.chat.chatentries import translated
+from prettyqt.custom_widgets.chat.literaltext import tooltip_text
 from prettyqt.custom_widgets.chat.markdownrenderer import blend
 from prettyqt.qt import QtCore, QtGui, QtWidgets
 
@@ -189,7 +190,7 @@ class ChatInput(widgets.Frame):
             name = command_name.removeprefix("/")
             item = QtGui.QStandardItem(f"/{name}   {description}".rstrip())
             item.setData(f"/{name}", COMMAND_ROLE)
-            item.setToolTip(description)
+            item.setToolTip(tooltip_text(description))
             self._commands.appendRow(item)
 
     def get_commands(self) -> list[str]:

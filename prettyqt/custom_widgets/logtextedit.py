@@ -1,7 +1,6 @@
 import logging
 import re
 import sys
-import traceback
 from typing import ClassVar
 
 from prettyqt import core, gui, widgets
@@ -62,10 +61,8 @@ class Message(Highlighter):
     def format_string(self, record: logging.LogRecord) -> str:
         if record.exc_info:
             val = self.formatter.formatException(record.exc_info)
-        elif isinstance(record.msg, Exception):
-            val = traceback.format_exc()
         else:
-            val = record.getMessage()
+            val = signallogger.format_message(record)
         return f"\n{val}" if "\n" in val else val
 
 

@@ -171,6 +171,9 @@ Demo: `python -m prettyqt.custom_widgets.chat`.
 - Markdown: with the extra `markdown` (comrak, Rust) the text becomes HTML, styled by a
   palette-derived style sheet; without it Qt's own parser (md4c) is used and the document
   is styled afterwards. An unclosed code fence (while streaming) is shown as code.
+- Texts from outside are shown as they are: HTML in Markdown is text, images are links, and
+  names, titles and notes are plain text. A `PermissionCard` is plain text altogether.
+  Cards show invisible and direction-changing characters as codes (`<U+202E>`).
 - Mermaid: with the extra `mermaid` (merman + resvg-py), ```` ```mermaid ```` fences become
   diagrams once the fence is closed, rendered on a worker thread (the source is shown
   until then) and cached.

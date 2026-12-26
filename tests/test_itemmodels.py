@@ -10,7 +10,7 @@ import re
 import pytest
 
 from prettyqt import constants, core, gui, itemmodels, widgets
-from prettyqt.itemmodels import fsspecmodel
+from prettyqt.itemmodels import fsspecmodel, logrecordmodel
 from prettyqt.utils import InvalidParamError
 
 
@@ -254,6 +254,50 @@ def test_auto_model_positional_items(qapp):
     assert view.model().rowCount() == 1
     rec = logging.LogRecord("n", logging.INFO, "p", 1, "msg", (), None)
     assert itemmodels.LogRecordModel([rec]).rowCount() == 1
+
+
+class _Unprintable:
+    def __str__(self):
+        raise RuntimeError
+
+    __repr__ = __str__
+
+
+def _logged_exception() -> ValueError:
+    try:
+        msg = "boom"
+        raise ValueError(msg)  # noqa: TRY301
+    except ValueError as e:
+        return e
+
+
+@pytest.mark.parametrize(
+    ("msg", "args", "shown"),
+    [
+        ("50% done", (), "50% done"),
+        ("GET /a%20b", None, "GET /a%20b"),
+        ("100%% sure", (), "100%% sure"),
+        ({"a": 1}, (), "{'a': 1}"),
+        ("ok %s", ("arg",), "ok arg"),
+        ("%d", ("x",), "%d ('x',)"),
+        ("%s", (_Unprintable(),), "<str>"),
+        (_Unprintable(), (), "<_Unprintable>"),
+    ],
+)
+def test_logrecordmodel_message(qapp, msg, args, shown):
+    record = logging.LogRecord("n", logging.INFO, "p", 1, msg, args, None)
+    model = itemmodels.LogRecordModel([record])
+    index = model.index(0, model.COLUMNS.index(logrecordmodel.MessageColumn))
+    assert model.data(index, constants.DISPLAY_ROLE) == shown
+
+
+def test_logrecordmodel_exception_message(qapp):
+    record = logging.LogRecord("n", logging.INFO, "p", 1, _logged_exception(), (), None)
+    model = itemmodels.LogRecordModel([record])
+    index = model.index(0, model.COLUMNS.index(logrecordmodel.MessageColumn))
+    text = model.data(index, constants.DISPLAY_ROLE)
+    assert text.startswith("Traceback")
+    assert text.endswith("ValueError: boom")
 
 
 def test_dataclass_models(qapp):
