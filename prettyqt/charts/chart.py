@@ -56,10 +56,10 @@ else:
 class ChartMixin(widgets.GraphicsWidgetMixin, _ChartBase):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.max_x = 0
-        self.max_y = 0
-        self.min_x = 0
-        self.min_y = 0
+        self.max_x: float | None = None
+        self.max_y: float | None = None
+        self.min_x: float | None = None
+        self.min_y: float | None = None
         self.adjust_style_to_palette()
         gui.GuiApplication.styleHints().colorSchemeChanged.connect(
             self.adjust_style_to_palette
@@ -95,14 +95,49 @@ class ChartMixin(widgets.GraphicsWidgetMixin, _ChartBase):
         axes = self.get_axes(orientation) if orientation else self.get_axes()
         return [i for i in axes if isinstance(i, charts.QValueAxis)]
 
+    def reset_boundaries(self):
+        """Clear cached axis boundaries so the next zoom re-reads them."""
+        self.max_x = None
+        self.max_y = None
+        self.min_x = None
+        self.min_y = None
+
+    def addSeries(self, series: charts.QAbstractSeries):
+        super().addSeries(series)
+        self.reset_boundaries()
+
+    def removeSeries(self, series: charts.QAbstractSeries):
+        super().removeSeries(series)
+        self.reset_boundaries()
+
+    def removeAllSeries(self):
+        super().removeAllSeries()
+        self.reset_boundaries()
+
+    def addAxis(self, *args, **kwargs):
+        super().addAxis(*args, **kwargs)
+        self.reset_boundaries()
+
+    def removeAxis(self, axis: charts.QAbstractAxis):
+        super().removeAxis(axis)
+        self.reset_boundaries()
+
+    def createDefaultAxes(self):
+        super().createDefaultAxes()
+        self.reset_boundaries()
+
     def update_boundaries(self):
         """Set new min/max values based on the value axes."""
         if axis_x := self._get_value_axes("horizontal"):
             self.max_x = axis_x[0].max()
             self.min_x = axis_x[0].min()
+        else:
+            self.min_x = self.max_x = None
         if axis_y := self._get_value_axes("vertical"):
             self.max_y = axis_y[0].max()
             self.min_y = axis_y[0].min()
+        else:
+            self.min_y = self.max_y = None
 
     def hide_legend(self):
         self.legend().hide()
@@ -141,21 +176,30 @@ class ChartMixin(widgets.GraphicsWidgetMixin, _ChartBase):
 
         Make sure that we dont zoom out too far
         """
-        if self.min_x == self.max_x == 0 and self.min_y == self.max_y == 0:
+        if self.min_x is None and self.min_y is None:
             self.update_boundaries()
         self.zoom(factor)
-        if (axis_x := self._get_value_axes("horizontal")) and self.min_x < self.max_x:
+        if (
+            (axis_x := self._get_value_axes("horizontal"))
+            and self.min_x is not None
+            and self.max_x is not None
+            and self.min_x < self.max_x
+        ):
             if axis_x[0].min() < self.min_x:
                 axis_x[0].setMin(self.min_x)
             if axis_x[0].max() > self.max_x:
                 axis_x[0].setMax(self.max_x)
-        if (axis_y := self._get_value_axes("vertical")) and self.min_y < self.max_y:
+        if (
+            (axis_y := self._get_value_axes("vertical"))
+            and self.min_y is not None
+            and self.max_y is not None
+            and self.min_y < self.max_y
+        ):
             if axis_y[0].max() > self.max_y:
                 axis_y[0].setMax(self.max_y)
 
             # always bottom-align when zooming for now. should perhaps become optional.
-            # if axis_y[0].min() < self.min_y:
-            axis_y[0].setMin(max(0, self.min_y))
+            axis_y[0].setMin(self.min_y)
 
     def get_chart_type(self) -> ChartTypeStr:
         return CHART_TYPES.inverse[self.chartType()]
