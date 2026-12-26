@@ -908,14 +908,35 @@ class PermissionCard(ChatCard):
                 icon=PERMISSION_ICONS.get(option.kind),
                 primary=option is first_allow,
             )
-            name = reveal_invisible(option.name, one_line=True)
-            lines = textwrap.wrap(name, self._OPTION_LINE_LENGTH) or [""]
-            button.setText("\n".join(button_text(line) for line in lines))
-            if len(lines) > 1:
-                self._button_row.setDirection(QtWidgets.QBoxLayout.Direction.TopToBottom)
             button.setObjectName(f"chat_permission_{option.option_id}")
             button.setProperty("chat_option", option.option_id)
             button.clicked.connect(self._on_option)
+        self._wrap_options()
+
+    def resizeEvent(self, event: QtGui.QResizeEvent):
+        super().resizeEvent(event)
+        if event.oldSize().width() != event.size().width():
+            self._wrap_options(self.contentsRect().width())
+
+    def _wrap_options(self, card_width: int | None = None):
+        """Wrap long option names, to shorter lines if they are wider than the card."""
+        margins = self._button_row.contentsMargins()
+        if (layout := self.layout()) is not None:
+            margins += layout.contentsMargins()
+        stacked = False
+        for option, button in zip(self.options, self.buttons, strict=False):
+            name = reveal_invisible(option.name, one_line=True)
+            for length in range(self._OPTION_LINE_LENGTH, 3, -4):
+                lines = textwrap.wrap(name, length) or [""]
+                button.setText("\n".join(button_text(line) for line in lines))
+                needed = button.sizeHint().width() + margins.left() + margins.right()
+                if card_width is None or needed <= card_width:
+                    break
+            stacked = stacked or len(lines) > 1
+        direction = QtWidgets.QBoxLayout.Direction
+        self._button_row.setDirection(
+            direction.TopToBottom if stacked else direction.LeftToRight
+        )
 
     def _on_option(self):
         if (button := self.sender()) is not None:

@@ -1106,8 +1106,13 @@ def test_reveal_invisible_line_breaks():
     assert literaltext.reveal_invisible(f"💻{joiners}💻") == f"💻{'<U+200D>' * 3}💻"
 
 
-def test_permission_long_words_wrap(qtbot):
-    view = make_view(qtbot, width=300, height=900)
+@pytest.mark.parametrize("font_size", [None, 18])
+def test_permission_long_words_wrap(qtbot, font_size):
+    view = make_view(qtbot, width=300, height=900 if font_size is None else 5000)
+    if font_size is not None:
+        font = view.font()
+        font.setPixelSize(font_size)
+        view.setFont(font)
     word = "x" * 300
     card = view.get_widget(
         view.add_permission_request(
