@@ -25,6 +25,11 @@ else:
 
 
 class AbstractBarSeriesMixin(charts.AbstractSeriesMixin, _AbstractBarSeriesBase):
+    def _get_map(self):
+        maps = super()._get_map()
+        maps |= {"labelsPosition": LABELS_POSITIONS}
+        return maps
+
     def __delitem__(self, item: int | charts.QBarSet):
         """Implements `del series[0]`."""
         if isinstance(item, int):

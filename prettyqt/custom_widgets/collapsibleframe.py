@@ -8,7 +8,11 @@ class CollapsibleFrame(widgets.Frame):
     collapsed = core.Signal()
 
     def __init__(self, text: str = "", **kwargs):
-        super().__init__(frame_shape="styled_panel", frame_shadow="plain", **kwargs)
+        if "frameShape" not in kwargs:
+            kwargs.setdefault("frame_shape", "styled_panel")
+        if "frameShadow" not in kwargs:
+            kwargs.setdefault("frame_shadow", "plain")
+        super().__init__(**kwargs)
         _layout = self.set_layout("vertical", margin=0, spacing=0)
         # button
         self._button = widgets.ToolButton(

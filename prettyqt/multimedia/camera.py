@@ -131,6 +131,17 @@ WHITE_BALANCE: bidict[WhiteBalanceModeStr, multimedia.QCamera.WhiteBalanceMode] 
 
 
 class Camera(core.ObjectMixin, multimedia.QCamera):
+    def _get_map(self):
+        maps = super()._get_map()
+        maps |= {
+            "exposureMode": EXPOSURE_MODE,
+            "flashMode": FLASH_MODE,
+            "focusMode": FOCUS_MODE,
+            "torchMode": TORCH_MODE,
+            "whiteBalanceMode": WHITE_BALANCE,
+        }
+        return maps
+
     def set_exposure_mode(self, mode: ExposureModeStr | multimedia.QCamera.ExposureMode):
         """Set the exposure mode.
 

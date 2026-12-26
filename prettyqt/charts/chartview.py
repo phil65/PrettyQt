@@ -21,11 +21,13 @@ SCROLL_STEP_SIZE = 10
 
 class ChartView(widgets.GraphicsViewMixin, charts.QChartView):
     def __init__(self, *args, **kwargs):
+        has_render_hints = "render_hints" in kwargs or "renderHints" in kwargs
         super().__init__(*args, **kwargs)
         self.last_mouse_pos: core.QPointF | None = None
         if not args or not isinstance(args[0], charts.QChart):
             self.setChart(charts.Chart())
-        self.setRenderHint(gui.Painter.RenderHint.Antialiasing)
+        if not has_render_hints:
+            self.setRenderHint(gui.Painter.RenderHint.Antialiasing)
         self.set_rubber_band("rectangle")
         # self.setDragMode(self.RubberBandDrag)
 
@@ -98,15 +100,21 @@ class ChartView(widgets.GraphicsViewMixin, charts.QChartView):
     def save_as_image(self):
         """Let user choose folder and save chart as an image file."""
         dlg = widgets.FileDialog(mode="save", caption="Save image")
-        filters = {"Bmp files": [".bmp"], "Jpeg files": [".jpg"], "Png files": [".png"]}
+        dlg.set_file_mode("any_file")
+        dlg.setDefaultSuffix("png")
+        filters = {"Png files": [".png"], "Jpeg files": [".jpg"], "Bmp files": [".bmp"]}
         dlg.set_extension_filter(filters)
-        filename = dlg.open_file()
+        filename = dlg.choose()
         if not filename:
             return
+        legend = self.get_chart().legend()
+        was_visible = legend.isVisible()
         self.get_chart().show_legend()
-        image = self.get_image()
-        image.save(str(filename[0]))
-        self.get_chart().hide_legend()
+        try:
+            image = self.get_image()
+            image.save(str(filename[0]))
+        finally:
+            legend.setVisible(was_visible)
 
     def set_rubber_band(self, typ: RubberBandStr | charts.QChartView.RubberBand):
         """Set the rubber band type.

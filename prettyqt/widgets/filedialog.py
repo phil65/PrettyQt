@@ -49,13 +49,21 @@ class FileDialog(widgets.DialogMixin, widgets.QFileDialog):
     def __init__(
         self,
         path: datatypes.PathType | None = None,
-        mode: AcceptModeStr = "open",
+        mode: AcceptModeStr | None = None,
         caption: str | None = None,
         path_id: str | None = None,
         extension_filter: dict | None = None,
-        file_mode: FileModeStr = "existing_files",
+        file_mode: FileModeStr | None = None,
         **kwargs,
     ):
+        if mode is not None:
+            kwargs["accept_mode"] = mode
+        elif "acceptMode" not in kwargs:
+            kwargs.setdefault("accept_mode", "open")
+        if file_mode is not None:
+            kwargs["file_mode"] = file_mode
+        elif "fileMode" not in kwargs:
+            kwargs.setdefault("file_mode", "existing_files")
         super().__init__(**kwargs)
         if caption is not None:
             self.set_title(caption)
@@ -67,8 +75,6 @@ class FileDialog(widgets.DialogMixin, widgets.QFileDialog):
             path = settings.get(path_id, "")
         if path is not None:
             self.set_directory(path)
-        self.set_file_mode(file_mode)
-        self.set_accept_mode(mode)
 
     def _get_map(self):
         maps = super()._get_map()

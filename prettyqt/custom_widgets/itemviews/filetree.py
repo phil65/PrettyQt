@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, cast
 
 from prettyqt import core, widgets
 from prettyqt.gui.action import Action
+from prettyqt.utils import helpers
 
 
 if TYPE_CHECKING:
@@ -17,8 +18,14 @@ logger = logging.getLogger(__name__)
 class FileTree(widgets.TreeView):
     def __init__(self, *args, filters: list[str] | None = None, **kwargs):
         super().__init__(*args, **kwargs)
-        self.setRootIsDecorated(True)
+        # The mode comes first, it changes the others.
+        names = ("dragDropMode", "dragEnabled", "acceptDrops")
+        names += ("defaultDropAction", "showDropIndicator")
+        given = {helpers.to_lower_camel(k) for k in kwargs}
+        passed = {name: self.property(name) for name in names if name in given}
         self.setup_dragdrop_move()
+        for name, value in passed.items():
+            self.setProperty(name, value)
         self._model = widgets.FileSystemModel()
         self._model.resolve_sym_links(False)
         if filters:

@@ -32,8 +32,11 @@ class LogRecordTableView(widgets.TableView):
         max_rows: int | None = itemmodels.LogRecordModel.DEFAULT_MAX_ROWS,
         **kwargs,
     ):
+        if "selectionBehavior" not in kwargs:
+            kwargs.setdefault("selection_behavior", "rows")
+        if "wordWrap" not in kwargs:
+            kwargs.setdefault("word_wrap", True)
         super().__init__(*args, **kwargs)
-        self.set_selection_behavior("rows")
         self.handler = signallogger.SignalLogger()
         self._model: itemmodels.LogRecordModel | None = None
         self._max_rows: int | None = None
@@ -50,7 +53,6 @@ class LogRecordTableView(widgets.TableView):
         # no reference to self here: the closures outlive the view
         core.CoreApplication.call_on_exit(detach)
         self.destroyed.connect(detach)
-        self.setWordWrap(True)
 
     def set_logger(self, logger: logging.Logger, level=logging.DEBUG):
         """Show the records of given logger (in a cleared table)."""

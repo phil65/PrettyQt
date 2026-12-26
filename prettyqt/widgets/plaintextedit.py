@@ -27,8 +27,14 @@ else:
 class PlainTextEditMixin(widgets.AbstractScrollAreaMixin, _PlainTextEditBase):
     value_changed = core.Signal(str)
 
-    def __init__(self, text: str = "", **kwargs):
+    def __init__(self, text: str | None = None, **kwargs):
         super().__init__(**kwargs)
+        old_text = self.toPlainText()
+        old_undo = self.isUndoRedoEnabled()
+        old_max_blocks = self.maximumBlockCount()
+        old_doc_title = self.documentTitle()
+        old_tab_stop = self.tabStopDistance()
+        old_cursor_width = self.cursorWidth()
         self._allow_wheel_zoom = False
         self._hl = None
         self._current_line_color: gui.Color | None = None
@@ -40,7 +46,15 @@ class PlainTextEditMixin(widgets.AbstractScrollAreaMixin, _PlainTextEditBase):
         layout = widgets.PlainTextDocumentLayout(doc)
         doc.setDocumentLayout(layout)
         self.setDocument(doc)
-        self.set_text(text)
+        if text is not None:
+            self.set_text(text)
+        elif old_text:
+            self.set_text(old_text)
+        self.setMaximumBlockCount(old_max_blocks)  # (switches undo off, also for 0)
+        self.setUndoRedoEnabled(old_undo)
+        self.setDocumentTitle(old_doc_title)
+        self.setTabStopDistance(old_tab_stop)
+        self.setCursorWidth(old_cursor_width)
 
     def __add__(self, other: str):
         self.append_text(other)

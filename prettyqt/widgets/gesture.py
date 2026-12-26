@@ -23,6 +23,11 @@ else:
 
 
 class GestureMixin(core.ObjectMixin, _GestureBase):
+    def _get_map(self):
+        maps = super()._get_map()
+        maps |= {"gestureCancelPolicy": GESTURE_CANCEL_POLICY}
+        return maps
+
     def get_state(self) -> constants.GestureStateStr:
         """Return current state.
 

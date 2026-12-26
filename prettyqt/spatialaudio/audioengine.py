@@ -17,6 +17,11 @@ OUTPUT_MODE: bidict[OutputModeStr, QtSpatialAudio.QAudioEngine.OutputMode] = bid
 class AudioEngine(core.ObjectMixin, QtSpatialAudio.QAudioEngine):
     """Manages a three dimensional sound field."""
 
+    def _get_map(self):
+        maps = super()._get_map()
+        maps |= {"outputMode": OUTPUT_MODE}
+        return maps
+
     def set_output_mode(
         self, mode: OutputModeStr | QtSpatialAudio.QAudioEngine.OutputMode
     ):

@@ -165,6 +165,11 @@ class Slider(widgets.AbstractSliderMixin, widgets.QSlider):
         # )
         # self.setStyle(style)
 
+    def _get_map(self):
+        maps = super()._get_map()
+        maps |= {"tickPosition": TICK_POSITION}
+        return maps
+
     def mousePressEvent(self, e: gui.QMouseEvent):
         self.clicked.emit(self.value())
         if self.orientation() == constants.Orientation.Horizontal:

@@ -13,6 +13,11 @@ class GroupBox(widgets.WidgetMixin, widgets.QGroupBox):
     def __repr__(self):
         return get_repr(self, self.title())
 
+    def _get_map(self):
+        maps = super()._get_map()
+        maps |= {"alignment": constants.ALIGNMENTS}
+        return maps
+
     def set_title(self, title: str):
         self.setTitle(title)
 

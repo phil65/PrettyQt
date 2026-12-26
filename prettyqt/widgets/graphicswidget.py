@@ -18,6 +18,11 @@ else:
 class GraphicsWidgetMixin(
     widgets.GraphicsObjectMixin, widgets.GraphicsLayoutItemMixin, _GraphicsWidgetBase
 ):
+    def _get_map(self):
+        maps = super()._get_map()
+        maps |= {"focusPolicy": constants.FOCUS_POLICY}
+        return maps
+
     @property
     def box(self):
         return self.layout()

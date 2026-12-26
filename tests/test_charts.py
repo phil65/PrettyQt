@@ -207,3 +207,103 @@ def test_chart_zoom_without_update_boundaries(qapp):
     chart.zoom_by_factor(1.1)
     assert axis_x.max() > 0.0
     assert axis_y.max() > 0.0
+
+
+def test_chart_zoom_negative_values_and_replaced_data(qapp, qtbot):
+    """Zooming must preserve negative y ranges and update limits when data changes."""
+    view = charts.ChartView()
+    qtbot.addWidget(view)
+    chart = view.get_chart()
+
+    def set_points(points):
+        chart.removeAllSeries()
+        for axis in list(chart.axes()):
+            chart.removeAxis(axis)
+        series = charts.LineSeries()
+        for x, y in points:
+            series.append(x, y)
+        chart.addSeries(series)
+        chart.createDefaultAxes()
+
+    set_points([(0, -10), (10, 10)])
+    view.resize(400, 300)
+    view.show()
+    qapp.processEvents()
+    chart.zoom_by_factor(1.1)
+    axis_y = chart._get_value_axes("vertical")[0]
+    assert axis_y.min() == -10.0  # noqa: PLR2004
+
+    set_points([(0, -10), (10, -5)])
+    qapp.processEvents()
+    chart.zoom_by_factor(1.1)
+    axis_y = chart._get_value_axes("vertical")[0]
+    assert axis_y.min() == -10.0  # noqa: PLR2004
+    assert axis_y.max() < 0.0
+
+    set_points([(100, 200), (200, 300)])
+    qapp.processEvents()
+    chart.zoom_by_factor(1.1)
+    axis_x = chart._get_value_axes("horizontal")[0]
+    axis_y = chart._get_value_axes("vertical")[0]
+    assert axis_x.min() >= 100.0  # noqa: PLR2004
+    assert axis_x.max() <= 200.0  # noqa: PLR2004
+    assert axis_y.min() >= 200.0  # noqa: PLR2004
+    assert axis_y.max() <= 300.0  # noqa: PLR2004
+
+
+def test_chartview_save_as_image_new_file_and_legend_state(qapp, qtbot, tmp_path):
+    """save_as_image() must allow new file names and restore legend visibility."""
+    from prettyqt import widgets
+
+    qapp.setAttribute(QtCore.Qt.ApplicationAttribute.AA_DontUseNativeDialogs)
+    out_file = tmp_path / "new_chart.png"
+    view = charts.ChartView()
+    qtbot.addWidget(view)
+    view.resize(300, 200)
+    view.show()
+    legend = view.get_chart().legend()
+    assert legend.isVisible()
+
+    def accept_dialog():
+        dlg = qapp.activeModalWidget()
+        assert isinstance(dlg, widgets.QFileDialog)
+        if dlg.fileMode() != widgets.QFileDialog.FileMode.AnyFile:
+            dlg.reject()
+            return
+        line_edit = dlg.findChild(widgets.QLineEdit)
+        assert line_edit is not None
+        line_edit.setText(str(out_file))
+        dlg.accept()
+
+    QtCore.QTimer.singleShot(50, accept_dialog)
+    view.save_as_image()
+    assert out_file.exists()
+    assert out_file.stat().st_size > 0
+    assert legend.isVisible()
+
+
+def test_chart_zooms_out_after_a_series_was_added(qapp, qtbot):
+    view = charts.ChartView()
+    qtbot.addWidget(view)
+    chart = view.get_chart()
+
+    def add_series(points):
+        series = charts.LineSeries()
+        for x, y in points:
+            series.append(x, y)
+        chart.addSeries(series)
+        return series
+
+    add_series([(0, -10), (10, 10)])
+    chart.createDefaultAxes()
+    view.resize(400, 300)
+    view.show()
+    qapp.processEvents()
+    chart.zoom_by_factor(1.5)
+    second = add_series([(1, 1), (2, 2)])
+    for axis in chart.axes():
+        second.attachAxis(axis)
+    for _ in range(6):
+        chart.zoom_by_factor(0.7)
+    axes = [chart._get_value_axes(i)[0] for i in ("horizontal", "vertical")]
+    assert [(axis.min(), axis.max()) for axis in axes] == [(0, 10), (-10, 10)]
