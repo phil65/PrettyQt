@@ -44,7 +44,8 @@ class TabWidget(widgets.WidgetMixin, widgets.QTabWidget):
         self.setMovable(old_movable)
         self.setDocumentMode(old_doc_mode)
         self.setTabBarAutoHide(old_auto_hide)
-        self.setElideMode(old_elide)
+        if "elide_mode" in kwargs or "elideMode" in kwargs:  # else the one of our TabBar
+            self.setElideMode(old_elide)
         self.setIconSize(old_icon_size)
         self.setUsesScrollButtons(old_scroll)
 

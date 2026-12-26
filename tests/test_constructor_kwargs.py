@@ -4,6 +4,7 @@ import pytest
 
 from prettyqt import (
     charts,
+    constants,
     core,
     custom_widgets,
     gui,
@@ -205,3 +206,43 @@ def test_audioengine_enum_map(qapp):
         # PySide6 QAudioEngine.__init__ does not support Qt property kwargs
         engine2 = spatialaudio.AudioEngine(output_mode="stereo")
         assert engine2.get_output_mode() == "stereo"
+
+
+@pytest.mark.parametrize("cls", [widgets.PlainTextEdit, custom_widgets.CodeEditor])
+def test_plaintextedit_undo(qtbot, cls):
+    widget = cls()
+    qtbot.addWidget(widget)
+    widget.insertPlainText("abc")
+    widget.undo()
+    assert widget.toPlainText() == ""
+    without = cls(undo_redo_enabled=False)
+    qtbot.addWidget(without)
+    without.insertPlainText("abc")
+    without.undo()
+    assert without.toPlainText() == "abc"
+
+
+def test_tabwidget_elides_like_its_tab_bar(qtbot):
+    widget = widgets.TabWidget()
+    qtbot.addWidget(widget)
+    assert widget.elideMode() == constants.TextElideMode.ElideRight
+    left = widgets.TabWidget(elide_mode="left")
+    qtbot.addWidget(left)
+    assert left.elideMode() == constants.TextElideMode.ElideLeft
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "drag", "drop"),
+    [
+        ({}, True, True),
+        ({"drag_enabled": True}, True, True),
+        ({"drag_enabled": False}, False, True),
+        ({"acceptDrops": False}, True, False),
+        ({"drag_drop_mode": "drag"}, True, False),
+    ],
+)
+def test_filetree_drag_and_drop(qtbot, kwargs, drag, drop):
+    widget = custom_widgets.FileTree(**kwargs)
+    qtbot.addWidget(widget)
+    assert (widget.dragEnabled(), widget.acceptDrops()) == (drag, drop)
+    assert widget.defaultDropAction() == constants.DropAction.MoveAction

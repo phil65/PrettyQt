@@ -152,11 +152,6 @@ class Slider(widgets.AbstractSliderMixin, widgets.QSlider):
             case _:
                 super().__init__(*args, **kwargs)
         self.valueChanged.connect(self.on_value_change)
-
-    def _get_map(self):
-        maps = super()._get_map()
-        maps |= {"tickPosition": TICK_POSITION}
-        return maps
         # style = HollowHandleStyle(
         #     {
         #         "groove.height": 4,
@@ -169,6 +164,11 @@ class Slider(widgets.AbstractSliderMixin, widgets.QSlider):
         #     }
         # )
         # self.setStyle(style)
+
+    def _get_map(self):
+        maps = super()._get_map()
+        maps |= {"tickPosition": TICK_POSITION}
+        return maps
 
     def mousePressEvent(self, e: gui.QMouseEvent):
         self.clicked.emit(self.value())

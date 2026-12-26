@@ -50,8 +50,8 @@ class PlainTextEditMixin(widgets.AbstractScrollAreaMixin, _PlainTextEditBase):
             self.set_text(text)
         elif old_text:
             self.set_text(old_text)
+        self.setMaximumBlockCount(old_max_blocks)  # (switches undo off, also for 0)
         self.setUndoRedoEnabled(old_undo)
-        self.setMaximumBlockCount(old_max_blocks)
         self.setDocumentTitle(old_doc_title)
         self.setTabStopDistance(old_tab_stop)
         self.setCursorWidth(old_cursor_width)
