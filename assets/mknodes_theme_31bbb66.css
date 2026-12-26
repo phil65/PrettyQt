@@ -1,0 +1,87 @@
+/*required: admonitions, status_icons, accent_fg_color, primary_bg_color, tooltip_width
+content_area_width, classic_admonition_style, default_icons, color_theme*/
+:root {
+    --md-admonition-icon--theme: url('data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%221em%22%20height%3D%221em%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20fill%3D%22currentColor%22%20d%3D%22M13%209V3.5L18.5%209M6%202c-1.11%200-2%20.89-2%202v16a2%202%200%200%200%202%202h12a2%202%200%200%200%202-2V8l-6-6z%22/%3E%3C/svg%3E');
+    --md-admonition-icon--jinja: url('data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%221em%22%20height%3D%221em%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20fill%3D%22currentColor%22%20d%3D%22M23.613%203.494h-.087C19.268%204.91%2013.69%204.91%2012.14%204.885l-1.434-.025C6.476%204.705%204.318%203.082.538%201.394c-.261-.116-.565.077-.536.348c.029.927.275%204.818%203.186%205.836c.102.04.218.077.32.103c.144.026.202.142.231.22l.246.76c.044.18.174.334.32.334h.245c.217%200%20.391.155.406.348v.735c0%20.077-.073.141-.16.141H2.928c-.174%200-.319.13-.319.284v1.147c0%20.154.145.283.32.283h1.867c.087%200%20.16.064.16.142v.31c0%20.076-.073.141-.16.141H2.928c-.174.012-.305.128-.305.283v1.148c0%20.129.116.27.247.27h1.94c.088%200%20.16.065.16.142v7.537c0%20.387.362.709.797.709h1.318c.434%200%20.797-.322.797-.71V14.37c0-.077.072-.142.16-.142l8.14-.013c.087%200%20.16.065.16.142v7.576c0%20.386.362.709.797.709h1.318c.434%200%20.796-.323.796-.71v-7.588c0-.077.073-.141.16-.141c0%200%202.028-.013%202.057-.026a.29.29%200%200%200%20.144-.245v-1.135c0-.155-.144-.283-.333-.283h-2.013V12.5h-.015v-.425c0-.078.073-.142.16-.142h1.868c.174%200%20.319-.129.319-.283v-1.147c0-.155-.145-.284-.32-.284h-1.867c-.087%200-.16-.064-.16-.14v-.736c0-.18.174-.348.406-.348h.246c.174%200%20.275-.167.319-.335l.246-.76c.03-.103.13-.193.246-.232c1.869-.412%202.637-1.636%203.274-3.556V4.1c.072-.49-.26-.58-.377-.605zM16.37%208.97v1.12c0%20.155-.102.271-.232.271h-2.607c-.13%200-.232-.116-.232-.27v-1.12c0-.143.1-.272.232-.272h2.607a.28.28%200%200%201%20.232.27zm-5.375%200v1.12c0%20.142-.102.271-.232.271H8.157c-.13%200-.232-.116-.232-.27v-1.12c0-.143.101-.272.232-.272h2.607a.28.28%200%200%201%20.232.27z%22/%3E%3C/svg%3E');
+    --md-admonition-icon--python: url('data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%221em%22%20height%3D%221em%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20fill%3D%22currentColor%22%20d%3D%22M19.14%207.5A2.86%202.86%200%200%201%2022%2010.36v3.78A2.86%202.86%200%200%201%2019.14%2017H12c0%20.39.32.96.71.96H17v1.68a2.86%202.86%200%200%201-2.86%202.86H9.86A2.86%202.86%200%200%201%207%2019.64v-3.75a2.85%202.85%200%200%201%202.86-2.85h5.25a2.85%202.85%200%200%200%202.85-2.86V7.5zm-4.28%2011.79c-.4%200-.72.3-.72.89s.32.71.72.71a.71.71%200%200%200%20.71-.71c0-.59-.32-.89-.71-.89m-10-1.79A2.86%202.86%200%200%201%202%2014.64v-3.78A2.86%202.86%200%200%201%204.86%208H12c0-.39-.32-.96-.71-.96H7V5.36A2.86%202.86%200%200%201%209.86%202.5h4.28A2.86%202.86%200%200%201%2017%205.36v3.75a2.85%202.85%200%200%201-2.86%202.85H8.89a2.85%202.85%200%200%200-2.85%202.86v2.68zM9.14%205.71c.4%200%20.72-.3.72-.89s-.32-.71-.72-.71c-.39%200-.71.12-.71.71s.32.89.71.89%22/%3E%3C/svg%3E');
+}
+.md-typeset .admonition.theme,
+.md-typeset details.theme {
+    border-color: black;
+}
+.md-typeset .admonition.theme:focus-within,
+.md-typeset details.theme:focus-within {
+    box-shadow: 0 0 0 0.2rem rgb(64, 81, 181); ## #00c8531a
+}
+.md-typeset .theme > .admonition-title,
+.md-typeset .theme > summary {
+    background-color: rgb(64, 81, 181);
+    color: rgb(51, 51, 51);
+}
+.md-typeset .theme > .admonition-title:before,
+.md-typeset .theme > summary:before {
+    background-color: black;
+    -webkit-mask-image: var(--md-admonition-icon--theme);
+    mask-image: var(--md-admonition-icon--theme);
+}
+.md-typeset .theme > .admonition-title:after,
+.md-typeset .theme > summary:after {
+    color: black;  ## #00c853
+}
+
+.md-typeset .admonition.jinja,
+.md-typeset details.jinja {
+    border-color: black;
+}
+.md-typeset .admonition.jinja:focus-within,
+.md-typeset details.jinja:focus-within {
+    box-shadow: 0 0 0 0.2rem tomato; ## #00c8531a
+}
+.md-typeset .jinja > .admonition-title,
+.md-typeset .jinja > summary {
+    background-color: tomato;
+    color: rgb(51, 51, 51);
+}
+.md-typeset .jinja > .admonition-title:before,
+.md-typeset .jinja > summary:before {
+    background-color: black;
+    -webkit-mask-image: var(--md-admonition-icon--jinja);
+    mask-image: var(--md-admonition-icon--jinja);
+}
+.md-typeset .jinja > .admonition-title:after,
+.md-typeset .jinja > summary:after {
+    color: black;  ## #00c853
+}
+
+.md-typeset .admonition.python,
+.md-typeset details.python {
+    border-color: black;
+}
+.md-typeset .admonition.python:focus-within,
+.md-typeset details.python:focus-within {
+    box-shadow: 0 0 0 0.2rem lightblue; ## #00c8531a
+}
+.md-typeset .python > .admonition-title,
+.md-typeset .python > summary {
+    background-color: lightblue;
+    color: rgb(51, 51, 51);
+}
+.md-typeset .python > .admonition-title:before,
+.md-typeset .python > summary:before {
+    background-color: black;
+    -webkit-mask-image: var(--md-admonition-icon--python);
+    mask-image: var(--md-admonition-icon--python);
+}
+.md-typeset .python > .admonition-title:after,
+.md-typeset .python > summary:after {
+    color: black;  ## #00c853
+}
+
+
+
+
+.md-typeset .admonition, .md-typeset details {
+    --border-width: 0;
+    --border-left-width: 4px;
+}
+
