@@ -11,6 +11,11 @@ from prettyqt.qt import QtMultimediaWidgets
 class GraphicsVideoItem(
     widgets.GraphicsObjectMixin, QtMultimediaWidgets.QGraphicsVideoItem
 ):
+    def _get_map(self):
+        maps = super()._get_map()
+        maps |= {"aspectRatioMode": constants.ASPECT_RATIO_MODE}
+        return maps
+
     def get_offset(self) -> core.PointF:
         return core.PointF(self.offset())
 

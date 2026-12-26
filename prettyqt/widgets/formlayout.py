@@ -43,9 +43,17 @@ class FormLayout(widgets.LayoutMixin, widgets.QFormLayout):
     ID = "form"
 
     def __init__(self, *args, **kwargs):
+        has_size_constraint = "size_constraint" in kwargs or "sizeConstraint" in kwargs
+        has_v_spacing = (
+            "vertical_spacing" in kwargs
+            or "verticalSpacing" in kwargs
+            or "spacing" in kwargs
+        )
         super().__init__(*args, **kwargs)
-        self.set_size_constraint("maximum")
-        self.setVerticalSpacing(8)
+        if not has_size_constraint:
+            self.set_size_constraint("maximum")
+        if not has_v_spacing:
+            self.setVerticalSpacing(8)
 
     def __setitem__(
         self, index: int | tuple[int, ItemRoleStr], value: str | widgets.QWidget

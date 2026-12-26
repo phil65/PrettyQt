@@ -19,6 +19,15 @@ class ProgressBar(widgets.WidgetMixin, widgets.QProgressBar):
         self._text_direction = widgets.QProgressBar.Direction.TopToBottom
         super().__init__(*args, text_visible=text_visible, **kwargs)
 
+    def _get_map(self):
+        maps = super()._get_map()
+        maps |= {
+            "alignment": constants.ALIGNMENTS,
+            "orientation": constants.ORIENTATION,
+            "textDirection": TEXT_DIRECTIONS,
+        }
+        return maps
+
     def set_alignment(self, alignment: constants.AlignmentStr | constants.AlignmentFlag):
         """Set the alignment of the layout.
 

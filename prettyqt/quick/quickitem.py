@@ -89,6 +89,11 @@ else:
 
 
 class QuickItemMixin(core.ObjectMixin, qml.QmlParserStatusMixin, _QuickItemBase):
+    def _get_map(self):
+        maps = super()._get_map()
+        maps |= {"transformOrigin": TRANSFORM_ORIGIN}
+        return maps
+
     def __getitem__(self, index: tuple[int, int]) -> QtQuick.QQuickItem:
         return self.childAt(*index)
 

@@ -33,7 +33,8 @@ class AstViewer(widgets.Splitter):
         object_name="ast_viewer",
         **kwargs,
     ):
-        super().__init__(orientation="horizontal", object_name=object_name, **kwargs)
+        kwargs.setdefault("orientation", "horizontal")
+        super().__init__(object_name=object_name, **kwargs)
         self.tree = widgets.TreeView()
         self.ast_textedit = widgets.PlainTextEdit()
         self.tabwidget = widgets.TabWidget()

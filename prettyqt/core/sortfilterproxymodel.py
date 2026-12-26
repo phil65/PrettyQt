@@ -57,6 +57,14 @@ class SortFilterProxyModel(core.AbstractProxyModelMixin, core.QSortFilterProxyMo
         self._filter_term: str | list[str] = ""  # as given to set_search_term
         super().__init__(*args, **kwargs)
 
+    def _get_map(self):
+        maps = super()._get_map()
+        maps |= {
+            "filterCaseSensitivity": constants.CASE_SENSITIVITY,
+            "sortCaseSensitivity": constants.CASE_SENSITIVITY,
+        }
+        return maps
+
     #     self._filter_column = 0
 
     # def setFilterKeyColumn(self, column: int | list[int] | None):

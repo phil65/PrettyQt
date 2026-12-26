@@ -21,6 +21,11 @@ else:
 
 
 class ValueAxisMixin(charts.AbstractAxisMixin, _ValueAxisBase):
+    def _get_map(self):
+        maps = super()._get_map()
+        maps |= {"tickType": TICK_TYPES}
+        return maps
+
     def set_tick_type(self, tick_type: TickTypeStr | charts.QValueAxis.TickType):
         """Set the tick type of the legend.
 

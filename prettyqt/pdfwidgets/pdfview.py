@@ -40,6 +40,11 @@ class PdfView(widgets.AbstractScrollAreaMixin, QtPdfWidgets.QPdfView):
         super().__init__(parent, **kwargs)
         self.setDocument(pdf.PdfDocument(self))
 
+    def _get_map(self):
+        maps = super()._get_map()
+        maps |= {"pageMode": PAGE_MODE, "zoomMode": ZOOM_MODE}
+        return maps
+
     def get_document_margins(self) -> core.Margins:
         return core.Margins(self.documentMargins())
 

@@ -56,9 +56,10 @@ class FuzzyFilterProxyModel(core.SortFilterProxyModel):
         SortRole = constants.SORT_ROLE
 
     def __init__(self, *args, **kwargs):
-        super().__init__(*args, filter_mode="fuzzy", **kwargs)
         self._search_term = ""
         self._match_color: gui.QColor = gui.Color("blue")
+        kwargs.setdefault("filter_mode", "fuzzy")
+        super().__init__(*args, **kwargs)
         self.sort(0, constants.DESCENDING)
 
     def set_match_color(self, color: datatypes.ColorType | None):

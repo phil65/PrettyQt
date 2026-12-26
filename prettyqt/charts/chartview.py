@@ -21,11 +21,13 @@ SCROLL_STEP_SIZE = 10
 
 class ChartView(widgets.GraphicsViewMixin, charts.QChartView):
     def __init__(self, *args, **kwargs):
+        has_render_hints = "render_hints" in kwargs or "renderHints" in kwargs
         super().__init__(*args, **kwargs)
         self.last_mouse_pos: core.QPointF | None = None
         if not args or not isinstance(args[0], charts.QChart):
             self.setChart(charts.Chart())
-        self.setRenderHint(gui.Painter.RenderHint.Antialiasing)
+        if not has_render_hints:
+            self.setRenderHint(gui.Painter.RenderHint.Antialiasing)
         self.set_rubber_band("rectangle")
         # self.setDragMode(self.RubberBandDrag)
 

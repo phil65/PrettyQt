@@ -58,6 +58,11 @@ RECORDER_STATE: bidict[RecorderStateStr, QtMultimedia.QMediaRecorder.RecorderSta
 
 
 class MediaRecorder(core.ObjectMixin, QtMultimedia.QMediaRecorder):
+    def _get_map(self):
+        maps = super()._get_map()
+        maps |= {"encodingMode": ENCODING_MODE, "quality": QUALITY}
+        return maps
+
     def set_output_location(
         self, url: datatypes.UrlType | os.PathLike[str] | None = None
     ):

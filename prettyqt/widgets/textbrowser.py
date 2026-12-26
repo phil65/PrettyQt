@@ -15,8 +15,9 @@ class TextBrowser(widgets.TextEditMixin, widgets.QTextBrowser):
     """Rich text browser with hypertext navigation."""
 
     def __init__(self, *args, **kwargs):
+        if "openExternalLinks" not in kwargs:
+            kwargs.setdefault("open_external_links", True)
         super().__init__(*args, **kwargs)
-        self.setOpenExternalLinks(True)
 
     # def dragEnterEvent(self, event):
     #     u = event.mimeData().urls()

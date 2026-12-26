@@ -16,9 +16,20 @@ logger = logging.getLogger(__name__)
 
 class FileTree(widgets.TreeView):
     def __init__(self, *args, filters: list[str] | None = None, **kwargs):
+        has_drag = any(
+            k in kwargs
+            for k in (
+                "drag_enabled",
+                "dragEnabled",
+                "accept_drops",
+                "acceptDrops",
+                "drag_drop_mode",
+                "dragDropMode",
+            )
+        )
         super().__init__(*args, **kwargs)
-        self.setRootIsDecorated(True)
-        self.setup_dragdrop_move()
+        if not has_drag:
+            self.setup_dragdrop_move()
         self._model = widgets.FileSystemModel()
         self._model.resolve_sym_links(False)
         if filters:

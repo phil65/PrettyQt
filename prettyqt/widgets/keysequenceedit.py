@@ -8,9 +8,10 @@ class KeySequenceEdit(widgets.WidgetMixin, widgets.QKeySequenceEdit):
     value_changed = core.Signal(gui.QKeySequence)
 
     def __init__(self, *args, **kwargs):
+        if "clearButtonEnabled" not in kwargs:
+            kwargs.setdefault("clear_button_enabled", True)
         super().__init__(*args, **kwargs)
         self.keySequenceChanged.connect(self._on_value_change)
-        self.setClearButtonEnabled(True)
 
     def __repr__(self):
         return get_repr(self, self.get_value())

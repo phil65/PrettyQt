@@ -114,6 +114,15 @@ class WizardMixin(widgets.DialogMixin, _WizardBase):
         super().__init__(*args, **kwargs)
         self.customButtonClicked.connect(self._on_custom_button_clicked)
 
+    def _get_map(self):
+        maps = super()._get_map()
+        maps |= {
+            "subTitleFormat": constants.TEXT_FORMAT,
+            "titleFormat": constants.TEXT_FORMAT,
+            "wizardStyle": WIZARD_STYLE,
+        }
+        return maps
+
     def __getitem__(self, key: int) -> widgets.QWizardPage:
         p = self.page(key)
         if p is None:

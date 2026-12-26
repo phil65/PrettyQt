@@ -102,6 +102,11 @@ OPTION: bidict[OptionStr, widgets.QMessageBox.Option] = bidict(
 class MessageBox(widgets.DialogMixin, widgets.QMessageBox):
     """Modal dialog for informing the user (and for receiving an answer)."""
 
+    def _get_map(self):
+        maps = super()._get_map()
+        maps |= {"textFormat": constants.TEXT_FORMAT, "icon": ICONS}
+        return maps
+
     def __init__(
         self,
         icon: datatypes.IconType | IconStr = None,
