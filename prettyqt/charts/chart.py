@@ -114,11 +114,13 @@ class ChartMixin(widgets.GraphicsWidgetMixin, _ChartBase):
 
     def addSeries(self, series: charts.QAbstractSeries):
         super().addSeries(series)
-        self.reset_boundaries()
+        if not self.isZoomed():  # else the axes have the zoomed range
+            self.reset_boundaries()
 
     def removeSeries(self, series: charts.QAbstractSeries):
         super().removeSeries(series)
-        self.reset_boundaries()
+        if not self.isZoomed():
+            self.reset_boundaries()
 
     def removeAllSeries(self):
         super().removeAllSeries()

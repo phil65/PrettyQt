@@ -280,3 +280,30 @@ def test_chartview_save_as_image_new_file_and_legend_state(qapp, qtbot, tmp_path
     assert out_file.exists()
     assert out_file.stat().st_size > 0
     assert legend.isVisible()
+
+
+def test_chart_zooms_out_after_a_series_was_added(qapp, qtbot):
+    view = charts.ChartView()
+    qtbot.addWidget(view)
+    chart = view.get_chart()
+
+    def add_series(points):
+        series = charts.LineSeries()
+        for x, y in points:
+            series.append(x, y)
+        chart.addSeries(series)
+        return series
+
+    add_series([(0, -10), (10, 10)])
+    chart.createDefaultAxes()
+    view.resize(400, 300)
+    view.show()
+    qapp.processEvents()
+    chart.zoom_by_factor(1.5)
+    second = add_series([(1, 1), (2, 2)])
+    for axis in chart.axes():
+        second.attachAxis(axis)
+    for _ in range(6):
+        chart.zoom_by_factor(0.7)
+    axes = [chart._get_value_axes(i)[0] for i in ("horizontal", "vertical")]
+    assert [(axis.min(), axis.max()) for axis in axes] == [(0, 10), (-10, 10)]
