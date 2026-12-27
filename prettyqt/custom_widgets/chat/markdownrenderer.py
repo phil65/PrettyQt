@@ -413,14 +413,17 @@ class QtMarkdownRenderer:
         block = document.begin()
         while block.isValid():
             if self._is_code(block):
-                fence = block.blockFormat().stringProperty(prop.BlockCodeFence)
+                block_format = block.blockFormat()
+                fence = block_format.stringProperty(prop.BlockCodeFence)
+                language = block_format.stringProperty(prop.BlockCodeLanguage)
                 previous = block.previous()
+                prev_format = previous.blockFormat() if previous.isValid() else None
                 same_run = (
                     runs
-                    and previous.isValid()
+                    and prev_format is not None
                     and runs[-1][-1] == previous
-                    and fence
-                    == previous.blockFormat().stringProperty(prop.BlockCodeFence)
+                    and fence == prev_format.stringProperty(prop.BlockCodeFence)
+                    and language == prev_format.stringProperty(prop.BlockCodeLanguage)
                 )
                 if same_run:
                     runs[-1].append(block)
@@ -490,13 +493,14 @@ class QtMarkdownRenderer:
         cursor = QtGui.QTextCursor(document)
         position = start
         for token, value in lex(code, lexer):
+            length = len(value.encode("utf-16-le", "surrogatepass")) // 2
             if (fmt := _token_format(style, token)) is not None and value.strip():
                 cursor.setPosition(position)
                 cursor.setPosition(
-                    position + len(value), QtGui.QTextCursor.MoveMode.KeepAnchor
+                    position + length, QtGui.QTextCursor.MoveMode.KeepAnchor
                 )
                 cursor.mergeCharFormat(fmt)
-            position += len(value)
+            position += length
 
     @staticmethod
     def _style_inline_code(document: QtGui.QTextDocument, theme: RenderTheme):

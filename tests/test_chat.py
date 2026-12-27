@@ -1198,3 +1198,30 @@ def test_card_link_activated_once(qtbot):
     view.add_card(card)
     card.text_label.anchorClicked.emit(QtCore.QUrl("https://qt.io"))
     assert links == ["https://qt.io"]
+
+
+@pytest.mark.parametrize("renderer", renderers(), ids=lambda r: type(r).__name__)
+def test_adjacent_fenced_code_blocks_stay_separate(qapp, renderer):
+    doc = QtGui.QTextDocument()
+    md = '```python\nx = 1\n```\n```json\n{"a": 2}\n```\n'
+    blocks = renderer.render(doc, md, theme())
+    assert blocks == ["x = 1", '{"a": 2}']
+
+
+def test_qt_markdown_highlight_non_bmp_offsets(qapp):
+    """Non-BMP characters (surrogate pairs in UTF-16) must not shift highlighting."""
+    doc = QtGui.QTextDocument()
+    md = "```python\nx = '🎉🎉🎉'\nreturn 1\n```\n"
+    QtMarkdownRenderer().render(doc, md, theme())
+    fragments: list[tuple[str, int]] = []
+    block = doc.begin()
+    while block.isValid():
+        if "return" in block.text():
+            it = block.begin()
+            while not it.atEnd():
+                frag = it.fragment()
+                fragments.append((frag.text(), frag.charFormat().fontWeight()))
+                it += 1
+        block = block.next()
+    assert fragments
+    assert fragments[0] == ("return", QtGui.QFont.Weight.Bold)
