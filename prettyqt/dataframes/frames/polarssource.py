@@ -121,7 +121,8 @@ class PolarsSource:
         series = self._column(column).drop_nulls()
         if series.is_empty():
             return []
-        counts = series.value_counts(sort=True, name="__count__")
+        count_name = "__count__" if series.name != "__count__" else "__prettyqt_count__"
+        counts = series.value_counts(sort=True, name=count_name)
         if limit is not None:
             counts = counts.head(limit)
         return list(zip(counts.to_series(0).to_list(), counts.to_series(1).to_list()))
