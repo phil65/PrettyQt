@@ -265,6 +265,36 @@ def test_animated_icon_on_widget_created_by_qt(qtbot, cls):
     assert paint() != first
 
 
+@pytest.mark.parametrize("painted", [True, False])
+def test_animated_icon_outlives_widget_created_by_qt(qtbot, painted):
+    """The icon of an action still works when the button it turned on is gone."""
+    toolbar = QtWidgets.QToolBar()
+    action = QtGui.QAction("load")
+    toolbar.addAction(action)
+    spin = animation.Spin(toolbar.widgetForAction(action))
+    action.setIcon(iconprovider._icon("mdi.loading", animation=spin))
+    if painted:
+        action.icon().pixmap(16, 16)
+    del toolbar
+    gc.collect()
+    assert not action.icon().pixmap(16, 16).isNull()
+    spin._update()
+    assert spin.parent_widget is None
+
+
+def test_animated_icon_of_removed_button_does_not_leak(qapp):
+    """A widget which Qt created, but Python owns by now, is not kept."""
+    box = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok)
+    button = box.buttons()[0]
+    box.removeButton(button)
+    button.setParent(None)
+    button.setIcon(iconprovider._icon("mdi.loading", animation=animation.Spin(button)))
+    ref = weakref.ref(button)
+    del button
+    gc.collect()
+    assert ref() is None
+
+
 @pytest.mark.parametrize("cls", [animation.Spin, animation.Pulse])
 def test_animated_icon_of_child_does_not_leak(qapp, cls):
     """Neither a child removed from its parent nor one deleted with it is kept."""

@@ -8,13 +8,28 @@ if TYPE_CHECKING:
     from prettyqt.qt import QtGui, QtWidgets
 
 
-def _wrapper_is_kept(widget: QtWidgets.QWidget) -> bool:
-    """Whether the binding keeps the Python wrapper alive as long as the widget."""
-    if qt.API == "pyside6":  # does so for widgets created by Qt, too
-        return True
+def _needs_reference(widget: QtWidgets.QWidget) -> bool:
+    """Whether the Python wrapper can go although the widget is still there.
+
+    PyQt6 drops the wrapper of a widget which Qt created and owns (like a tool bar's
+    buttons) when nobody holds it. For other widgets, a reference would be a leak.
+    """
+    if qt.API == "pyside6":
+        return False
     from PyQt6 import sip
 
-    return sip.ispycreated(widget)  # ty: ignore[invalid-argument-type]
+    return not (sip.ispycreated(widget) or sip.ispyowned(widget))  # ty: ignore[invalid-argument-type]
+
+
+def _is_deleted(widget: QtWidgets.QWidget) -> bool:
+    """Whether Qt deleted the widget and only its Python wrapper is left."""
+    if qt.API == "pyside6":
+        import shiboken6
+
+        return not shiboken6.isValid(widget)
+    from PyQt6 import sip
+
+    return sip.isdeleted(widget)  # ty: ignore[invalid-argument-type]
 
 
 class Spin:
@@ -22,11 +37,7 @@ class Spin:
         self, parent_widget: QtWidgets.QWidget, interval: int = 10, step: int = 1
     ):
         self._parent_widget = weakref.ref(parent_widget)
-        # PyQt6 drops the wrapper of a widget which Qt created (like a tool bar's buttons)
-        # when nobody holds it. For other widgets, a reference here would be a leak.
-        self._qt_created_widget = (
-            None if _wrapper_is_kept(parent_widget) else parent_widget
-        )
+        self._reference = parent_widget if _needs_reference(parent_widget) else None
         self.interval = interval
         self.step = step
         self.info: weakref.WeakKeyDictionary[
@@ -35,7 +46,11 @@ class Spin:
 
     @property
     def parent_widget(self) -> QtWidgets.QWidget | None:
-        return self._parent_widget()
+        widget = self._parent_widget()
+        if widget is None or _is_deleted(widget):
+            self._reference = None
+            return None
+        return widget
 
     def _update(self):
         parent_widget = self.parent_widget
