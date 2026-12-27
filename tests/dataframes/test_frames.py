@@ -241,6 +241,23 @@ def test_formatters():
     assert out == ["1", "<NA>"]
 
 
+def test_float_formatter_keeps_short_values():
+    fmt = frames.formatter_for(Kind.FLOAT, FormatOptions())
+    for value in (99999.99, 123456.7, 999999.5, 1234567.0, -0.0):
+        assert fmt(value) == str(value)
+    assert fmt(1.2345678901234567) == "1.23457"
+
+    grouped = frames.formatter_for(Kind.FLOAT, FormatOptions(thousands_separator=True))
+    assert grouped(12345678901.12) == "12,345,678,901.12"
+
+
+def test_float_formatter_respects_explicit_precision():
+    fmt = frames.formatter_for(Kind.FLOAT, FormatOptions(float_precision=6))
+    assert fmt(99999.99) == "100000"
+    assert fmt(100000.0) == "100000.0"
+    assert fmt(1234567.0) == "1.23457e+06"
+
+
 # --- chunk cache ---
 
 
