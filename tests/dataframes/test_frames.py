@@ -203,6 +203,17 @@ def test_polars_enum_and_nested():
     assert source.categories(0) == ["v", "u", "w"]
 
 
+def test_polars_value_counts_reserved_column_name():
+    df = pl.DataFrame({
+        "__count__": ["a", "b", "a"],
+        "__prettyqt_count__": ["x", "x", "y"],
+    })
+    source = frames.as_source(df)
+    assert source.value_counts(0) == [("a", 2), ("b", 1)]
+    assert source.value_counts(1) == [("x", 2), ("y", 1)]
+    assert source.describe(0).top == [("a", 2), ("b", 1)]
+
+
 def test_kind_for_names():
     assert frames.kind_for_pandas_dtype("string[pyarrow]") == Kind.STRING
     assert frames.kind_for_pandas_dtype("int64[pyarrow]") == Kind.INTEGER

@@ -1,10 +1,13 @@
 """Tests for `prettyqt.iconprovider`."""
 
+import gc
+import weakref
+
 import pytest
 
 from prettyqt import core, gui, iconprovider, widgets
 from prettyqt.iconprovider import animation, chariconengine, svgbuffericonengine
-from prettyqt.qt import QtGui
+from prettyqt.qt import QtGui, QtWidgets
 
 
 SAMPLE_SVG = (
@@ -198,3 +201,128 @@ def test_icon_painted_on_widget_uses_its_palette(app_palette):
     colors = [image.pixelColor(x, y).lightness() for x in range(32) for y in range(32)]
     # the glyph is light on the dark widget (the app palette is light)
     assert max(colors) > 155  # noqa: PLR2004
+
+
+def test_animated_icon_does_not_leak_widget(qapp):
+    """Spin/Pulse icons are not cached in IconicFont.icon_cache and don't leak widgets."""
+    iconic = iconprovider._instance()
+    cache_before = len(iconic.icon_cache)
+
+    btn = widgets.PushButton("load")
+    wref = weakref.ref(btn)
+    spin = animation.Spin(btn)
+    icon = iconprovider._icon("mdi.loading", animation=spin)
+    btn.setIcon(icon)
+    pm = QtGui.QPixmap(32, 32)
+    with gui.Painter(pm) as painter:
+        icon.paint(painter, core.QRect(0, 0, 32, 32))
+    assert btn in spin.info
+    del icon, btn
+    gc.collect()
+    assert wref() is None
+    assert spin.parent_widget is None
+    assert len(spin.info) == 0
+    assert len(iconic.icon_cache) == cache_before
+    # Safe no-ops after widget is collected
+    spin._update()
+    with gui.Painter(pm) as painter:
+        spin.setup(painter, core.QRect(0, 0, 32, 32))
+
+    # Per-layer animation in options= also skips caching and does not leak
+    btn2 = widgets.PushButton("pulse")
+    wref2 = weakref.ref(btn2)
+    icon2 = iconprovider._icon(
+        "mdi.loading", options=[{"animation": animation.Pulse(btn2)}]
+    )
+    btn2.setIcon(icon2)
+    del icon2, btn2
+    gc.collect()
+    assert wref2() is None
+    assert len(iconic.icon_cache) == cache_before
+
+
+@pytest.mark.parametrize("cls", [animation.Spin, animation.Pulse])
+def test_animated_icon_on_widget_created_by_qt(qtbot, cls):
+    """The icon turns, although nobody else holds the button's Python wrapper."""
+    toolbar = QtWidgets.QToolBar()
+    qtbot.addWidget(toolbar)
+    action = toolbar.addAction("load")
+    spin = cls(toolbar.widgetForAction(action))
+    icon = iconprovider._icon("mdi.loading", animation=spin)
+    gc.collect()
+    assert spin.parent_widget is toolbar.widgetForAction(action)
+
+    def paint() -> QtGui.QImage:
+        pm = QtGui.QPixmap(32, 32)
+        pm.fill(QtGui.QColor("white"))
+        with gui.Painter(pm) as painter:
+            icon.paint(painter, core.QRect(0, 0, 32, 32))
+        return pm.toImage()
+
+    first = paint()
+    spin.info[spin.parent_widget][0].stop()
+    spin._update()
+    assert paint() != first
+
+
+@pytest.mark.parametrize("painted", [True, False])
+def test_animated_icon_outlives_widget_created_by_qt(qtbot, painted):
+    """The icon of an action still works when the button it turned on is gone."""
+    toolbar = QtWidgets.QToolBar()
+    action = QtGui.QAction("load")
+    toolbar.addAction(action)
+    spin = animation.Spin(toolbar.widgetForAction(action))
+    action.setIcon(iconprovider._icon("mdi.loading", animation=spin))
+    if painted:
+        action.icon().pixmap(16, 16)
+    del toolbar
+    gc.collect()
+    assert not action.icon().pixmap(16, 16).isNull()
+    spin._update()
+    assert spin.parent_widget is None
+
+
+def test_animated_icon_of_removed_button_does_not_leak(qapp):
+    """A widget which Qt created, but Python owns by now, is not kept."""
+    box = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok)
+    button = box.buttons()[0]
+    box.removeButton(button)
+    button.setParent(None)
+    button.setIcon(iconprovider._icon("mdi.loading", animation=animation.Spin(button)))
+    ref = weakref.ref(button)
+    del button
+    gc.collect()
+    assert ref() is None
+
+
+@pytest.mark.parametrize("cls", [animation.Spin, animation.Pulse])
+def test_animated_icon_of_child_does_not_leak(qapp, cls):
+    """Neither a child removed from its parent nor one deleted with it is kept."""
+    parents = [widgets.Widget(), widgets.Widget()]
+    buttons = [widgets.PushButton("load", parent) for parent in parents]
+    for button in buttons:
+        button.setIcon(iconprovider._icon("mdi.loading", animation=cls(button)))
+    wrefs = [weakref.ref(button) for button in buttons]
+    buttons[0].setParent(None)
+    del parents[1:], buttons, button
+    gc.collect()
+    assert [ref() for ref in wrefs] == [None, None]
+
+
+def test_mixed_prefix_state_icon_uses_matching_font(qapp):
+    """Each state/mode entry keeps its own font prefix instead of sharing the last one."""
+    iconic = iconprovider._instance()
+    opts = iconic._parse_options({}, {"on": "fa5s.star"}, "fa5.star")
+    assert opts["off"][0] == "fa5"
+    assert opts["on"][0] == "fa5s"
+    assert opts["disabled"][0] == "fa5"
+    assert opts["active"][0] == "fa5s"
+
+    icon = iconprovider._icon("fa5.star", on="fa5s.star")
+    off_img = icon.pixmap(
+        core.QSize(32, 32), gui.QIcon.Mode.Normal, gui.QIcon.State.Off
+    ).toImage()
+    on_img = icon.pixmap(
+        core.QSize(32, 32), gui.QIcon.Mode.Normal, gui.QIcon.State.On
+    ).toImage()
+    assert off_img != on_img

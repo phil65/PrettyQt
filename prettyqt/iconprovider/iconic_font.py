@@ -157,7 +157,7 @@ class IconicFont:
         state: gui.QIcon.State,
         options: Iterable[dict[str, Any]],
     ):
-        color_str, char = COLOR_OPTIONS[state][mode]
+        color_str, char_key = COLOR_OPTIONS[state][mode]
         # Painting straight onto a widget (e.g. an item view's viewport): its palette.
         device = painter.device()
         palette = device.palette() if isinstance(device, QtWidgets.QWidget) else None
@@ -177,7 +177,8 @@ class IconicFont:
             # Animation setup hook
             if (animation := opt.get("animation")) is not None:
                 animation.setup(painter, draw_rect)
-            font = self.fonts[opt["prefix"]].get_font(draw_size)
+            prefix, char = opt[char_key]
+            font = self.fonts[prefix].get_font(draw_size)
             painter.setFont(font)
             if "offset" in opt:
                 draw_rect.translate(
@@ -199,7 +200,7 @@ class IconicFont:
             if (opacity := opt.get("opacity")) is not None:
                 painter.setOpacity(opacity)
 
-            painter.drawText(draw_rect, int(constants.ALIGN_CENTER), opt[char])
+            painter.drawText(draw_rect, int(constants.ALIGN_CENTER), char)
             painter.restore()
 
     def has_valid_font_ids(self) -> bool:
@@ -214,16 +215,22 @@ class IconicFont:
     def icon(self, *names, **kwargs) -> gui.QIcon:
         """Returns a gui.QIcon object corresponding to the provided icon name."""
         cache_key = f"{names}{kwargs}"
-        if cache_key in self.icon_cache:
-            return self.icon_cache[cache_key]
         opts = kwargs.pop("options", [{}] * len(names))
         if len(opts) != len(names):
             msg = f'"options" must be a list of size {len(names)}'
             raise TypeError(msg)
+        has_animation = (
+            kwargs.get("animation") is not None
+            or _default_options.get("animation") is not None
+            or any(o.get("animation") is not None for o in opts)
+        )
+        if not has_animation and cache_key in self.icon_cache:
+            return self.icon_cache[cache_key]
         parsed_options = [self._parse_options(o, kwargs, n) for o, n in zip(opts, names)]
         engine = chariconengine.CharIconEngine(self, parsed_options)
         icon = gui.QIcon(engine)
-        self.icon_cache[cache_key] = icon
+        if not has_animation:
+            self.icon_cache[cache_key] = icon
         return icon
 
     def _parse_options(
@@ -262,7 +269,7 @@ class IconicFont:
             "off_disabled": off_disabled,
         }
         names = [icon_dict.get(kw, name) for kw in ICON_KW]
-        chars = []
+        glyphs: list[tuple[str, str]] = []
         for icon_name in names:
             if "." not in icon_name:
                 msg = "Invalid icon name"
@@ -274,9 +281,8 @@ class IconicFont:
             if n not in self.fonts[prefix].charmap:
                 msg = f"Invalid icon name {n!r} in font {prefix!r}"
                 raise Exception(msg)  # noqa: TRY002
-            chars.append(self.fonts[prefix].charmap[n])
-        options |= dict(zip(*(ICON_KW, chars)))
-        options["prefix"] = prefix
+            glyphs.append((prefix, self.fonts[prefix].charmap[n]))
+        options |= dict(zip(ICON_KW, glyphs, strict=True))
 
         # Handle colors for modes (Active, Disabled, Selected, Normal)
         # and states (On, Off)
