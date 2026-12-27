@@ -1,11 +1,20 @@
 from typing import TYPE_CHECKING
 import weakref
 
-from prettyqt import core
+from prettyqt import core, qt
 
 
 if TYPE_CHECKING:
     from prettyqt.qt import QtGui, QtWidgets
+
+
+def _wrapper_is_kept(widget: QtWidgets.QWidget) -> bool:
+    """Whether the binding keeps the Python wrapper alive as long as the widget."""
+    if qt.API == "pyside6":  # does so for widgets created by Qt, too
+        return True
+    from PyQt6 import sip
+
+    return sip.ispycreated(widget)  # ty: ignore[invalid-argument-type]
 
 
 class Spin:
@@ -13,6 +22,11 @@ class Spin:
         self, parent_widget: QtWidgets.QWidget, interval: int = 10, step: int = 1
     ):
         self._parent_widget = weakref.ref(parent_widget)
+        # PyQt6 drops the wrapper of a widget which Qt created (like a tool bar's buttons)
+        # when nobody holds it. For other widgets, a reference here would be a leak.
+        self._qt_created_widget = (
+            None if _wrapper_is_kept(parent_widget) else parent_widget
+        )
         self.interval = interval
         self.step = step
         self.info: weakref.WeakKeyDictionary[

@@ -7,7 +7,7 @@ import pytest
 
 from prettyqt import core, gui, iconprovider, widgets
 from prettyqt.iconprovider import animation, chariconengine, svgbuffericonengine
-from prettyqt.qt import QtGui
+from prettyqt.qt import QtGui, QtWidgets
 
 
 SAMPLE_SVG = (
@@ -239,6 +239,44 @@ def test_animated_icon_does_not_leak_widget(qapp):
     gc.collect()
     assert wref2() is None
     assert len(iconic.icon_cache) == cache_before
+
+
+@pytest.mark.parametrize("cls", [animation.Spin, animation.Pulse])
+def test_animated_icon_on_widget_created_by_qt(qtbot, cls):
+    """The icon turns, although nobody else holds the button's Python wrapper."""
+    toolbar = QtWidgets.QToolBar()
+    qtbot.addWidget(toolbar)
+    action = toolbar.addAction("load")
+    spin = cls(toolbar.widgetForAction(action))
+    icon = iconprovider._icon("mdi.loading", animation=spin)
+    gc.collect()
+    assert spin.parent_widget is toolbar.widgetForAction(action)
+
+    def paint() -> QtGui.QImage:
+        pm = QtGui.QPixmap(32, 32)
+        pm.fill(QtGui.QColor("white"))
+        with gui.Painter(pm) as painter:
+            icon.paint(painter, core.QRect(0, 0, 32, 32))
+        return pm.toImage()
+
+    first = paint()
+    spin.info[spin.parent_widget][0].stop()
+    spin._update()
+    assert paint() != first
+
+
+@pytest.mark.parametrize("cls", [animation.Spin, animation.Pulse])
+def test_animated_icon_of_child_does_not_leak(qapp, cls):
+    """Neither a child removed from its parent nor one deleted with it is kept."""
+    parents = [widgets.Widget(), widgets.Widget()]
+    buttons = [widgets.PushButton("load", parent) for parent in parents]
+    for button in buttons:
+        button.setIcon(iconprovider._icon("mdi.loading", animation=cls(button)))
+    wrefs = [weakref.ref(button) for button in buttons]
+    buttons[0].setParent(None)
+    del parents[1:], buttons, button
+    gc.collect()
+    assert [ref() for ref in wrefs] == [None, None]
 
 
 def test_mixed_prefix_state_icon_uses_matching_font(qapp):
