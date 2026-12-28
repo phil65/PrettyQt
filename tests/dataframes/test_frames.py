@@ -1,6 +1,7 @@
 """Tests for `prettyqt.dataframes.frames` (Qt-free sources, formatters, chunk cache)."""
 
 import datetime as dt
+import math
 import threading
 
 import numpy as np
@@ -249,6 +250,17 @@ def test_float_formatter_keeps_short_values():
 
     grouped = frames.formatter_for(Kind.FLOAT, FormatOptions(thousands_separator=True))
     assert grouped(12345678901.12) == "12,345,678,901.12"
+
+
+def test_float_formatter_drops_the_noise_of_calculations():
+    fmt = frames.formatter_for(Kind.FLOAT, FormatOptions())
+    assert fmt(99999.99 * 3) == "299999.97"  # 299999.97000000003
+    assert fmt(100 * 1.1) == "110.0"  # 110.00000000000001
+    assert fmt(0.1 + 0.2) == "0.3"
+    assert fmt(1 / 3) == "0.333333"
+    assert [fmt(v) for v in (math.nan, math.inf, -math.inf)] == ["NaN", "inf", "-inf"]
+    grouped = frames.formatter_for(Kind.FLOAT, FormatOptions(thousands_separator=True))
+    assert grouped(1234567.1 * 1.1) == "1,358,023.81"
 
 
 def test_float_formatter_respects_explicit_precision():

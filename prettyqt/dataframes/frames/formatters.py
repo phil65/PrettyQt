@@ -21,8 +21,10 @@ class FormatOptions:
     """How cell values are turned into display text."""
 
     float_precision: int | None = None
-    """Significant digits for floats. By default keep short values unrounded
-    and use six significant digits for values longer than 15 characters.
+    """Significant digits for floats.
+
+    By default all digits of values up to 15 characters (without the noise of
+    calculations: `0.1 + 0.2` is `0.3`), and six digits of longer ones.
     """
     thousands_separator: bool = False
     """Group digits of integers and floats (`1,234,567`)."""
@@ -51,9 +53,12 @@ def formatter_for(kind: Kind, options: FormatOptions) -> Formatter:
                 if math.isnan(value):
                     return "NaN"
                 if precision is None:
-                    exact = str(value)
-                    if len(exact) <= _MAX_UNROUNDED_LENGTH:
-                        return format(value, sep) if sep else exact
+                    # 15 digits keep every number typed in or read from a file, without
+                    # the noise of calculations: 299999.97000000003, 110.00000000000001
+                    text = format(value, ".15g")
+                    if len(text) <= _MAX_UNROUNDED_LENGTH:
+                        text = format(value, ",.15g") if sep else text
+                        return text if any(c in text for c in ".ei") else text + ".0"
                 text = format(value, spec)
                 if value.is_integer() and "." not in text and "e" not in text:
                     return text + ".0"
