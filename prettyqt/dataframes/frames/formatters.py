@@ -13,14 +13,17 @@ if TYPE_CHECKING:
 
 
 Formatter = Callable[[Any], str]
+_MAX_UNROUNDED_LENGTH = 15
 
 
 @dataclass(frozen=True, slots=True)
 class FormatOptions:
     """How cell values are turned into display text."""
 
-    float_precision: int = 6
-    """Significant digits for floats (`{:.6g}`, whole numbers keep a `.0`)."""
+    float_precision: int | None = None
+    """Significant digits for floats. By default keep short values unrounded
+    and use six significant digits for values longer than 15 characters.
+    """
     thousands_separator: bool = False
     """Group digits of integers and floats (`1,234,567`)."""
     null_text: str = ""
@@ -39,16 +42,22 @@ def formatter_for(kind: Kind, options: FormatOptions) -> Formatter:
     sep = "," if options.thousands_separator else ""
     match kind:
         case Kind.FLOAT:
-            spec = f"{sep}.{options.float_precision}g"
+            precision = options.float_precision
+            spec = f"{sep}.{6 if precision is None else precision}g"
 
             def fmt_float(value: Any) -> str:
                 if not isinstance(value, float):
                     return str(value)  # complex
                 if math.isnan(value):
                     return "NaN"
+                if precision is None:
+                    exact = str(value)
+                    if len(exact) <= _MAX_UNROUNDED_LENGTH:
+                        return format(value, sep) if sep else exact
                 text = format(value, spec)
-                # keep floats recognisable: 3.0 -> "3.0", not "3"
-                return text if any(c in text for c in ".eni") else text + ".0"
+                if value.is_integer() and "." not in text and "e" not in text:
+                    return text + ".0"
+                return text
 
             return fmt_float
         case Kind.INTEGER if sep:
